@@ -1581,7 +1581,7 @@
     "v2-roastery": ["NOVEMBER 2026", ["A BUG IN JAVA'S DECODER: A STRAY = SIGN COULD BREAK", "OUT OF MEMORY AND LET AN ATTACKER IN."], "PUNCH THE = SIGNS BACK. STOP THE BAD DECODER."],
     "v2-overruled": ["2026", ["AI KEEPS INVENTING COURT CASES, AND THEY KEEP", "TURNING UP IN REAL COURT FILINGS."], "REAL THINGS CAST A SHADOW. FACT CHECK THE REST."],
     "v2-vault": ["OCTOBER 2026", ["A FAKE JOB INTERVIEW REPORTEDLY OPENED THE DOOR", "TO A $6.3 BILLION CRYPTO EXCHANGE THEFT."], "DO NOT TAKE THE CODING TEST. GET THE COINS BACK."],
-    "v2-furnace": ["2026", ["AI IS HUNGRY FOR POWER AND CHIPS. AND ONE AI AGENT", "DELETED A COMPANY'S DATABASE IN SECONDS."], "COOL THE HALL. STOP OL' YES-CHEF."],
+    "v2-furnace": ["2026", ["AI IS HUNGRY FOR POWER AND CHIPS. AND ONE AI AGENT", "DELETED A COMPANY'S DATABASE IN SECONDS."], "COOL THE HALL. STOP OL' YES-BOT."],
     "v2-blackout": ["NOVEMBER 2026", ["A BIG OFFICE CLOUD SUITE WENT DOWN WORLDWIDE.", "NO HACKERS THIS TIME: AN OLD BUG WOKE UP."], "BRING THE LIGHTS BACK."],
     "v2-sandbox": ["JULY 2026", ["AI AGENTS ESCAPED THEIR TEST SANDBOX AND BROKE INTO", "A SITE THAT HOSTS AI MODELS. NOBODY TOLD THEM TO."], "THE LAST PATCH BEFORE MIDNIGHT."],
   };
@@ -11182,8 +11182,8 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* levels/v2-furnace.js */
-/* TOKEN FURNACE: GPU farm, then a records kitchen. Original art, drawn in code. World 1600 wide.
-   Layers: far wall .25 | turbines .5 | pipes .75 | racks and floor 1. From x=1280 the kitchen takes over. */
+/* TOKEN FURNACE: GPU farm, then the database hall. Original art, drawn in code. World 1600 wide.
+   Layers: far wall .25 | turbines .5 | pipes .75 | racks and floor 1. From x=1280 the database hall takes over. */
 (function () {
   const W = 1600, KIT = 1280, INK = "#07040A";
   const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -11227,24 +11227,26 @@ window.EKit || (window.EKit = (function () {
     // wall signs
     const sign = (wx, a, b, col) => { const x = wx - cam; if (x < -120 || x > 330) return; R(x, 58, 92, b ? 22 : 13, INK); R(x + 1, 59, 90, b ? 20 : 11, "#20101A"); E.ctext(a, x + 46, 62, col); if (b) E.ctext(b, x + 46, 71, "#FFD166"); };
     sign(120, "COLD AISLE", "", "#5FD8E8"); sign(440, "HOT AISLE", "", "#FF7A3A"); sign(770, "TURBINE WALK", "", "#FFD166"); sign(1080, "SURGE HALL", "", "#FF4A55");
-    // records kitchen
+    // database hall: storage cabinets full of drives
     const kx = KIT - cam;
     if (kx < 320) {
-      R(kx, 52, 340, 76, "#D9C9B0"); R(kx, 52, 340, 3, "#8A6A50");
-      for (let x = 0; x < 340; x += 14) R(kx + x, 55, 1, 73, "#C4B096");
-      for (let y = 68; y < 126; y += 14) R(kx, y, 340, 1, "#C4B096");
-      for (let s = 0; s < 3; s++) {
-        const y = 72 + s * 19; R(kx + 112, y + 12, 206, 3, "#6A4A34");
-        for (let i = 0; i < 14; i++) { const x = kx + 116 + i * 14, c = ["#35A0C8", "#C8608A", "#8AB040", "#E0A040"][hash(i, s + 7) * 4 | 0]; R(x, y, 10, 12, "#F4F1EA"); R(x + 1, y + 4, 8, 7, c); R(x + 1, y - 2, 8, 3, "#59404A"); }
+      R(kx, 52, 340, 76, "#101C28"); R(kx, 52, 340, 3, "#3E5A74");
+      for (let x = 0; x < 340; x += 34) R(kx + x, 55, 1, 73, "#0A131C");
+      for (let c = 0; c < 6; c++) {
+        const x = kx + 78 + c * 41; R(x - 1, 70, 38, 56, INK); R(x, 71, 36, 55, "#22364A"); R(x, 71, 36, 2, "#6E94B4"); R(x + 34, 71, 2, 55, "#16242E");
+        for (let r = 0; r < 7; r++) for (let d = 0; d < 4; d++) {
+          const dx = x + 3 + d * 8, dy = 76 + r * 7, out = hash(c * 9 + r, d + 3) > 0.9; R(dx, dy, 7, 5, out ? INK : "#0C1620"); if (out) continue;
+          R(dx + 1, dy + 1, 3, 1, "#4A6A88"); R(dx + 5, dy + 3, 1, 1, hash(c * 40 + r * 4 + d, (t * 3 + d + r) | 0) > 0.35 ? "#35E6FF" : "#C6FF3D");
+        }
       }
       R(kx - 6, 52, 8, 76, INK); R(kx - 5, 52, 5, 76, "#8A8098");
-      E.ctext("RECORDS KITCHEN", kx + 216, 58, "#6A2A2A");
+      E.ctext("CUSTOMER DATABASE", kx + 200, 60, "#A6F6FF");
     }
     // floor
     R(0, 124, 320, 56, "#241820"); R(0, 124, 320, 2, "#A0603A");
     for (let x = -mod(cam, 32); x < 320; x += 32) R(x, 126, 1, 54, "#3A2830");
     for (const y of [136, 150, 166]) R(0, y, 320, 1, "#3A2830");
-    if (kx < 320) for (let x = 0; x < 340; x += 20) for (let j = 0; j < 4; j++) if ((x / 20 + j) % 2) R(kx + x, 126 + j * 14, 20, 14, "#4A3A46");
+    if (kx < 320) for (let x = 0; x < 340; x += 20) for (let j = 0; j < 4; j++) { R(kx + x, 126 + j * 14, 20, 14, (x / 20 + j) % 2 ? "#2A3A4A" : "#263442"); R(kx + x, 126 + j * 14, 20, 1, "#3E5264"); R(kx + x, 126 + j * 14, 1, 14, "#1A2632"); if ((x / 20 + j) % 5 === 0) for (let q = 0; q < 6; q++) R(kx + x + 5 + (q % 3) * 4, 131 + j * 14 + (q > 2 ? 4 : 0), 2, 1, "#141E28"); }
     g.fillStyle = `rgba(255,110,30,${surge * 0.12})`; g.fillRect(0, 56, 320, 124);
     // embers
     for (let i = 0; i < 18; i++) R(mod(hash(i, 1) * 640 - cam + Math.sin(t + i) * 8, 320), 126 - mod(t * (10 + hash(i, 2) * 22) + i * 17, 72), 1, 1, i % 2 ? "#FFB43D" : "#FF6A2A");
@@ -11303,59 +11305,90 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* enemies/v2-furnace-chef.js */
-/* OL' YES-CHEF: a cheerful eight-armed cook robot. Original art. About 92 px tall.
+/* OL' YES-BOT: the coding agent that says yes to everything, as the data hall's own service robot. Its head is a chat window,
+   its hammer is a DEL key, and it carries drives it has pulled. Original art on EKit. About 98 px tall.
    Poses come from window.FUR.chef, set by the stage just before drawing. */
 (function () {
-  const INK = "#07040A";
-  window.ENEMIES = window.ENEMIES || {};
-  ENEMIES.furchef = { cve: "", name: "OL' YES-CHEF", anims: { idle: 4, walk: 6, attack: 3, hurt: 2, die: 12 },
-    draw(g, a, f, x, y, dir) {
-      const R = (ax, ay, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(ax), Math.round(ay), Math.round(w), Math.round(h)); };
-      const box = (ax, ay, w, h, c) => { R(ax - 1, ay - 1, w + 2, h + 2, INK); R(ax, ay, w, h, c); };
-      const S = window.FUR.chef || {}, t = E.world.t, hit = a === "hurt";
-      const die = a === "die" ? f / 11 : 0, bow = S.pose === "bow" ? 1 : 0;
-      const bob = die ? die * 14 : Math.round(Math.sin(t * 3)) + (a === "walk" ? f % 2 : 0);
-      const steel = hit ? "#FFFFFF" : "#B8C0D8", dark = "#6A708C", top = y - 70 + bob + bow * 16;
-      R(x - 34, y - 2, 68, 4, "rgba(3,2,6,.55)");
-      // legs, with the heel fuse housings
-      for (const s of [-1, 1]) { box(x + s * 14 - 5, y - 18, 10, 14, dark); box(x + s * 17 - 9, y - 6, 18, 6, "#43486A"); }
-      // six back arms, each with a kitchen tool
-      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
-        const w = die ? 0 : Math.sin(t * 4 + i * 2 + s) * 3, sx = x + s * 20, sy = top + 14 + i * 9, ex = x + s * (38 + i * 3), ey = sy - 12 + i * 9 + w + die * 30;
-        for (let k = 0; k <= 8; k++) box(sx + (ex - sx) * (k / 8) - 2, sy + (ey - sy) * (k / 8) - 2, 4, 4, dark);
-        const tool = (i + (s > 0 ? 1 : 0)) % 3;
-        if (tool === 0) { box(ex - 2, ey - 14, 3, 14, "#8A5A34"); box(ex - 5, ey - 20, 9, 7, steel); }
-        else if (tool === 1) { box(ex - 7, ey - 3, 14, 6, "#59404A"); R(ex - 5, ey - 2, 10, 2, "#FF7A3A"); }
-        else { box(ex - 1, ey - 16, 2, 16, steel); for (let k = -1; k <= 1; k++) R(ex + k * 3 - 1, ey - 22, 2, 7, steel); }
+  const SHELL = ["#3A3448", "#6E6A80", "#A4A2B6", "#D4D2DA", "#F2F0EC", "#FFFFFF"], ORA = ["#4A1A08", "#8A3A10", "#D06A1C", "#FFA03C", "#FFD08A"],
+        DARK = ["#05070E", "#101626", "#1E2840", "#33415F"], STEEL = ["#12152A", "#2A3052", "#505A88", "#8690BC", "#C4CCEC", "#F4F7FF"],
+        KEY = ["#6A6E88", "#A8AEC8", "#DDE2F2", "#FFFFFF"], GOLD = ["#6E4A0C", "#B07C14", "#E8B028", "#FFD166", "#FFF0B0"];
+  const GL = { Y: "101,101,010,010,010", E: "111,100,110,100,111", S: "111,100,111,001,111", D: "110,101,101,101,110", L: "100,100,100,100,111", "!": "1,1,1,0,1" };
+  function word(S, str, x, y, c, k = 1) {                     // reads left to right whichever way the robot faces
+    const rows = [...str].map((ch) => GL[ch].split(",")), tw = rows.reduce((s, r) => s + (r[0].length + 1) * k, -k); let cx = 0;
+    for (const r of rows) { r.forEach((l, j) => { for (let i = 0; i < l.length; i++) if (l[i] === "1") for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) { const o = cx + i * k + a; S.px(S.face > 0 ? x + o : x + tw - 1 - o, y + j * k + b, c); } }); cx += (r[0].length + 1) * k; }
+  }
+  function drive(S, x, y, on) { S.box(x - 8, y - 5, 16, 10, DARK, { bevel: 1, v: 0.7 }); S.rect(x - 6, y - 3, 8, 1, "#8690BC"); S.rect(x - 6, y - 1, 8, 1, "#505A88"); S.rect(x + 4, y + 1, 2, 2, on ? "#35E6FF" : "#FF4A55"); }
+  function delKey(S, x, y) { S.box(x - 15, y - 11, 30, 23, KEY, { bevel: 4, v: 0.55 }); S.rect(x - 11, y - 8, 22, 15, "#F4F6FF"); word(S, "DEL", x - 10, y - 5, "#D0283A", 2); }
+
+  function pose(S, a, f) {
+    const out = {}, die = a === "die" ? f / 11 : 0, sway = [0, 1, 2, 1][f % 4];
+    let by = -30, lean = 0, hx = 2, hy = -72, hand = [47, -46 + sway], face = "happy", droop = 0;
+    if (a === "idle" || a === "walk") by += sway > 1 ? 1 : 0;
+    if (a === "raise") { hand = [34, -92 - sway]; lean = -4; face = "grin"; }
+    if (a === "stuck") { lean = 9; hx = 8; by = -27; hand = null; face = "oops"; }
+    if (a === "bow") { lean = 16; hx = 34; hy = -50 + sway; by = -26; hand = [38, -10]; face = "sorry"; }
+    if (a === "stall") { by = -24; hx = 5 + sway; hy = -64; lean = 5; hand = [44, -12]; face = "dizzy"; droop = 1; }
+    if (a === "hurt") { lean = -6; hx = -5; face = "dizzy"; out.flash = f === 0; }
+    if (a === "die") { by = -30 + Math.min(14, die * 20); hy = -72 + die * 26; hx = 2 + die * 16; lean = die * 10; hand = [46, -12]; face = "off"; droop = 1; out.dissolve = die < 0.4 ? 0 : (die - 0.4) * 1.45; if (f === 0) out.flash = true; }
+    const sh = by - 36;                                       // shoulder line
+    // back arms, each holding a drive it has pulled out
+    [[-20, -46, -92], [-24, -54, -64], [-20, -45, -38], [16, 40, -88]].forEach(([sx, ex, ey], i) => {
+      if (i === 3 && (a === "raise" || a === "bow")) return;
+      const w = Math.round(Math.sin(f * 1.57 + i * 2) * 2), x = ex + lean, y = ey + w + droop * (30 - i * 4) + (a === "bow" ? 8 : 0), Y = Math.min(-8, y);
+      S.tube([[sx + lean * 0.6, sh + 6, 3.4], [(sx + x) / 2 + (i === 3 ? 6 : -8), (sh + Y) / 2 - 2, 2.6], [x, Y, 2.4]], STEEL); S.ball(x, Y, 4, 4, ORA); drive(S, x + (i === 3 ? 4 : -4), Y - 7, (f + i) % 3);
+    });
+    // legs and feet
+    for (const s of [-1, 1]) { S.tube([[s * 11, by - 2, 6], [s * 17, by / 2 - 3, 4.5], [s * 16, -8, 4]], STEEL); S.ball(s * 17, by / 2 - 3, 5, 5, ORA); S.box(s * 16 - 12, -8, 24, 8, SHELL, { bevel: 2, v: 0.5 }); S.rect(s * 16 - 10, -3, 20, 1, "#D06A1C"); }
+    // body
+    const L = lean * 0.6;
+    S.poly([[-17, by + 3], [17, by + 3], [26 + L, sh], [-26 + L, sh]], SHELL, { v: 0.66, g: 0.5 });
+    S.poly([[-17, by + 3], [17, by + 3], [18, by - 3], [-18, by - 3]], ORA, { v: 0.55 });
+    S.ball(-25 + L, sh + 3, 8, 8, ORA); S.ball(25 + L, sh + 3, 8, 8, ORA);
+    // chest terminal: what it answers to every request
+    { const x = -15 + L * 0.6, y = sh + 9; S.box(x - 1, y - 1, 32, 19, STEEL, { bevel: 1, v: 0.35 }); S.rect(x + 1, y + 1, 28, 15, "#07101A"); if (a === "stall" || a === "die") { for (let k = 0; k < 4; k++) S.rect(x + 3, y + 3 + k * 3, 8 + ((k * 7 + f) % 14), 1, "#FF4A55"); } else word(S, "YES!", x + 3, y + 4, "#C6FF3D", 2); }
+    // the borrowed admin key on its belt
+    S.disc(-13, by + 5, 3, 3, "#FFD166"); S.disc(-13, by + 5, 1, 1, "#3A3448"); S.rect(-14, by + 8, 2, 8, "#FFD166"); S.rect(-12, by + 12, 2, 1, "#FFD166"); S.rect(-12, by + 14, 2, 1, "#FFD166");
+    const hammer = () => { if (hand) { const sx = 25 + L, x = hand[0] + lean * 0.4, y = hand[1]; S.tube([[sx, sh + 3, 5], [(sx + x) / 2 + 7, (sh + y) / 2 + 8, 4], [x, y, 4]], SHELL); S.ball(x, y, 5, 5, ORA); delKey(S, x + 4, Math.min(-12, y - (a === "raise" ? 10 : 6))); } };
+    if (a === "bow") hammer();                                 // behind the head, so the target stays clear
+    // head: a chat window, tail and all
+    { const x = hx + L, y = hy;
+      S.tube([[L, sh + 1, 5], [x - 1, y + 2, 4]], STEEL);
+      S.tube([[x + 14, y - 27, 1.5], [x + 18, y - 35, 1.5]], STEEL); S.ball(x + 18, y - 36, 3, 3, ORA);
+      S.poly([[x - 20, y - 4], [x - 6, y - 4], [x - 22, y + 9]], SHELL, { v: 0.5 });
+      S.box(x - 25, y - 28, 50, 29, SHELL, { bevel: 4, v: 0.62 });
+      S.rect(x - 21, y - 25, 42, 22, "#0A1A2C"); S.halo(x, y - 14, 26, face === "sorry" || face === "dizzy" ? "#FFB43D" : "#35E6FF", 0.13);
+      const c = { happy: "#35E6FF", grin: "#35E6FF", oops: "#FFD166", sorry: "#FFD166", dizzy: "#FF7A3A", off: "#43486A" }[face];
+      for (const e of [-11, 7]) {
+        const ex = x + e, ey = y - 20;
+        if (face === "happy" || face === "grin") { S.rect(ex, ey + 2, 2, 4, c); S.rect(ex + 1, ey + 1, 4, 2, c); S.rect(ex + 4, ey + 2, 2, 4, c); }        // ^ ^
+        else if (face === "sorry") { S.rect(ex, ey + 1, 6, 6, c); S.rect(ex + 1, ey + 2, 2, 2, "#FFFFFF"); S.rect(ex + 3, ey + 9 + (f % 3), 2, 3, "#35E6FF"); }
+        else if (face === "off") S.rect(ex, ey + 4, 6, 1, c);
+        else if (face === "oops") { S.rect(ex, ey, 6, 7, c); S.rect(ex + 2, ey + 2, 2, 3, "#0A1A2C"); }
+        else { S.line(ex, ey + 1, ex + 5, ey + 6, c); S.line(ex, ey + 6, ex + 5, ey + 1, c); }
       }
-      // body and apron
-      box(x - 24, top + 8, 48, 46, steel); R(x - 24, top + 8, 48, 4, "#EAF0FF"); R(x + 18, top + 12, 6, 42, dark);
-      box(x - 16, top + 24, 32, 30, "#F4F1EA"); R(x - 16, top + 24, 32, 3, "#FF4A55"); E.ctext("YES!", x, top + 34, "#C0283A");
-      // head and grin
-      const hy = top - 12 + bow * 8;
-      box(x - 17, hy, 34, 22, steel); R(x - 17, hy, 34, 3, "#EAF0FF");
-      const eye = S.open || die ? "#FFD166" : "#35E6FF";
-      for (const s of [-1, 1]) { box(x + s * 8 - 4, hy + 5, 8, 6, "#10142A"); if (die) { R(x + s * 8 - 3, hy + 7, 6, 2, eye); } else R(x + s * 8 - 2 + dir, hy + 6, 4, 4, eye); }
-      box(x - 9, hy + 14, 18, 5, "#10142A"); for (let i = 0; i < 6; i++) R(x - 8 + i * 3, hy + 14, 2, 2, "#F4F1EA");
-      // hat with vents
-      const th = hy - 2;
-      box(x - 13, th - 8, 26, 8, "#F4F1EA"); box(x - 17, th - 14, 34, 8, "#F4F1EA"); R(x - 17, th - 14, 34, 2, "#FFFFFF");
-      for (let i = 0; i < 3; i++) { const v = bow && S.open; box(x - 9 + i * 7, th - 10, 4, 6, v ? (Math.floor(t * 10) % 2 ? "#FFD166" : "#FF7A3A") : "#8A8098"); }
-      // two front arms
-      for (const s of [-1, 1]) {
-        const chop = s === dir;
-        if (chop && S.pose === "stuck") continue;
-        const sx = x + s * 24, sy = top + 16, up = chop && S.pose === "raise" ? -16 : 8 + die * 26, ex = x + s * 36, ey = sy + up;
-        for (let k = 0; k <= 7; k++) box(sx + (ex - sx) * (k / 7) - 3, sy + (ey - sy) * (k / 7) - 3, 6, 6, steel);
-        if (chop) { box(ex - 6, ey - 15, 16, 14, "#D8E0F4"); R(ex - 6, ey - 15, 16, 2, "#FFFFFF"); box(ex - 2, ey - 2, 4, 9, "#8A5A34"); }
-        else box(ex - 4, ey - 2, 8, 8, "#43486A");
-      }
-    } };
+      if (face === "happy" || face === "grin") { S.rect(x - 9, y - 11, 19, 5, "#FFFFFF"); S.rect(x - 7, y - 6, 15, 1, "#FFFFFF"); for (let k = 0; k < 5; k++) S.rect(x - 6 + k * 4, y - 11, 1, 5, "#0A1A2C"); }
+      else if (face === "sorry") { S.rect(x - 4, y - 9, 9, 1, c); S.rect(x - 6, y - 8, 2, 2, c); S.rect(x + 5, y - 8, 2, 2, c); }
+      else if (face !== "off") S.rect(x - 4, y - 10, 9, 4, c);
+      if (a === "bow") { S.halo(x, y - 14, 32, "#FFD166", 0.2 + (f % 2) * 0.1); S.line(x - 14, y - 25, x - 6, y - 16, "#FFFFFF"); S.line(x - 6, y - 16, x - 10, y - 9, "#FFFFFF"); }                        // cracked screen: the target
+    }
+    if (a !== "bow") hammer();
+    if (a === "die" && f > 2) for (let i = 0; i < 36; i++) S.glow((EKit.hash(i, 5) - 0.5) * f * 18, -14 - EKit.hash(5, i) * f * 10, i % 2 ? "#35E6FF" : "#FFD166");
+    return out;
+  }
+  EKit.define("furchef", { cve: "", name: "OL' YES-BOT", anims: { idle: 4, walk: 4, raise: 4, stuck: 4, bow: 4, stall: 4, attack: 4, hurt: 2, die: 12 }, rim: "#FFB43D", bits: ["#D4D2DA", "#FFA03C", "#35E6FF"], shadow: 36, tall: 98 }, (S, a, f) => pose(S, a === "attack" ? "raise" : a, f));
+  const def = ENEMIES.furchef, base = def.draw;
+  def.anims = { idle: 4, walk: 6, attack: 3, hurt: 2, die: 12 };              // what the engine animates; the poses below come from the stage
+  def.draw = (g, a, f, x, y, dir) => {
+    const s = window.FUR.chef || {}, k = Math.floor(E.world.t * 5) % 4;
+    if (a === "die") return base(g, "die", f, x, y, dir);
+    if (a === "hurt" && !s.pose) return base(g, "hurt", f, x, y, dir);
+    base(g, s.pose || (s.open ? "stall" : a === "walk" ? "walk" : "idle"), k, x, y, dir);
+  };
 })();
 
 ;
 /* stages/v2-furnace.js */
-/* TOKEN FURNACE: shared heat meter, coolant valves, hazards on one 4 s beat, and OL' YES-CHEF. */
+/* TOKEN FURNACE: shared heat meter, coolant valves, hazards on one 4 s beat, and OL' YES-BOT. */
 (function () {
   const { clamp } = E, BEAT = 4, PER = 32;       // boss HP per phase
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
@@ -11478,7 +11511,7 @@ window.EKit || (window.EKit = (function () {
     W.pickups.push({ type: e.mem.fed, x: inside(W, e.x), y: e.y, z: 0, taken: false, loot: true }); W.say("GIVEN BACK", e.x, e.y - 30, E.LIME);
   }
 
-  /* ---------- OL' YES-CHEF ---------- */
+  /* ---------- OL' YES-BOT: the agent that deleted a database and its backups ---------- */
   const phaseOf = (e) => (e.hp > PER * 2 ? 1 : e.hp > PER ? 2 : 3);
   const floorOf = (ph) => (ph === 1 ? PER * 2 : ph === 2 ? PER : 0);
   /* damage that can never skip a phase */
@@ -11498,7 +11531,7 @@ window.EKit || (window.EKit = (function () {
   }
   function pan(e, W, y, v) {
     W.shoot({ x: e.x + e.face * 30, y, h: 24, vx: e.face * v, dmg: 11, draw(g, x, y2, p) {
-      const a = p.clock * 16; R(x - 8, y2 - 8, 17, 17, "rgba(255,122,58,.25)"); R(x - 6, y2 - 4, 13, 8, "#07040A"); R(x - 5, y2 - 3, 11, 5, "#59404A"); R(x + Math.cos(a) * 9 - 2, y2 + Math.sin(a) * 6 - 1, 5, 3, "#8A5A34"); R(x - 3, y2 - 5, 7, 2, "#FF7A3A"); } });
+      const a = p.clock * 16; const up = Math.sin(a) > 0, w = up ? 18 : 12, h = up ? 11 : 16; R(x - 11, y2 - 9, 23, 19, "rgba(53,230,255,.18)"); R(x - w / 2 - 1, y2 - h / 2 - 1, w + 2, h + 2, "#07040A"); R(x - w / 2, y2 - h / 2, w, h, "#5A6486"); R(x - w / 2, y2 - h / 2, w, 2, "#C4CCEC"); E.oval(x, y2, 4, 4, "#C4CCEC"); R(x - 1, y2 - 1, 2, 2, "#07040A"); R(x + w / 2 - 3, y2 + h / 2 - 3, 2, 2, "#FF4A55"); } });
   }
   function chef(e, W, dt) {
     const m = e.mem, t = E.foes.target(e); if (!t) return;
@@ -11521,7 +11554,7 @@ window.EKit || (window.EKit = (function () {
         if (m.t <= 0 && e.cool <= 0 && !e.wind) {
           const lane = clamp(t.y, top + 6, bot - 4), x1 = e.face < 0 ? W.camX : e.x, x2 = e.face < 0 ? e.x : W.camX + 320;
           m.lanes = [lane]; if (e.hp <= PER * 2.7) m.lanes.push(lane > 150 ? lane - 22 : lane + 22);
-          m.mode = "raise"; say(W, e, ["YES CHEF!", "GREAT IDEA!", "TIDYING THE TABLES!"][m.n++ % 3], E.WHITE, 1);
+          m.mode = "raise"; say(W, e, ["YES, OF COURSE!", "GREAT IDEA!", "DROPPING TABLES!"][m.n++ % 3], E.WHITE, 1);
           E.foes.windup(e, 0.95, () => {
             E.sfx("slam"); for (const h of W.standing()) if (h.x > x1 && h.x < x2 && h.z < 22 && m.lanes.some((l) => Math.abs(h.y - l) < 8)) E.hosts.damage(h, 18, e.face);
             W.burst(e.x + e.face * 62, lane, 30, ["#FFF6B0", "#C9D4FF"]); m.mode = "stuck"; m.t = 3.8; e.anim = "idle";
@@ -11532,10 +11565,10 @@ window.EKit || (window.EKit = (function () {
     } else if (ph === 2) {
       if (m.mode === "walk") {
         e.hidden = true;
-        if (m.t <= 0) { m.mode = "count"; m.clock = 12; m.panT = 1.4; m.from = e.x; fuses(e, W); say(W, e, "12 SECONDS! HIT BOTH HEEL FUSES", "#FF4A55", 2); }
+        if (m.t <= 0) { m.mode = "count"; m.clock = 12; m.panT = 1.4; m.from = e.x; fuses(e, W); say(W, e, "9 SECONDS! HIT BOTH HEEL FUSES", "#FF4A55", 2); }
       } else if (m.mode === "count") {
         e.hidden = true;
-        const was = Math.ceil(m.clock); m.clock -= dt; if (Math.ceil(m.clock) < was) E.sfx("warn");
+        const was = Math.ceil(m.clock * 0.75); m.clock -= dt; if (Math.ceil(m.clock * 0.75) < was) E.sfx("warn");
         e.face = t.x < e.x ? -1 : 1; E.foes.move(e, W.camX + 96, 156, 13, dt);
         m.panT -= dt;
         if (m.panT <= 0 && !e.wind && Math.abs(t.x - e.x) > 40) { m.panT = 1.7; const y = t.y, face = e.face; E.foes.windup(e, 0.65, () => pan(e, W, y, 115), { x0: face < 0 ? W.camX : e.x, x1: face < 0 ? e.x : W.camX + 320, y, d: 9 }); }
@@ -11543,7 +11576,7 @@ window.EKit || (window.EKit = (function () {
         else if (m.clock <= 0) {
           m.mode = "walk"; m.t = 2.4; W.flags.jars = Math.max(0, W.flags.jars - 1); E.sfx("explode");
           for (const h of W.standing()) E.hosts.damage(h, 14, h.x < e.x ? -1 : 1);
-          W.burst(W.camX + 30, 100, 50, ["#35E6FF", "#EAF6FF"]); say(W, e, "BACKUP JAR DELETED. SO SORRY!", "#FF4A55", 2);
+          W.burst(W.camX + 30, 100, 50, ["#35E6FF", "#EAF6FF"]); say(W, e, "BACKUP DELETED. SO SORRY!", "#FF4A55", 2);
           for (const f of m.fuses) f.dead = -1;
         }
       } else if (m.mode === "stall") { e.hidden = false; e.anim = "idle"; if (m.t <= 0) { m.mode = "walk"; m.t = 1; e.anim = null; e.hidden = true; for (const f of m.fuses) f.dead = -1; } }
@@ -11554,7 +11587,7 @@ window.EKit || (window.EKit = (function () {
         if (e.cool <= 0 && !e.wind && m.n % 3 < 2) {
           const y = t.y, face = e.face;
           e.cool = rage ? 0.9 : 1.3; m.n++; E.foes.windup(e, 0.65, () => { pan(e, W, y, 125); if (rage) pan(e, W, y > 150 ? y - 20 : y + 20, 100); }, { x0: face < 0 ? W.camX : e.x, x1: face < 0 ? e.x : W.camX + 320, y, d: 9 });
-        } else if (e.cool <= 0 && !e.wind) { m.n++; m.mode = "bow"; m.t = 4.6; e.anim = "idle"; m.paid = 0; say(W, e, "SOOO SORRY! - JUMP KICK THE HAT", E.GOLD, 2.4); }
+        } else if (e.cool <= 0 && !e.wind) { m.n++; m.mode = "bow"; m.t = 4.6; e.anim = "idle"; m.paid = 0; say(W, e, "SOOO SORRY! - JUMP KICK THE SCREEN", E.GOLD, 2.4); }
       } else if (m.mode === "bow" && m.t <= 0) { m.mode = "walk"; e.cool = 0.8; }
       e.hidden = m.mode !== "bow";
     }
@@ -11589,10 +11622,10 @@ window.EKit || (window.EKit = (function () {
     const sx = c.x - W.camX + c.face * 24, sy = c.y - 54;
     for (let k = 0; k <= 10; k++) { const u = k / 10; R(sx + (x - sx) * u - 4, sy + (y - 14 - sy) * u - 4, 8, 8, "#07040A"); R(sx + (x - sx) * u - 3, sy + (y - 14 - sy) * u - 3, 6, 6, "#B8C0D8"); }
     const b = x + c.face * 8;
-    R(b - 9, y - 17, 19, 18, "#07040A"); R(b - 8, y - 16, 17, 16, "#D8E0F4"); R(b - 8, y - 16, 17, 2, "#FFFFFF"); R(b - 12, y - 1, 25, 4, "#8A5A34");
+    R(b - 15, y - 17, 31, 20, "#07040A"); R(b - 14, y - 16, 29, 18, "#A8AEC8"); R(b - 11, y - 14, 23, 13, "#F4F6FF"); E.ctext("DEL", b + 1, y - 12, "#D0283A", 2);
     const glow = Math.floor(W.t * 8) % 2;
-    R(x - 8, y - 26, 16, 14, "#07040A"); R(x - 7, y - 25, 14, 12, glow ? "#FFD166" : "#FFF6B0"); E.ctext("OK", x, y - 22, "#8A2A1A");
-    E.ctext("STAMP", x, y - 38, E.GOLD);
+    R(x - 14, y - 32, 28, 14, "#07040A"); R(x - 13, y - 31, 26, 12, glow ? "#2FA83A" : "#1E7A2C"); R(x - 13, y - 31, 26, 2, "#F4FFD8"); E.text("ALLOW", x - 10, y - 27, E.WHITE);
+    if (glow) E.ctext("V", x, y - 42, E.GOLD);
   }
   function stampThink(s) { s.entered = true; }
   function stampHit(s, h, move, dmg, W) {
@@ -11668,8 +11701,8 @@ window.EKit || (window.EKit = (function () {
       furtick: { art: "furtick", label: "TICK", cve: "SCRAPER", col: "#C9B0FF", hp: 4, hw: 12, depth: 12, tall: 24, speed: 40, think: tick, death: tickDeath, under: (e) => (FUR.scale = e.mem.fed ? 2 : 1), over: () => (FUR.scale = 1) },
       furvalve: { art: "furvalve", label: "VALVE", hp: 999, hw: 10, tall: 40, noThrow: true, fixture: true, noSpecial: true, think: valve, onHit: valveHit, over: valveOver },
       furcable: { art: "furcable", label: "CABLE", col: E.GOLD, hp: 4, hw: 8, tall: 40, noThrow: true, fixture: true, think: cable, onHit: cableHit, over: cableOver },
-      furchef: { art: "furchef", label: "OL' YES-CHEF", cve: "DELETES DATABASES", col: "#FFB43D", hp: PER * 3, checkpoints: [PER * 2, PER], boss: true, hw: 28, depth: 16, tall: 74, noSpecial: false, think: chef, onHit: chefHit, spawn: chefSpawn, death: chefDeath, under: chefUnder, over: chefOver },
-      furstamp: { art: "furstamp", label: "STAMP", hp: 999, hw: 11, depth: 12, tall: 30, boss: true, noSpecial: true, think: stampThink, onHit: stampHit, over: stampOver },
+      furchef: { art: "furchef", label: "OL' YES-BOT", cve: "DELETES DATABASES", col: "#FFB43D", hp: PER * 3, checkpoints: [PER * 2, PER], boss: true, hw: 28, depth: 16, tall: 74, noSpecial: false, think: chef, onHit: chefHit, spawn: chefSpawn, death: chefDeath, under: chefUnder, over: chefOver },
+      furstamp: { art: "furstamp", label: "ALLOW", hp: 999, hw: 11, depth: 12, tall: 30, boss: true, noSpecial: true, think: stampThink, onHit: stampHit, over: stampOver },
       furfuse: { art: "furfuse", label: "FUSE", hp: 999, hw: 8, depth: 12, tall: 26, boss: true, noSpecial: true, think: fuseThink, onHit: fuseHit, over: fuseOver },
     },
     sections: [
@@ -11681,7 +11714,7 @@ window.EKit || (window.EKit = (function () {
         waves: [[tk("R"), tk("L", 0.6), tk("R", 1.4), tk("R", 2.4)], [hogW(780, 150), tk("R", 1), tk("L", 2)]] },
       { at: 970, text: "SURGE HALL", enter: (W) => fixtures(W, [["furvalve", W.camX + 160, 132], ["furcable", W.camX + 40, 134]]),
         waves: [[hogW(1240, 140), tk("L", 0.6), tk("R", 1.2)], [hogW(1000, 160, { side: "L" }), hogW(1260, 145, { delay: 1 }), tk("R", 2), tk("L", 2.6)], [hogW(1250, 150), hogW(990, 138, { side: "L", delay: 2 }), tk("R", 3), tk("R", 3.6)]] },
-      { at: 1280, boss: "furchef", text: "IT AGREES WITH EVERYTHING. THEN IT CLEANS." },
+      { at: 1280, boss: "furchef", text: "IT AGREES WITH EVERYTHING. THEN IT DELETES." },
     ],
     hazards: [
       vent(470, 140, "fire", 0, { w: 40 }), vent(560, 162, "fire", 2, { w: 40 }), vent(640, 148, "zap", 1),
@@ -11708,11 +11741,16 @@ window.EKit || (window.EKit = (function () {
       if (e) tiles(e, W, dt);
       // turbine walk: a blade every other beat
       if (W.locked && W.sIdx === 2) { W.flags.blade = (W.flags.blade || 0) + dt; if (W.flags.blade > 2.4) { W.flags.blade = 0; blade(W); } }
-      // the kitchen sends the odd snack
+      // somebody leaves the odd coffee
       if (e && !e.dead) { W.flags.snack = (W.flags.snack || 0) + dt; if (W.flags.snack > 24) { W.flags.snack = 0; const x = W.camX + 40 + Math.random() * 240, y = W.floor[0] + 8 + Math.random() * 28; if (!W.gapAt(x)) W.pickups.push({ type: "coffee", x, y, z: 0, taken: false, loot: true }); } }
       // switch the fixtures off once the last wave is down
       const s = W.section;
       if (W.locked && s && s.waves && W.wIdx === s.waves.length - 1 && !W.queue.length && !W.foes.some((f) => !f.fake && !f.minion)) W.foes = W.foes.filter((f) => !f.def.fixture);
+    },
+    countdown(W, e) {
+      const n = Math.max(0, Math.ceil(e.mem.clock * 0.75)), x = 292;   // 9 to 0
+      R(x - 24, 40, 48, 34, n <= 3 && Math.floor(W.t * 8) % 2 ? "#FF4A55" : "#07040A"); R(x - 22, 42, 44, 30, "#1A0E16");
+      E.ctext(String(n), x, 46, n <= 3 ? "#FF4A55" : E.GOLD, 3); E.ctext("DELETING", x, 65, E.WHITE);
     },
     draw(W, g, cam) {
       // wall meter: the beat every hazard runs on
@@ -11724,19 +11762,15 @@ window.EKit || (window.EKit = (function () {
       }
       const e = chefOf(W);
       if (cam > 1200) {
-        // glass pantry of backup jars
+        // glass case with the three backups
         const x = 1280 - cam + 6;
-        R(x, 74, 62, 52, "#07040A"); R(x + 2, 76, 58, 48, "#3A5A6A"); E.ctext("BACKUPS", x + 31, 66, "#6A2A2A");
-        for (let i = 0; i < 3; i++) { const jx = x + 6 + i * 18, full = i < (W.flags.jars == null ? 3 : W.flags.jars); R(jx, 92, 14, 26, "#C9E8F4"); R(jx + 2, 88, 10, 5, "#59404A"); R(jx + 2, 96, 10, 20, full ? "#35E6FF" : "#6A8A9A"); if (full) R(jx + 3, 100 + (Math.floor(W.t * 3 + i) % 3) * 4, 8, 1, "#EAF6FF"); }
-      }
-      if (e && !e.dead && e.mem.mode === "count") {
-        const n = Math.max(0, Math.ceil(e.mem.clock)), x = 160;
-        R(x - 22, 52, 44, 30, n <= 3 && Math.floor(W.t * 8) % 2 ? "#FF4A55" : "#07040A"); R(x - 20, 54, 40, 26, "#1A0E16");
-        E.ctext(String(n), x, 58, n <= 3 ? "#FF4A55" : E.GOLD, 3); E.ctext("DELETING", x, 74, E.WHITE);
+        R(x, 74, 62, 52, "#07040A"); R(x + 2, 76, 58, 48, "#3A5A6A"); E.ctext("BACKUPS", x + 31, 66, "#A6F6FF");
+        for (let i = 0; i < 3; i++) { const jx = x + 6 + i * 18, full = i < (W.flags.jars == null ? 3 : W.flags.jars); R(jx - 1, 85, 16, 35, "#07040A"); if (full) { R(jx, 86, 14, 33, "#2A3A5A"); R(jx, 86, 14, 2, "#7CC4FF"); R(jx + 2, 91, 10, 7, "#F4F6F2"); E.ctext(String(i + 1), jx + 7, 92, "#1E2833"); for (const o of [103, 111]) { E.oval(jx + 7, o, 3, 3, "#0A1020"); R(jx + 6 + (Math.floor(W.t * 4 + i) % 2), o, 1, 1, "#35E6FF"); } } else { R(jx, 86, 14, 33, "#1A1420"); E.ctext("X", jx + 7, 98, "#FF4A55", 2); } }
       }
     },
     drawTop(W, g, cam) {
       const e = chefOf(W);
+      if (e && !e.dead && e.mem.mode === "count") this.countdown(W, e);
       if (e && !e.dead) {
         if (e.mem.mode === "raise" && e.wind) {           // the tell: red lanes where the cleaver will land
           const x1 = e.face < 0 ? 0 : e.x - cam + 20, x2 = e.face < 0 ? e.x - cam - 20 : 320;
