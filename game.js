@@ -1137,6 +1137,7 @@
       const p = W.props.find((p) => standing(p) && Math.abs(p.x - h.x) < (def(p).weapon ? 24 : 34) && Math.abs(p.y - h.y) < 13);
       if (!p) continue;
       const k = h.i ? ["K", "L"] : ["F", "G"], d = def(p);
+      if (E.touch) { E.ctext(d.weapon ? "PUNCH: PICK UP" : d.heavy ? "PUNCH: LIFT" : "PUNCH: SMASH", clamp(Math.round(p.x - W.camX), 40, 280), Math.max(44, p.y - d.tall - 9), h.col); continue; }
       E.ctext(d.weapon ? k[0] + " PICK UP" : d.heavy ? k[0] + " LIFT  " + k[1] + " SMASH" : k[0] + " OR " + k[1] + " SMASH", clamp(Math.round(p.x - W.camX), 40, 280), Math.max(44, p.y - d.tall - 9), h.col);
     }
   };
@@ -1496,6 +1497,9 @@
     R(x, 56, w, 38, col); R(x + 1, 57, w - 2, 36, "#0A0F1C"); ctext(a, 160, 64, E.LIME, 2); ctext(b, 160, 82, E.WHITE);
   }
 
+  /* touch wording: names the buttons, not the keys */
+  const TOUCH_TIPS = ["DODGE: FLICK THE STICK UP OR DOWN", "THROW: KICK A BUG, WALK INTO IT, PUNCH", "PUNCH PICKS UP AND SWINGS. KICK THROWS", "POWER BUTTON: HALF BAR SPECIAL, FULL SUPER"];
+  const touchHud = (h) => h.hold ? (window.PROPS[h.hold.kind].weapon ? "KICK THROWS, USES " + h.hold.uses : "PUNCH OR KICK: THROW") : E.power.hud(h).replace(/^\w+: /, "");
   const FACE = [[9, 67], [9, 68]];
   function hud() {
     W.hosts.forEach((h, i) => {
@@ -1507,16 +1511,16 @@
       const full = h.power >= 100, blink = Math.floor(W.t * 8) % 2;
       R(x + 4, 22, 84, 3, "#1C2940"); R(x + 4, 22, 84 * h.power / 100, 3, full ? (blink ? E.WHITE : E.GOLD) : h.power >= 50 ? E.GOLD : "#8A6AD0"); R(x + 46, 22, 1, 3, E.WHITE);
       const b = h.buffs.patch > 0 ? "PATCH X2" : h.buffs.fire > 0 ? "FIREWALL " + h.buffs.fire : h.buffs.backup ? "BACKUP" : "";
-      const extra = E.props.hud(h) || (h.cpu ? "" : E.power.hud(h)) || b;
-      text(h.down ? "REBOOTING" : extra || (h.cpu ? "PRESS " + (i ? "ARROWS" : "WASD") + " TO PLAY" : h.hint), x + 4, 28, extra ? E.GOLD : E.DIM);
+      const extra = (E.touch && !h.cpu ? touchHud(h) : E.props.hud(h) || (h.cpu ? "" : E.power.hud(h))) || b;
+      text(h.down ? "REBOOTING" : extra || (E.touch ? (h.cpu ? "COMPUTER" : "YOU") : h.cpu ? "PRESS " + (i ? "ARROWS" : "WASD") + " TO PLAY" : h.hint), x + 4, 28, extra ? E.GOLD : E.DIM);
     });
     E.g.globalAlpha = 1;
     ctext("PATCH 2027", 160, 7, E.CY);
     const n = E.ORDER.indexOf(W.id) + 1; ctext("LEVEL " + n + "/" + E.ORDER.length, 160, 15, E.WHITE);
     const hint = W.hint;
     if (hint) { R(0, 168, 320, 12, "rgba(5,7,13,.86)"); ctext(hint.str, 160, 172, hint.col); }
-    else if (E.audio.muted) text("M: SOUND OFF", 4, 172, E.DIM);
-    if (!hint && n === 1 && W.hosts.some((h) => !h.cpu)) ctext(["DODGE: TAP UP/DOWN TWICE   THROW: KICK, WALK IN, PUNCH", "PUNCH PICKS UP AND SWINGS. KICK THROWS WHAT YOU HOLD", "POWER R / O: HALF BAR SPECIAL, FULL SUPER, BOTH = TEAM"][Math.floor(W.t / 5) % 3], 160, 172, E.WHITE);
+    else if (E.audio.muted) text(E.touch ? "SOUND OFF" : "M: SOUND OFF", 4, 172, E.DIM);
+    if (!hint && n === 1 && W.hosts.some((h) => !h.cpu)) ctext(E.touch ? TOUCH_TIPS[Math.floor(W.t / 5) % 4] : ["DODGE: TAP UP/DOWN TWICE   THROW: KICK, WALK IN, PUNCH", "PUNCH PICKS UP AND SWINGS. KICK THROWS WHAT YOU HOLD", "POWER R / O: HALF BAR SPECIAL, FULL SUPER, BOTH = TEAM"][Math.floor(W.t / 5) % 3], 160, 172, E.WHITE);
     const boss = W.foes.find((e) => e.def.boss && !e.dead && !e.fake);
     if (boss) {
       R(78, 36, 164, 13, "rgba(5,7,13,.8)"); ctext(boss.def.label + "  " + boss.def.cve, 160, 38, boss.def.col);
@@ -1557,13 +1561,13 @@
     hud();
     E.power.drawCine();
     if (W.phase === "banner") card(W.banner[0], W.banner[1]);
-    if (W.phase === "lost") card("SYSTEM DOWN", "ENTER TO RETRY", "#FF3D5A");
-    if (W.phase === "clear") card("LEVEL PATCHED", "ENTER FOR THE NEXT ONE", E.LIME);
+    if (W.phase === "lost") card("SYSTEM DOWN", E.touch ? "TAP TO RETRY" : "ENTER TO RETRY", "#FF3D5A");
+    if (W.phase === "clear") card("LEVEL PATCHED", E.touch ? "TAP FOR THE NEXT ONE" : "ENTER FOR THE NEXT ONE", E.LIME);
     if (W.phase === "end") {
       R(0, 40, 320, 66, "rgba(5,7,13,.7)");
-      ctext("HAPPY NEW YEAR", 160, 48, E.PINK, 3); ctext("2027", 160, 68, Math.floor(W.t * 4) % 2 ? E.LIME : E.CY, 5); ctext("ALL PATCHED. ENTER TO PLAY AGAIN", 160, 97, E.WHITE);
+      ctext("HAPPY NEW YEAR", 160, 48, E.PINK, 3); ctext("2027", 160, 68, Math.floor(W.t * 4) % 2 ? E.LIME : E.CY, 5); ctext(E.touch ? "ALL PATCHED. TAP TO PLAY AGAIN" : "ALL PATCHED. ENTER TO PLAY AGAIN", 160, 97, E.WHITE);
     }
-    if (E.paused) card("PAUSED", "SPACE TO CONTINUE", E.CY);
+    if (E.paused) card("PAUSED", E.touch ? "TAP TO CONTINUE" : "SPACE TO CONTINUE", E.CY);
   };
 })();
 
@@ -1602,7 +1606,8 @@
       let typed = Math.floor(c.t * 70);
       lines.forEach((l, i) => { E.text(l.slice(0, Math.max(0, typed)), 160 - (l.length * 4) / 2, 74 + i * 11, E.WHITE); typed -= l.length; });
       E.ctext(goal, 160, 112, E.LIME);
-      if (c.t > 0.8 && Math.floor(c.t * 2) % 2 === 0) E.ctext("PUNCH TO START", 160, 144, E.GOLD);
+      if (E.touch) { if (E.paused || (c.t > 0.8 && Math.floor(c.t * 2) % 2 === 0)) E.ctext(E.paused ? "PAUSED. TAP TO CONTINUE" : "TAP TO START", 160, 140, E.GOLD, 2); }
+      else if (c.t > 0.8 && Math.floor(c.t * 2) % 2 === 0) E.ctext("PUNCH TO START", 160, 144, E.GOLD);
     },
   };
 })();
@@ -1621,6 +1626,7 @@
     get hosts() { return W.hosts; }, get foes() { return W.foes; }, get phase() { return W.phase; }, played: E.audio.played,
   });
   addEventListener("error", (e) => G.errors.push(e.message));
+  if (E.touch === undefined) E.touch = false;                 // touch.js turns this on: touch wording and touch taps
 
   /* arcade attract screen: the computer plays behind it until someone presses a key or clicks */
   const SAVE = "patch2027.level";
@@ -1642,11 +1648,20 @@
     E.ctext("LAST SPRINT TODAY PRESENTS", 160, 28, E.WHITE);
     E.text("PATCH", 28, 39, E.LIME, 6); E.text("2027", 202, 39, E.PINK, 6);
     E.R(28, 73, 264, 1, E.CY); E.ctext("2026 BROKE EVERYTHING. FIX IT BEFORE MIDNIGHT", 160, 78, E.GOLD);
+    if (E.touch) { touchTitle(); return; }
     if (Math.floor(performance.now() / 500) % 2 === 0) E.ctext("PRESS ENTER", 160, 98, E.WHITE, 2);
     if (saved()) E.ctext("UP / DOWN: LEVEL " + (pick + 1) + " " + (window.STAGES[E.ORDER[pick]].title || "").replace(/^\d+ /, ""), 160, 113, E.CY);
     const rows = [["", "MOVE", "PUNCH", "KICK", "JUMP", "POWER"], ["RUI", "WASD", "F", "G", "H", "R"], ["JOÃO", "ARROWS", "K  OR ,", "L  OR .", jumpKey + "  OR /", "O"], ["GAMEPAD", "STICK", "X", "Y", "A", "B"]];
     rows.forEach((r, j) => r.forEach((s, i) => E.text(s, [14, 62, 112, 162, 212, 268][i], 128 + j * 10, j === 0 ? E.DIM : i ? E.WHITE : [0, E.LIME, E.PINK, E.CY][j])));
     E.ctext("SPACE: PAUSE   M: SOUND   TWO PLAYERS, OR THE COMPUTER JOINS YOU", 160, 171, E.DIM);
+  }
+
+  function touchTitle() {                                     // big letters: scale 1 is too small for this on a phone
+    if (Math.floor(performance.now() / 500) % 2 === 0) E.ctext("TAP TO START", 160, saved() ? 93 : 100, E.WHITE, 2);
+    if (saved()) E.ctext("LEVEL " + (pick + 1) + " " + (window.STAGES[E.ORDER[pick]].title || "").replace(/^\d+ /, ""), 160, 108, E.CY, 2);
+    E.ctext("STICK MOVES. FLICK UP/DOWN TO DODGE", 160, 128, E.WHITE, 2);
+    E.ctext("BUTTONS: PUNCH, KICK, JUMP, POWER", 160, 144, E.WHITE, 2);
+    E.ctext("YOU ARE RUI. THE COMPUTER PLAYS JOÃO", 160, 163, E.LIME, 2);
   }
 
   /* second set of João keys, next to the arrows and clear of Rui's hands */
@@ -1676,6 +1691,10 @@
     if (code === "Enter") W.confirm();
     if (!E.paused) E.hosts.key(code);
   }
+  /* what touch.js needs: its buttons act as keys, and it shows or hides them by mode */
+  G.input = { press(code) { E.audio.wake(); press(canon(code)); }, release(code) { E.hosts.held.delete(canon(code)); } };
+  G.mode = () => G.attract ? "title" : E.paused ? "pause" : E.story.card ? "story" : ["lost", "clear", "end"].includes(W.phase) ? "card" : "play";
+  G.levels = () => ({ pick, top: saved() });
   addEventListener("keydown", (e) => {
     if (e.code.startsWith("Arrow") || e.code === "Space" || e.code === "Slash") e.preventDefault();
     if (e.repeat || e.metaKey || e.ctrlKey) return;
@@ -1708,7 +1727,23 @@
     }
   }
   addEventListener("blur", () => E.hosts.held.clear());
+  /* touch: one finger down and up on the canvas is one action, and only if the screen it went down on is still showing */
+  const downOn = new Map(); let cardPhase = "", cardT = 0;
+  function tap() {
+    const mode = G.mode(); E.audio.wake();
+    if (mode === "title") press("Enter");
+    else if (mode === "pause") E.paused = false;
+    else if (mode === "story") E.story.skip();
+    else if (mode === "card" && cardT > 0.7) W.confirm();      // not at once: a thumb may still be mashing punch
+  }
+  screen.addEventListener("pointerdown", (ev) => downOn.set(ev.pointerId, G.mode()));
+  screen.addEventListener("pointercancel", (ev) => downOn.delete(ev.pointerId));
+  screen.addEventListener("pointerup", (ev) => {
+    const from = downOn.get(ev.pointerId); downOn.delete(ev.pointerId);
+    if (E.touch && from === G.mode()) tap();
+  });
   screen.addEventListener("click", (ev) => {
+    if (E.touch) return;                                      // pointerup has already acted
     E.audio.wake(); if (G.attract) { press("Enter"); return; } if (E.paused || E.story.skip() || E.story.card) return; const b = screen.getBoundingClientRect(), x = ((ev.clientX - b.left) / b.width) * 320, y = ((ev.clientY - b.top) / b.height) * 180;
     if (y < 36 && x < 100) E.hosts.toggle(0); else if (y < 36 && x > 220) E.hosts.toggle(1); else W.confirm();
   });
@@ -1719,6 +1754,7 @@
     requestAnimationFrame(tick);
     try {
       gamepads();
+      if (W.phase !== cardPhase) { cardPhase = W.phase; cardT = 0; } else if (!E.paused) cardT += dt;
       if (!G.paused && !E.paused && !E.story.update(dt)) W.update(dt);
       if (G.attract && W.phase === "end" && (G.endT = (G.endT || 0) + dt) > 8) { G.endT = 0; W.load(E.ORDER[0]); }
       E.draw(); E.story.draw(); if (G.attract) title();
@@ -1763,6 +1799,265 @@
     if (!G.attract) E.story.show(W.id);
     E.draw(); E.story.draw(); if (G.attract) title(); requestAnimationFrame(tick);
   };
+})();
+
+;
+/* engine/touch.js */
+/* Touch controls for phones: thumb stick, fight buttons, pause, level buttons. Builds its own DOM and CSS, because the
+   website loads this inside a page of its own. Nothing is created until a touch screen is seen, so desktop is untouched. */
+(function () {
+  const q = new URLSearchParams(location.search);
+  E.touch = false;
+  if (q.has("sim") || q.has("shot")) return;
+  const W = E.world, screen = document.getElementById("c"), game = document.getElementById("game"), host = game || document.body;
+  const DEAD = 14, REACH = 52, FLICK = 26, FLICK_MS = 230;    // CSS px: stick rest zone, full tilt, shortest flick
+  const FIGHT = {                                             // centre measured from the bottom right corner, and size
+    punch: { x: 52, y: 52, s: 76, c: E.LIME }, kick: { x: 134, y: 44, s: 62, c: E.CY },
+    jump: { x: 112, y: 114, s: 62, c: E.PINK }, power: { x: 44, y: 134, s: 54, c: E.GOLD },
+  };
+  const TALL = 166;                                           // height of the button arc
+  const CSS = `
+  #pt-root{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:20;touch-action:none}
+  #pt-root.pt-fixed{position:fixed}
+  #pt-root,#pt-root *,.pt-on canvas{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+  #pt-root *{box-sizing:border-box}
+  #pt-root canvas{display:block;width:auto;height:auto;image-rendering:pixelated;pointer-events:none}
+  #pt-root [hidden]{display:none!important}
+  .pt-on canvas{touch-action:pan-y}
+  .pt-play,.pt-play canvas,.pt-own,.pt-own canvas{touch-action:none}
+  #pt-safe{position:absolute;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+  #pt-stick{position:absolute;pointer-events:auto;touch-action:none}
+  .pt-px{position:absolute;display:flex;align-items:center;justify-content:center;background:var(--c);opacity:.62;touch-action:none;
+    --p:5px;clip-path:polygon(calc(var(--p)*2) 0,calc(100% - var(--p)*2) 0,calc(100% - var(--p)*2) var(--p),calc(100% - var(--p)) var(--p),calc(100% - var(--p)) calc(var(--p)*2),100% calc(var(--p)*2),100% calc(100% - var(--p)*2),calc(100% - var(--p)) calc(100% - var(--p)*2),calc(100% - var(--p)) calc(100% - var(--p)),calc(100% - var(--p)*2) calc(100% - var(--p)),calc(100% - var(--p)*2) 100%,calc(var(--p)*2) 100%,calc(var(--p)*2) calc(100% - var(--p)),var(--p) calc(100% - var(--p)),var(--p) calc(100% - var(--p)*2),0 calc(100% - var(--p)*2),0 calc(var(--p)*2),var(--p) calc(var(--p)*2),var(--p) var(--p),calc(var(--p)*2) var(--p))}
+  .pt-px::before{content:"";position:absolute;inset:3px;background:#0A0F1C;clip-path:inherit}
+  .pt-px>canvas{position:relative}
+  .pt-btn{pointer-events:auto}
+  .pt-btn.pt-down{opacity:.95}.pt-btn.pt-down::before{background:#2A3A5C}
+  .pt-btn[data-k=power]{opacity:.38}
+  .pt-btn[data-k=power].pt-lit{opacity:.9}.pt-btn[data-k=power].pt-lit::before{background:#5A4310}
+  .pt-btn[data-k=power].pt-full::before{background:#A87A1C}
+  #pt-base{width:116px;height:116px;opacity:.34;--p:9px;pointer-events:none}
+  #pt-knob{width:52px;height:52px;opacity:.7;pointer-events:none}
+  #pt-knob::before{background:#2A3A5C}
+  #pt-rotate{position:absolute;pointer-events:auto;padding:12px;transform:translateX(-50%);opacity:.8}`;
+
+  let root = null, el = {}, now = "", box = "", raf = 0, hintOff = false, home = [0, 0];
+  const mode = () => (G.mode ? G.mode() : G.attract ? "title" : "play");
+  const keys = () => W.hosts[0].keys;
+  const press = (code) => G.input && G.input.press(code), release = (code) => G.input && G.input.release(code);
+  const wake = () => { E.audio.wake(); const ac = E.audio.ac; if (ac && ac.state === "interrupted") ac.resume(); };
+  const mine = (t) => !game || (t instanceof Node && game.contains(t));       // inside the game, not the page around it
+  const locked = () => !game || now === "play" || now === "story";            // the page around the game may scroll otherwise
+
+  /* pixel font on a small canvas */
+  function label(s, c, sc = 2) {
+    const v = document.createElement("canvas"), g = E.g; v.width = E.textW(s) + 1; v.height = 6; v.style.width = v.width * sc + "px"; v.style.height = 6 * sc + "px";
+    E.g = v.getContext("2d"); try { E.text(s, 0, 0, c); } finally { E.g = g; }
+    return v;
+  }
+  function icon(rows, c) {
+    const v = document.createElement("canvas"), g = v.getContext("2d"); v.width = 8; v.height = rows.length; v.style.width = "16px"; v.style.height = rows.length * 2 + "px"; g.fillStyle = c;
+    rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === "#") g.fillRect(x, y, 1, 1); }));
+    return v;
+  }
+  function add(id, cls, c, ...kids) { const d = document.createElement("div"); if (id) d.id = id; d.className = cls; if (c) d.style.setProperty("--c", c); d.append(...kids); root.append(d); return d; }
+
+  /* ---- stick ---- */
+  const stick = { id: null, bx: 0, by: 0, x: 0, y: 0, on: new Set(), trail: [], real: {} };
+  function steer(want) {
+    for (const c of [...stick.on]) if (!want.has(c)) { stick.on.delete(c); release(c); }
+    for (const c of want) if (!stick.on.has(c)) {
+      stick.on.add(c);
+      const K = keys(), vertical = c === K.u || c === K.d;
+      // hosts.js reads a second up/down press within 0.3 s as a dodge. A wobbling thumb does that too, so such a press only walks
+      if (vertical && !W.hosts[0].cpu && W.t - stick.real[c] < 0.34 && W.t >= stick.real[c]) E.hosts.held.add(c);
+      else { if (vertical) stick.real[c] = W.t; press(c); }
+    }
+  }
+  function aim() {
+    const K = keys(), dx = stick.x - stick.bx, dy = stick.y - stick.by, d = Math.hypot(dx, dy), want = new Set(), on = stick.on;
+    if (d > (on.size ? DEAD - 4 : DEAD)) {
+      const h = dx < 0 ? K.l : K.r, v = dy < 0 ? K.u : K.d;
+      if (Math.abs(dx) / d > (on.has(h) ? 0.32 : 0.42)) want.add(h);
+      if (Math.abs(dy) / d > (on.has(v) ? 0.42 : 0.56)) want.add(v);          // about 34 degrees off level before it changes lane
+    }
+    steer(want);
+    const k = d > REACH ? REACH / d : 1; move(el.knob, stick.bx + dx * k, stick.by + dy * k);
+  }
+  function mark(e) {
+    const r = root.getBoundingClientRect(); stick.x = e.clientX - r.left; stick.y = e.clientY - r.top;
+    const t = performance.now(), T = stick.trail; T.push({ t, x: stick.x, y: stick.y });
+    while (T.length > 1 && T[1].t < t - FLICK_MS) T.shift();                  // T[0] is where the thumb was as the window opens
+  }
+  function dodge(dir) {
+    stick.trail = []; const h = W.hosts[0];
+    if (mode() === "play" && !h.cpu && !W.cine) E.hosts.dodge(h, dir);
+  }
+  /* a flick is quick, mostly vertical, and the thumb lifts or springs back right after it. Pushing up and staying there walks */
+  function flick(lifted) {
+    const T = stick.trail; if (T.length < 2) return;
+    const a = T[0], end = T[T.length - 1];
+    if (lifted) {
+      const dy = end.y - a.y, off = end.y - stick.by;
+      if (Math.abs(dy) >= FLICK && Math.abs(dy) > 1.5 * Math.abs(end.x - a.x) && off * dy > 0 && Math.abs(off) > REACH * 0.4) dodge(Math.sign(dy));
+      return;
+    }
+    if (Math.abs(end.y - stick.by) > REACH * 0.35 || Math.abs(a.y - stick.by) > REACH * 0.35) return;
+    let top = a; for (const p of T) if (Math.abs(p.y - a.y) > Math.abs(top.y - a.y)) top = p;
+    const dy = top.y - a.y; if (Math.abs(dy) >= FLICK + 8 && Math.abs(dy) > 1.5 * Math.abs(top.x - a.x)) dodge(Math.sign(dy));
+  }
+  function stickUp(e, dropped) {
+    if (stick.id === null || (e && e.pointerId !== stick.id)) return;
+    if (!dropped) { mark(e); flick(true); }
+    stick.id = null; stick.trail = []; steer(new Set()); rest();
+  }
+  function rest() { if (stick.id !== null) return; [stick.bx, stick.by] = home; move(el.base, ...home); move(el.knob, ...home); }
+  function move(d, x, y) { d.style.left = x - d.offsetWidth / 2 + "px"; d.style.top = y - d.offsetHeight / 2 + "px"; }
+
+  /* ---- fight buttons: one entry per finger ---- */
+  const fingers = new Map();
+  function hit(id, k) {
+    const was = fingers.get(id); if (was === k) return;
+    if (was) lift(id);
+    fingers.set(id, k); el[k].classList.add("pt-down"); press(keys()[k]);
+  }
+  function lift(id) {
+    const k = fingers.get(id); if (!k) return; fingers.delete(id);
+    if (![...fingers.values()].includes(k)) { el[k].classList.remove("pt-down"); release(keys()[k]); }
+  }
+  function slide(e) {                                         // punch, kick and jump: a thumb may roll from one to the next
+    const was = fingers.get(e.pointerId); if (!was || was === "power") return;
+    for (const k of ["punch", "kick", "jump"]) {
+      const r = el[k].getBoundingClientRect();
+      if (k !== was && Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) < r.width / 2) { hit(e.pointerId, k); return; }
+    }
+  }
+  function letGo() { if (!root) return; stickUp(null, true); for (const id of [...fingers.keys()]) lift(id); }
+
+  const grab = (d, e) => { try { d.setPointerCapture(e.pointerId); } catch (err) {} };
+  function build() {
+    const css = document.createElement("style"); css.id = "pt-style"; css.textContent = CSS; document.head.append(css);
+    root = document.createElement("div"); root.id = "pt-root"; root.setAttribute("aria-hidden", "true");
+    if (!game) root.classList.add("pt-fixed"); else if (getComputedStyle(game).position === "static") game.style.position = "relative";
+    host.append(root);
+    el.safe = add("pt-safe", "");
+    el.zone = add("pt-stick", ""); el.base = add("pt-base", "pt-px", E.CY); el.knob = add("pt-knob", "pt-px", E.LIME);
+    for (const k in FIGHT) { const b = (el[k] = add("pt-" + k, "pt-px pt-btn", FIGHT[k].c, label(k, FIGHT[k].c))); b.dataset.k = k; b.style.width = b.style.height = FIGHT[k].s + "px"; }
+    el.down = add("pt-level-down", "pt-px pt-btn", E.CY, label("LEVEL -", E.CY)); el.up = add("pt-level-up", "pt-px pt-btn", E.CY, label("LEVEL +", E.CY));
+    for (const b of [el.down, el.up]) { b.style.width = "76px"; b.style.height = "56px"; }
+    el.iPause = icon(["##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##"], E.WHITE);
+    el.iPlay = icon([".#....", ".###..", ".#####", ".######", ".#####", ".###..", ".#...."], E.WHITE);
+    el.pause = add("pt-pause", "pt-px pt-btn", E.DIM, el.iPause, el.iPlay); el.pause.style.width = el.pause.style.height = "44px";
+    el.rotate = add("pt-rotate", "", "", label("ROTATE YOUR PHONE FOR A BIGGER PICTURE", E.GOLD, 1.5));
+
+    // stops the made-up mouse click, the long-press menu and double-tap zoom on our own buttons only
+    root.addEventListener("touchstart", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+
+    el.zone.addEventListener("pointerdown", (e) => {
+      if (stick.id !== null || mode() !== "play") return;
+      grab(el.zone, e); stick.id = e.pointerId; stick.trail = []; mark(e);
+      const w = root.clientWidth, h = root.clientHeight, near = REACH - 18;   // near the edge of the glass the base stays a little inside
+      stick.bx = E.clamp(stick.x, near, w - near); stick.by = E.clamp(stick.y, near, h - near);
+      move(el.base, stick.bx, stick.by); aim();
+    });
+    el.zone.addEventListener("pointermove", (e) => { if (e.pointerId === stick.id) { mark(e); aim(); flick(false); } });
+    el.zone.addEventListener("pointerup", (e) => stickUp(e));
+    for (const t of ["pointercancel", "lostpointercapture"]) el.zone.addEventListener(t, (e) => stickUp(e, true));
+
+    for (const k in FIGHT) {
+      const b = el[k];
+      b.addEventListener("pointerdown", (e) => { if (mode() !== "play") return; grab(b, e); hit(e.pointerId, k); });
+      b.addEventListener("pointermove", slide);
+      for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, (e) => lift(e.pointerId));
+    }
+    const tap = (b, fn) => {
+      const off = () => b.classList.remove("pt-down");
+      b.addEventListener("pointerdown", () => { b.classList.add("pt-down"); fn(); });
+      for (const t of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(t, off);
+    };
+    tap(el.pause, () => { if (["play", "pause"].includes(mode())) { letGo(); press("Space"); } });
+    tap(el.up, () => { if (mode() === "title") press(keys().u); });
+    tap(el.down, () => { if (mode() === "title") press(keys().d); });
+    el.rotate.addEventListener("pointerdown", () => { hintOff = true; box = ""; });
+  }
+
+  /* ---- where everything goes: all numbers are CSS px inside #pt-root ---- */
+  function layout(r, c, m) {
+    const cs = getComputedStyle(el.safe), inset = (s) => parseFloat(cs["padding" + s]) || 0;
+    const w = r.width, tall = innerHeight > innerWidth, sl = inset("Left"), sr = inset("Right");
+    const cT = c.top - r.top, cB = c.bottom - r.top, cR = c.right - r.left, cL = c.left - r.left, ch = c.height;
+    // the home bar only matters where the game reaches the bottom of the glass
+    const bottom = Math.min(r.height, innerHeight - (game ? r.top + scrollY : 0) - inset("Bottom"));
+    const lift = tall ? E.clamp((bottom - cB - TALL - 60) / 2, 0, 110) : bottom >= 340 ? 12 : 0;   // landscape: clear the tip line on the canvas
+    const floor = bottom - lift, right = w - sr - 8, fight = m === "play";
+
+    for (const k of ["punch", "kick", "jump", "power"]) { el[k].hidden = !fight; if (fight) move(el[k], right - FIGHT[k].x, floor - FIGHT[k].y); }
+    for (const d of [el.zone, el.base, el.knob]) d.hidden = !fight;
+    if (fight) {
+      const top = tall ? Math.min(cB, bottom - TALL) : cT + ch * 0.24;         // under the health bars
+      Object.assign(el.zone.style, { left: "0px", top: top + "px", width: w * 0.46 + "px", height: r.height - top + "px" });
+      home = [sl + 72, floor - 76]; rest();
+    }
+
+    el.pause.hidden = !(fight || m === "pause"); el.iPause.hidden = !fight; el.iPlay.hidden = fight;
+    if (!el.pause.hidden) {
+      const above = cT - (game ? 0 : inset("Top"));
+      if (tall && !game && above >= 52) move(el.pause, w - 32, cT - 28);       // free strip above the canvas
+      else if (tall) move(el.pause, w / 2, cB + 30);                           // between the stick and the buttons
+      else if (w - sr - cR >= 48) move(el.pause, (cR + w - sr) / 2, cT + 30);  // black side bar
+      else move(el.pause, Math.min(cR, w - sr) - 30, cT + ch * 0.2 + 28);      // on the canvas, under the right health bar
+    }
+
+    const levels = m === "title" && !!G.levels && G.levels().top > 0; el.up.hidden = el.down.hidden = !levels;
+    if (levels) {
+      if (tall) { move(el.down, w / 2 - 50, cB + 40); move(el.up, w / 2 + 50, cB + 40); }
+      else { const y = cT + ch * 0.6; move(el.down, Math.max(sl, cL - 82) + 44, y); move(el.up, Math.min(w - sr, cR + 82) - 44, y); }
+    }
+
+    el.rotate.hidden = !(tall && !fight && m !== "off" && !hintOff);
+    if (!el.rotate.hidden) { el.rotate.style.left = w / 2 + "px"; el.rotate.style.top = cB + 78 + "px"; }
+  }
+
+  function frame() {
+    raf = requestAnimationFrame(frame); if (!W.level || !W.hosts[0]) return;    // still loading
+    const r = root.getBoundingClientRect(), c = screen.getBoundingClientRect();
+    const seen = Math.min(c.bottom, innerHeight) - Math.max(c.top, 0) > c.height * 0.5;
+    const m = seen ? mode() : "off", top = m === "title" && G.levels ? G.levels().top : 0;
+    if (m !== now) {
+      const from = now; now = m; letGo();
+      host.classList.toggle("pt-play", locked());
+      if (game && from !== "off" && (m === "play" || m === "story") && Math.abs(r.top) > 4) game.scrollIntoView({ block: "start" });   // it was scrolled a bit: line the game up
+    }
+    const b = [m, top, innerWidth, innerHeight, r.width, r.height, c.left - r.left, c.top - r.top, c.width].map((v) => (typeof v === "number" ? Math.round(v) : v)).join();
+    if (b !== box) { if (box) letGo(); box = b; layout(r, c, m); }
+    if (m === "play") { const p = W.hosts[0].power; el.power.classList.toggle("pt-lit", p >= 50); el.power.classList.toggle("pt-full", p >= 100 && Math.floor(performance.now() / 250) % 2 === 0); }
+  }
+
+  function show(on) {
+    if (E.touch === on && !!raf === on) return;
+    E.touch = on;
+    if (on && !root) build();
+    if (!root) return;
+    root.hidden = !on; root.style.display = on ? "" : "none";
+    host.classList.toggle("pt-on", on); if (!game) host.classList.toggle("pt-own", on);
+    if (on) { box = now = ""; if (!raf) raf = requestAnimationFrame(frame); }
+    else { letGo(); cancelAnimationFrame(raf); raf = 0; host.classList.remove("pt-play"); }
+  }
+
+  addEventListener("pointerdown", (e) => { if (e.pointerType === "touch" && mine(e.target)) show(true); }, true);
+  addEventListener("keydown", (e) => { if (e.isTrusted && e.code && E.touch) show(false); }, true);
+  // iPhones unlock sound only when a finger lifts
+  for (const t of ["pointerdown", "pointerup", "touchend"]) addEventListener(t, (e) => { if (E.touch && mine(e.target)) wake(); }, { capture: true, passive: true });
+  addEventListener("blur", letGo);
+  document.addEventListener("visibilitychange", () => {
+    if (!E.touch || !document.hidden) return;
+    letGo(); if (mode() === "play") press("Space");
+  });
+  // no scroll or pinch while playing, and only over the game
+  document.addEventListener("touchmove", (e) => { if (E.touch && e.cancelable && mine(e.target) && locked()) e.preventDefault(); }, { passive: false });
+  for (const t of ["gesturestart", "contextmenu"]) document.addEventListener(t, (e) => { if (E.touch && mine(e.target)) e.preventDefault(); }, { passive: false });
+
+  if (matchMedia("(hover: none) and (pointer: coarse)").matches) show(true);
 })();
 
 ;
@@ -9904,106 +10199,120 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* levels/v2-roastery.js */
-/* Level "v2-roastery": the back-office server hall of a big company. Its business apps run on Java.
+/* Level "v2-roastery": the back office of a big company on a sunny morning. Its business apps run on Java.
+   From x=1280 the floor's own small server room takes over: one rack has torn loose, and it is the boss.
    All art in code, deterministic. */
 (function () {
-  const VW = 320, VH = 180, W = 1600, FLOOR = [132, 170];
+  const VW = 320, VH = 180, W = 1600, FLOOR = [132, 170], ROOM = 1280, INK = "#1E1A26";
   const PLATFORMS = [{ x: 236, y: 100, w: 78 }, { x: 560, y: 99, w: 90 }, { x: 800, y: 100, w: 70 }, { x: 1060, y: 99, w: 96 }];
   const GAPS = [{ x: 452, w: 44 }, { x: 934, w: 50 }];
   const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const tools = (g) => {
     const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
     const O = (cx, cy, rx, ry, c) => { for (let j = -ry; j <= ry; j++) { const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (j * j) / (ry * ry + 0.5)))); R(cx - w, cy + j, w * 2 + 1, 1, c); } };
-    const glow = (x, y, r, c, a = 0.05) => { g.save(); g.globalCompositeOperation = "lighter"; g.globalAlpha = a; for (let i = 4; i > 0; i--) O(Math.round(x), Math.round(y), Math.round(r * i / 4), Math.round(r * i / 4), c); g.restore(); };
-    return { R, O, glow };
+    return { R, O };
   };
-  const PW = .35, PM = .65;
+  const PC = .15, PM = .6;                                  // city, office wall
   const width = (p) => Math.ceil(VW + (W - VW) * p);
   const layer = (w) => { const c = document.createElement("canvas"); c.width = w; c.height = VH; return { c, g: c.getContext("2d") }; };
   let cache = null;
 
-  function wall() {                                        // glass office wall: the night-shift floor behind it
-    const l = layer(width(PW)), { R, O, glow } = tools(l.g), w = l.c.width;
-    R(0, 0, w, VH, "#141A2C");
-    R(0, 24, w, 96, "#24324A");                             // the office beyond the glass
-    for (let x = 6; x < w; x += 46) { R(x, 30, 30, 4, "#C8D8E8"); R(x + 2, 34, 26, 2, "#5A7090"); glow(x + 15, 36, 20, "#90B8E0", .05); }
-    for (let x = 12; x < w; x += 58) {                     // cubicles, monitors, plants
-      const h = hash(x, 3);
-      R(x, 88, 44, 32, "#34405C"); R(x, 88, 44, 3, "#586888");
-      R(x + 8, 74, 18, 13, "#0A0E1A"); R(x + 9, 75, 16, 11, h > .5 ? "#3A8AA0" : "#4A6AB0");
-      for (let k = 0; k < 4; k++) R(x + 11, 77 + k * 2, 4 + hash(x, k) * 9, 1, "#C8F0F8"); R(x + 15, 87, 4, 3, "#0A0E1A");
-      if (h > .62) { R(x + 34, 80, 6, 8, "#7A4A30"); O(x + 37, 76, 6, 5, "#2E6A48"); O(x + 34, 73, 3, 3, "#3E8A58"); }
-    }
-    for (let x = 0; x < w; x += 70) { R(x, 22, 3, 100, "#0A0E1A"); R(x + 3, 22, 1, 100, "#6A84A8"); l.g.globalAlpha = .08; for (let k = 0; k < 46; k++) R(x + 14 + k * .6, 112 - k * 2, 5, 2, "#EAF6FF"); l.g.globalAlpha = 1; }
-    R(0, 20, w, 4, "#4A5674"); R(0, 120, w, 12, "#1A2136"); R(0, 120, w, 2, "#6A84A8");
+  function city() {                                         // morning outside the windows
+    const l = layer(width(PC)), { R, O } = tools(l.g), w = l.c.width;
+    ["#7FB8DC", "#8FC3E0", "#A2CFE4", "#B8DAE4", "#CFE3DE", "#E6E8D0", "#F6E6BE", "#FBDDA8"].forEach((c, i) => R(0, 16 + i * 10, w, 11, c));
+    O(210, 58, 15, 15, "#FFF0C0"); O(210, 58, 11, 11, "#FFFBE6");
+    for (const [x, y, s] of [[40, 36, 1], [130, 46, .7], [300, 34, 1.1], [420, 48, .8]]) for (const [a, b, r] of [[0, 0, 7], [9, -3, 9], [20, 0, 7], [10, 3, 10]]) O(x + a * s, y + b * s, Math.round(r * s * 1.5), Math.round(r * s * .5), "#F4F8F6");
+    for (let x = 0, i = 0; x < w; i++) { const bw = 12 + hash(i, 1) * 18 | 0, bh = 18 + hash(i, 2) * 34 | 0; R(x, 100 - bh, bw, bh, i % 2 ? "#8FA9BC" : "#9DB6C4"); for (let j = 104 - bh; j < 96; j += 5) for (let k = x + 2; k < x + bw - 3; k += 4) if (hash(k, j) > .45) R(k, j, 2, 2, hash(j, k) > .7 ? "#FFE9B0" : "#C4D6DC"); x += bw + 1; }
     return l.c;
   }
-  const RACKS = 172;                                        // spacing of the rack groups
-  function racks() {
-    const l = layer(width(PM)), { R, glow } = tools(l.g), w = l.c.width;
-    for (let x = 4; x < w; x += RACKS) {
-      for (let n = 0; n < 2; n++) {
-        const rx = x + n * 33;
-        R(rx - 1, 45, 34, 83, "#07090F"); R(rx, 46, 32, 81, "#262E46"); R(rx, 46, 32, 2, "#66749C"); R(rx + 3, 50, 26, 73, "#0C101C");
-        for (let y = 52; y < 120; y += 7) { R(rx + 4, y, 24, 5, "#1C2338"); R(rx + 4, y, 24, 1, "#3C4866"); for (let k = 0; k < 5; k++) R(rx + 17 + k * 2, y + 2, 1, 2, "#2E3854"); }
-        glow(rx + 16, 90, 26, "#2060C0", .03);
+  const BAY = 176;                                          // one window plus one stretch of wall
+  function office() {                                       // window wall, posters, plants, desks. The windows are holes
+    const l = layer(width(PM)), { R, O } = tools(l.g), w = l.c.width;
+    R(0, 0, w, 128, "#E2D8C4"); R(0, 84, w, 44, "#D2C5AC"); R(0, 84, w, 1, "#F2EADA");
+    for (let x = 0, i = 0; x < w; x += BAY, i++) {
+      const wx = x + 78;
+      R(wx - 3, 25, 92, 62, "#8A7A64"); l.g.clearRect(wx, 28, 86, 56);
+      for (const k of [28, 57]) R(wx + k - 1, 28, 2, 56, "#A8977E"); R(wx, 52, 86, 1, "#A8977E"); R(wx - 5, 85, 96, 3, "#F2EADA"); R(wx - 5, 88, 96, 1, "#8A7A64");
+      const drop = 5 + (hash(i, 4) * 12 | 0); for (let y = 28; y < 28 + drop; y += 3) { R(wx, y, 86, 2, "#F4EEE0"); R(wx, y + 2, 86, 1, "#C8BBA2"); }           // blinds
+      // noticeboard or shelf under the dashboard
+      if (i % 2) { R(x + 8, 92, 56, 26, "#6A4A34"); R(x + 10, 94, 52, 22, "#C89A62"); for (let k = 0; k < 7; k++) R(x + 13 + (k % 4) * 12, 96 + (k / 4 | 0) * 10, 9, 7, ["#F4F1EA", "#FFE08A", "#A8D8C0", "#F0B0A8"][hash(k, i) * 4 | 0]); }
+      else { R(x + 8, 92, 56, 34, "#7A5A40"); for (let s = 0; s < 2; s++) { R(x + 10, 94 + s * 16, 52, 14, "#4A3628"); for (let k = 0; k < 10; k++) { const bh = 9 + hash(k, s + i) * 4; R(x + 11 + k * 5, 108 + s * 16 - bh, 4, bh, ["#B8483C", "#3E7A8A", "#D8A040", "#5A8A50", "#E8E0D0"][hash(k * 3, s + i) * 5 | 0]); } } }
+      // desk island in front of the window
+      const dx = wx + 4; R(dx, 106, 82, 4, "#F0E6D2"); R(dx, 110, 82, 2, "#8A7A64"); R(dx + 3, 112, 3, 15, "#6A6A78"); R(dx + 76, 112, 3, 15, "#6A6A78"); R(dx + 30, 112, 20, 13, "#B8AC98"); R(dx + 30, 118, 20, 1, "#8A7A64");
+      for (const k of [8, 48]) { R(dx + k - 1, 88, 24, 16, INK); R(dx + k + 9, 104, 4, 2, INK); R(dx + k + 4, 105, 14, 1, INK); }
+      R(dx + 36, 101, 5, 5, "#F4F1EA"); R(dx + 41, 102, 1, 3, "#F4F1EA");
+      R(dx + 72, 98, 7, 8, "#B8604A"); O(dx + 75, 93, 6, 5, "#3E8A50"); O(dx + 72, 89, 3, 4, "#56A862"); O(dx + 79, 90, 3, 4, "#2E7044");
+    }
+    R(0, 0, w, 20, "#4E4238"); for (let x = 0; x < w; x += 8) R(x, 0, 1, 20, "#3E342C"); R(0, 20, w, 2, "#8A7A64");                                     // ceiling tiles
+    for (let x = 22; x < w; x += 88) { R(x - 1, 22, 42, 4, INK); R(x, 23, 40, 2, "#FFF8E0"); }
+    return l.c;
+  }
+  function room() {                                         // the server room: white walls, grey racks, one missing
+    const l = layer(340), { R } = tools(l.g);
+    R(0, 0, 340, 128, "#D4DCE4"); for (let x = 0; x < 340; x += 38) R(x, 14, 1, 114, "#BCC6D2"); R(0, 0, 340, 21, "#3A4656"); for (let x = 0; x < 340; x += 38) R(x, 0, 1, 21, "#2C3644");
+    R(0, 20, 340, 5, "#8A98AA"); R(0, 20, 340, 1, "#F4F8FA"); for (let x = 0; x < 340; x += 6) R(x, 22, 3, 2, "#5A6878");
+    for (let x = 0; x < 340; x++) { const u = (x % 68) / 68, s = Math.sin(u * Math.PI); R(x, 25 + s * 8, 1, 1, "#2A86D0"); R(x, 25 + s * 5, 1, 1, "#E0A030"); }
+    for (let x = 24; x < 340; x += 78) { R(x - 1, 25, 48, 5, INK); R(x, 26, 46, 3, "#FFFFFF"); }
+    for (let i = 0; i < 8; i++) {
+      const x = 22 + i * 39;
+      if (i === 5) {                                        // where the boss used to stand
+        R(x - 1, 46, 38, 81, "#6A7888"); R(x + 1, 48, 34, 78, "#3A4454"); R(x + 1, 118, 34, 8, "#2A3240");
+        for (const [k, c, n] of [[6, "#2A86D0", 34], [13, "#E0404C", 22], [21, "#E8B028", 42], [28, "#2A86D0", 16]]) { for (let j = 0; j < n; j++) R(x + k + Math.sin(j * .3 + k) * 2, 48 + j, 2, 1, c); R(x + k + Math.sin(n * .3 + k) * 2 - 1, 48 + n, 3, 2, "#FFF0B0"); }
+        continue;
       }
+      R(x - 1, 45, 38, 82, "#4A5668"); R(x, 46, 36, 80, "#A8B4C4"); R(x, 46, 36, 2, "#F0F4F8"); R(x + 34, 46, 2, 80, "#7A8898"); R(x + 4, 51, 27, 72, "#28303E");
+      for (let j = 0; j < 9; j++) { R(x + 5, 53 + j * 8, 25, 6, "#3A4454"); R(x + 5, 53 + j * 8, 25, 1, "#5A6878"); for (let k = 0; k < 5; k++) R(x + 17 + k * 2, 55 + j * 8, 1, 3, "#1E2632"); }
     }
     return l.c;
   }
-  function floor() {                                        // raised floor tiles
-    const l = layer(W), { R, glow } = tools(l.g), top = FLOOR[0] - 5;
-    R(0, top, W, VH - top, "#3A4258"); R(0, top, W, 2, "#96A4C0"); R(0, top + 2, W, 2, "#161A28");
-    for (let j = 0, y = top + 4; y < VH; j++, y += 9 + j * 2) {
-      R(0, y, W, 1, "#222838"); R(0, y + 1, W, 1, "#4A546E");
-      for (let x = 0; x < W; x += 32) R(x - j * 3, y, 1, 9 + j * 2, "#222838");
-    }
-    for (let i = 0; i < 90; i++) { const x = (hash(i, 1) * W / 32 | 0) * 32 + 4, y = top + 7; for (let k = 0; k < 5; k++) R(x + k * 5, y, 2, 2, "#1A1E2E"); }  // air grilles
-    for (let x = 60; x < W; x += 212) { l.g.globalAlpha = .12; R(x, top + 10, 60, 3, "#8AD8FF"); R(x + 8, top + 17, 44, 2, "#C6FF3D"); l.g.globalAlpha = 1; }
-    for (let x = 1284; x < W; x += 8) R(x, top + 2, 4, 2, "#FFD166");
+  function floor() {                                        // carpet tiles with window light, then raised floor
+    const l = layer(W), { R } = tools(l.g), top = FLOOR[0] - 5;
+    R(0, top, W, VH - top, "#8E8478"); R(0, top, W, 2, "#5A4A3C"); R(0, top + 2, W, 1, "#A89C8C");
+    const rows = [130, 138, 149, 163, 180];
+    for (let r = 0; r < 4; r++) { const y = rows[r], h = rows[r + 1] - y, tw = 30 + r * 7; for (let x = -(r * 15), i = 0; x < ROOM; x += tw, i++) { R(x, y, tw, h, (i + r) % 2 ? "#978C7E" : "#8A8074"); R(x, y, tw, 1, "#7A7064"); R(x, y, 1, h, "#7A7064"); for (let k = 0; k < 5; k++) R(x + 3 + hash(i * 9 + k, r) * (tw - 6), y + 2 + hash(k, i + r) * (h - 3), 2, 1, "#A0968A"); } }
+    l.g.globalAlpha = .2; for (let x = 110; x < ROOM - 90; x += 235) for (let y = 131; y < VH; y++) for (const k of [0, 32, 64]) { const sx = x + k + (y - 131) * .9; R(sx, y, 26, 1, "#FFE9B0"); } l.g.globalAlpha = 1;
+    R(ROOM, top, W - ROOM, VH - top, "#AEB8C4"); R(ROOM, top, W - ROOM, 2, "#5A6878");
+    for (let r = 0; r < 4; r++) { const y = rows[r], h = rows[r + 1] - y, tw = 34 + r * 7; for (let x = ROOM - r * 17, i = 0; x < W; x += tw, i++) { if (x + tw < ROOM) continue; const a = Math.max(ROOM, x); R(a, y, x + tw - a, h, hash(i, r) > .5 ? "#B2BCC8" : "#A8B2BE"); R(a, y, x + tw - a, 1, "#D4DCE4"); R(a, y, 1, h, "#8490A0"); if (hash(i, r + 4) < .2) for (let j = y + 3; j < y + h - 1; j += 3) for (let k = a + 5; k < x + tw - 5; k += 4) R(k, j, 2, 1, "#5A6878"); } }
+    for (let x = ROOM + 4; x < W; x += 8) R(x, top + 2, 4, 2, "#E0A030");
     return l.c;
   }
   const APPS = ["ORDERS", "BILLING", "PAYROLL", "STOCK", "CRM", "INVOICES", "CLAIMS", "HR"];
-  function dashboard(ctx, x, y, i, t, camX) {               // app status screen on the wall
-    const { R, glow } = tools(ctx), down = camX > 500 && hash(i, 21) < (camX > 900 ? .7 : .35);
-    R(x - 1, y - 1, 58, 38, "#07090F"); R(x, y, 56, 36, down ? "#2A0E1C" : "#0C1A2A"); R(x, y, 56, 8, down ? "#7A1E34" : "#1E4A60");
-    E.ctext(APPS[i % APPS.length], x + 25, y + 2, "#EAF6FF"); R(x + 50, y + 2, 4, 4, down ? (Math.floor(t * 4) % 2 ? "#FF4A55" : "#5A1420") : "#7CF0A8");
-    if (down) { E.ctext("ERROR 500", x + 28, y + 14, "#FF7C88"); for (let k = 0; k < 52; k += 4) R(x + 2 + k, y + 30, 3, 2, "#A8283C"); }
-    else for (let k = 0; k < 13; k++) { const h = 4 + (Math.sin(t * 1.4 + k * .8 + i * 2) * .5 + .5) * 14 + hash(k, i) * 5; R(x + 3 + k * 4, y + 33 - h, 3, h, k % 4 ? "#35A8C8" : "#C6FF3D"); }
-    glow(x + 28, y + 18, 30, down ? "#FF2040" : "#2090D0", .035);
+  function dashboard(R, x, y, i, t, camX) {                 // app status screen on the wall. More of them fail the further you get
+    const down = camX > 500 && hash(i, 21) < (camX > 900 ? .75 : .4);
+    R(x - 2, y - 2, 60, 40, INK); R(x, y, 56, 36, down ? "#3A101E" : "#12283A"); R(x, y, 56, 8, down ? "#A02840" : "#2A6A88");
+    E.ctext(APPS[i % APPS.length], x + 25, y + 2, "#FFFFFF"); R(x + 50, y + 2, 4, 4, down ? (Math.floor(t * 4) % 2 ? "#FF4A55" : "#5A1420") : "#7CF0A8");
+    if (down) { E.ctext("ERROR 500", x + 28, y + 15, "#FF9AA4"); for (let k = 0; k < 52; k += 4) R(x + 2 + k, y + 30, 3, 2, "#C8384C"); }
+    else for (let k = 0; k < 13; k++) { const h = 4 + (Math.sin(t * 1.4 + k * .8 + i * 2) * .5 + .5) * 14 + hash(k, i) * 5; R(x + 3 + k * 4, y + 34 - h, 3, h, k % 4 ? "#4AC0E0" : "#C6FF3D"); }
+    return down;
   }
-  function sign(ctx, x, y, s, c) { const { R } = tools(ctx), w = E.textW(s) + 10; R(x - w / 2 - 1, y - 1, w + 2, 13, "#07090F"); R(x - w / 2, y, w, 11, "#16324A"); R(x - w / 2, y, w, 1, "#4A7A9A"); E.ctext(s, x, y + 3, c); }
+  function sign(R, x, y, s, c) { const w = E.textW(s) + 10; R(x - w / 2 - 1, y - 1, w + 2, 13, INK); R(x - w / 2, y, w, 11, c); E.ctext(s, x, y + 3, "#FFFFFF"); }
 
   function paint(ctx, camX, t) {
-    cache = cache || { wall: wall(), rk: racks(), floor: floor() };
-    const { R, O, glow } = tools(ctx);
-    ctx.drawImage(cache.wall, -Math.round(camX * PW), 0);
-    const mo = Math.round(camX * PM);
-    ctx.drawImage(cache.rk, -mo, 0);
-    for (let x = 4, i = 0; x < width(PM) + 60; x += RACKS, i++) {
-      const sx = x - mo; if (sx < -RACKS || sx > VW + 10) continue;
-      for (let n = 0; n < 2; n++) for (let j = 0; j < 10; j++) for (let k = 0; k < 4; k++) {     // blinking lights
-        const on = hash(i * 40 + n * 10 + j, k + (Math.floor(t * (2 + k) + j * 1.7) % 7));
-        if (on > .35) R(sx + n * 33 + 6 + k * 3, 54 + j * 7, 2, 1, on > .93 ? "#FF4A55" : on > .7 ? "#FFD166" : "#7CF0A8");
+    cache = cache || { city: city(), office: office(), room: room(), floor: floor() };
+    const { R } = tools(ctx), mo = Math.round(camX * PM), rx = Math.round(ROOM - camX);
+    if (rx > 0) {
+      ctx.drawImage(cache.city, -Math.round(camX * PC), 0);
+      ctx.drawImage(cache.office, -mo, 0);
+      for (let x = 0, i = 0; x < width(PM); x += BAY, i++) {
+        const sx = x - mo; if (sx < -BAY || sx > VW) continue;
+        const down = dashboard(R, sx + 8, 49, i, t, camX);
+        for (const k of [90, 130]) { R(sx + k, 89, 22, 14, down ? "#7A1E34" : "#2A6A88"); for (let j = 0; j < 4; j++) R(sx + k + 2, 91 + j * 3, 5 + hash(i * 5 + j, k + (down ? 0 : Math.floor(t + j))) * 12, 1, down ? "#FF9AA4" : "#D8F4FA"); }
+        ctx.save(); ctx.globalAlpha = .07; ctx.fillStyle = "#FFF0C0"; for (const k of [0, 30, 60]) { ctx.beginPath(); ctx.moveTo(sx + 78 + k, 30); ctx.lineTo(sx + 102 + k, 30); ctx.lineTo(sx + 150 + k, 128); ctx.lineTo(sx + 120 + k, 128); ctx.fill(); } ctx.restore();   // sunbeams
       }
-      dashboard(ctx, sx + 82, 52, i * 2, t, camX); dashboard(ctx, sx + 82, 94 - 1, i * 2 + 1, t, camX);
     }
-    // cable trays and patch cables under the ceiling
-    R(0, 0, VW, 9, "#0C101C"); R(0, 9, VW, 2, "#4A5674");
-    for (let x = -((camX * .8) % 36) - 36; x < VW + 36; x += 36) {
-      for (let k = 0; k <= 36; k += 2) { const u = k / 36; R(x + k, 11 + Math.sin(u * Math.PI) * 7, 2, 1, "#2A70A0"); R(x + k, 11 + Math.sin(u * Math.PI) * 4, 2, 1, "#A88A30"); }
-      R(x, 6, 2, 8, "#66749C");
-    }
-    // ceiling light bars
-    for (let x = 90; x < W; x += 190) { const sx = x - camX * .9; if (sx < -60 || sx > VW + 60) continue; R(sx - 1, 9, 1, 10, "#66749C"); R(sx + 20, 9, 1, 10, "#66749C"); R(sx - 8, 19, 36, 4, "#07090F"); R(sx - 7, 20, 34, 2, "#EAF6FF"); glow(sx + 10, 24, 26, "#A0D0FF", .05); }
-    for (const [wx, s, c] of [[86, "MEGACORP BACK OFFICE", "#EAF6FF"], [350, "COFFEE CORNER", "#FFD166"], [640, "APP SERVERS", "#8AD8FF"], [1010, "BATCH JOBS", "#8AD8FF"], [1380, "PROD HALL B", "#FF7C88"]]) {
-      const sx = Math.round(wx - camX); if (sx > -70 && sx < VW + 70) sign(ctx, sx, 28, s, c);
+    for (const [wx, s, c] of [[86, "MEGACORP BACK OFFICE", "#2A5A78"], [350, "COFFEE CORNER", "#A8602C"], [640, "ACCOUNTS", "#2A5A78"], [1010, "PAYROLL", "#2A5A78"], [1200, "SERVER ROOM >", "#A02840"]]) { const sx = Math.round(wx - camX); if (sx > -70 && sx < VW + 70) sign(R, sx, 27, s, c); }
+    if (rx < VW) {
+      ctx.drawImage(cache.room, rx, 0);
+      for (let i = 0; i < 8; i++) if (i !== 5) for (let j = 0; j < 9; j++) for (let k = 0; k < 3; k++) { const on = hash(i * 40 + j, k + (Math.floor(t * (2 + k) + j * 1.7) % 7)); if (on > .35) R(rx + 28 + i * 39 + k * 3, 56 + j * 8, 2, 1, on > .85 ? "#FF4A55" : on > .6 ? "#FFD166" : "#7CF0A8"); }
+      for (const [k, n] of [[6, 34], [21, 42]]) if (Math.floor(t * 9 + k) % 5 === 0) { const x = rx + 217 + k, y = 50 + n; R(x - 1, y, 4, 1, "#FFFFFF"); R(x, y - 1, 2, 3, "#FFD166"); R(x + 4, y + 4, 1, 1, "#FFD166"); }                          // the torn cables spark
+      R(rx - 6, 0, 8, 128, INK); R(rx - 5, 0, 5, 128, "#8A98AA"); R(rx - 5, 0, 1, 128, "#F0F4F8");                                                       // glass partition frame
     }
     ctx.drawImage(cache.floor, -Math.round(camX), 0);
-    for (const p of PLATFORMS) {                            // mesh cable trays hung from the ceiling
-      const x = Math.round(p.x - camX); if (x > VW || x + p.w < 0) continue;
-      for (const cx of [x + 5, x + p.w - 7]) R(cx, 9, 2, p.y - 9, "#66749C");
-      R(x - 1, p.y - 1, p.w + 2, 9, "#05070D"); R(x, p.y, p.w, 2, "#C4CCEC"); R(x, p.y + 2, p.w, 5, "#505A88"); for (let i = x + 3; i < x + p.w - 2; i += 6) R(i, p.y + 3, 3, 3, "#1A2038");
+    for (const p of PLATFORMS) {                            // rows of filing cabinets, solid enough to stand on
+      const x = Math.round(p.x - camX); if (x > VW || x + p.w < 0) continue; const h = 131 - p.y;
+      R(x - 1, p.y - 1, p.w + 2, h + 1, INK); R(x, p.y, p.w, h - 1, "#6E8A8C"); R(x, p.y, p.w, 3, "#D4E4E0"); R(x, p.y + 3, p.w, 1, "#4A6264");
+      const n = Math.round(p.w / 24), cw = p.w / n; for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) { const cx = Math.round(x + i * cw), y = p.y + 5 + j * 12; R(cx + 2, y, cw - 4, 11, "#86A4A4"); R(cx + 2, y, cw - 4, 1, "#B4CCC8"); R(cx + cw / 2 - 4, y + 3, 8, 3, "#F4F1EA"); R(cx + cw / 2 - 3, y + 8, 6, 1, INK); }
+      for (let i = 1; i < n; i++) R(x + i * cw, p.y + 3, 1, h - 4, "#4A6264");
     }
   }
   (window.LEVELS = window.LEVELS || {})["v2-roastery"] = { name: "The Back Office", width: W, floor: FLOOR, platforms: PLATFORMS, gaps: GAPS, paint };
@@ -10632,7 +10941,7 @@ window.EKit || (window.EKit = (function () {
       const u = W.t - s, j = u > 1.4 && Math.floor(W.t * 14) % 2 ? 3 : 0;
       R(80 + j, 56, 160, 40, u > 1.8 ? "#FF3D5A" : E.LIME); R(81 + j, 57, 158, 38, "#0A0F1C");
       E.ctext(u > 1.8 ? "OBJECTION!" : "LEVEL PATCHED", 160 + j, 63, u > 1.8 ? "#FF3D5A" : E.LIME, 2);
-      E.ctext(u > 0.9 ? "SOURCE: DOG V. TUESDAY" : "ENTER FOR THE NEXT ONE", 160 - j, 84, E.WHITE);
+      E.ctext(u > 0.9 ? "SOURCE: DOG V. TUESDAY" : E.touch ? "TAP FOR THE NEXT ONE" : "ENTER FOR THE NEXT ONE", 160 - j, 84, E.WHITE);
     }
     const boss = W.foes.find((e) => e.def.boss && !e.dead), sn = boss && boss.mem.snag;
     if (sn) { const x = Math.round(sn.h.x - W.camX), y = Math.round(sn.h.y - sn.h.z) - 80; const c = Math.floor(W.t * 8) % 2 ? E.PINK : E.GOLD; E.ctext("> <", x, y, c, 2); E.ctext(sn.h.cpu ? "STUCK" : "LEFT/RIGHT SWAPPED", clamp(x, 40, 280), y - 9, c); }

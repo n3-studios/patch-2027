@@ -1,9 +1,18 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Patch 2027</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#05070D"><meta name="apple-mobile-web-app-capable" content="yes">
 <style>
   html,body{margin:0;height:100%;background:#05070D}
   body{display:flex;align-items:center;justify-content:center;overflow:hidden}
-  canvas{width:min(100vw,177.78vh);image-rendering:pixelated;display:block}
+  #c{width:min(100vw,177.78vh);width:min(100vw,177.78dvh);image-rendering:pixelated;display:block}
+  @media (hover:none) and (pointer:coarse){
+    html,body{height:100vh;height:100dvh;overscroll-behavior:none;touch-action:none}
+  }
+  /* phone held upright: picture near the top, room for the touch controls below */
+  @media (hover:none) and (pointer:coarse) and (orientation:portrait){
+    body{box-sizing:border-box;align-items:flex-start;padding-top:calc(env(safe-area-inset-top) + 56px)}
+  }
   pre{position:fixed;left:0;bottom:0;color:#6F86A8;font:11px monospace;white-space:pre-wrap;margin:4px}
 </style>
 <body>
