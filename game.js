@@ -194,7 +194,7 @@
     if (W.sIdx >= W.stage.sections.length) {
       W.phase = "clear"; W.clock = 7; E.sfx("won");
       const last = E.ORDER.indexOf(W.id) === E.ORDER.length - 1;
-      if (last) { W.phase = "end"; W.clock = 20; W.foes = []; }
+      if (last) { W.phase = "end"; W.clock = 20; W.foes = []; if (E.ending.on()) E.ending.start(); }
     } else { E.sfx("go"); W.goBlink = 0; }
   }
 
@@ -212,7 +212,7 @@
   W.confirm = function () {
     if (W.phase === "lost") W.retry();
     else if (W.phase === "clear") W.nextLevel();
-    else if (W.phase === "end") W.load(E.ORDER[0]);
+    else if (W.phase === "end" && (!E.ending.on() || E.ending.skip())) G.finish();
   };
 
   /* ---------- camera: follows the human hosts (both if nobody is playing), never scrolls back ---------- */
@@ -287,6 +287,7 @@
     const allCpu = W.hosts.every((h) => h.cpu);
     if (W.phase === "banner") { W.clock -= dt; if (W.clock <= 0) W.phase = "play"; return; }
     if (W.phase === "lost") { W.clock -= dt; if (W.clock <= 0 && allCpu) W.retry(); return; }
+    if (W.phase === "end" && E.ending.on()) { E.ending.update(dt); if (E.ending.done && allCpu) G.finish(); return; }
     if (W.phase === "clear" || W.phase === "end") {
       W.clock -= dt;
       if (Math.random() < dt * (W.phase === "end" ? 6 : 3)) { E.sfx("bang"); W.burst(W.camX + 30 + Math.random() * 260, 40 + Math.random() * 60, 40, [[E.LIME, "#FFF6B0"], [E.PINK, "#fff"], [E.CY, "#fff"]][(Math.random() * 3) | 0]); }
@@ -1531,6 +1532,8 @@
 
   E.draw = () => {
     const g = E.g; if (!W.level) return;
+    const ending = E.ending.on(), paused = () => { if (E.paused) card("PAUSED", E.touch ? "TAP TO CONTINUE" : "SPACE TO CONTINUE", E.CY); };
+    if (ending && E.ending.inStudio) { E.ending.draw(); paused(); return; }
     const cam = Math.round(W.camX), real = W.camX; W.camX = cam;
     const jolt = W.shake > 0.3 && !E.paused ? [Math.round(Math.sin(performance.now() / 11) * W.shake), Math.round(Math.cos(performance.now() / 14) * W.shake * 0.6)] : [0, 0];
     g.save(); g.translate(jolt[0], jolt[1]);
@@ -1540,7 +1543,7 @@
     if (W.stage.draw) W.stage.draw(W, g, cam, W.t);
     for (const h of W.hazards) drawHazard(h);
     E.props.drawFields();
-    const list = [...W.props.filter((p) => p.state !== "held" && p.state !== "gone").map((p) => [p.y - 0.5, () => E.props.drawOne(p)]), ...W.hosts.map((h) => [h.down ? h.y - 2 : h.y, () => drawHost(h)]), ...W.foes.map((e) => [e.y, () => drawFoe(e)]), ...W.shots.map((p) => [p.y, () => drawShot(p)]), ...W.pickups.filter((p) => !p.taken && !p.hidden).map((p) => [p.y - 1, () => drawPickup(p)])];
+    const list = [...W.props.filter((p) => p.state !== "held" && p.state !== "gone").map((p) => [p.y - 0.5, () => E.props.drawOne(p)]), ...(ending ? [] : W.hosts).map((h) => [h.down ? h.y - 2 : h.y, () => drawHost(h)]), ...W.foes.map((e) => [e.y, () => drawFoe(e)]), ...W.shots.map((p) => [p.y, () => drawShot(p)]), ...W.pickups.filter((p) => !p.taken && !p.hidden).map((p) => [p.y - 1, () => drawPickup(p)])];
     list.sort((a, b) => a[0] - b[0]).forEach((a) => a[1]());
     E.props.drawDebris();
     W.fx.forEach((d) => R(d.x - cam, d.y, 2, 2, d.col));
@@ -1558,16 +1561,13 @@
     W.camX = real;
     g.restore();
     if (window.G && G.attract) return;                        // the title screen draws its own text
+    if (ending) { E.ending.draw(); paused(); return; }
     hud();
     E.power.drawCine();
     if (W.phase === "banner") card(W.banner[0], W.banner[1]);
     if (W.phase === "lost") card("SYSTEM DOWN", E.touch ? "TAP TO RETRY" : "ENTER TO RETRY", "#FF3D5A");
     if (W.phase === "clear") card("LEVEL PATCHED", E.touch ? "TAP FOR THE NEXT ONE" : "ENTER FOR THE NEXT ONE", E.LIME);
-    if (W.phase === "end") {
-      R(0, 40, 320, 66, "rgba(5,7,13,.7)");
-      ctext("HAPPY NEW YEAR", 160, 48, E.PINK, 3); ctext("2027", 160, 68, Math.floor(W.t * 4) % 2 ? E.LIME : E.CY, 5); ctext(E.touch ? "ALL PATCHED. TAP TO PLAY AGAIN" : "ALL PATCHED. ENTER TO PLAY AGAIN", 160, 97, E.WHITE);
-    }
-    if (E.paused) card("PAUSED", E.touch ? "TAP TO CONTINUE" : "SPACE TO CONTINUE", E.CY);
+    paused();
   };
 })();
 
@@ -1631,18 +1631,30 @@
   /* arcade attract screen: the computer plays behind it until someone presses a key or clicks */
   const SAVE = "patch2027.level";
   const saved = () => { try { return Math.min(E.ORDER.length - 1, Math.max(0, +localStorage.getItem(SAVE) || 0)); } catch (e) { return 0; } };
+  /* the run's numbers as they stood on entering each level, so carrying on after a reload keeps the count */
+  const RUN = "patch2027.stats";
+  const runs = () => { try { return JSON.parse(localStorage.getItem(RUN)) || {}; } catch (e) { return {}; } };
+  const setStats = (s) => { for (const k in W.stats) W.stats[k] = 0; for (const k in s) if (typeof s[k] === "number") W.stats[k] = s[k]; };
   let pick = 0;
   const load0 = W.load;
   W.load = (id) => {                                          // remember the furthest level a person has reached
     load0(id); const i = E.ORDER.indexOf(id);
-    if (!G.attract && W.hosts.some((h) => !h.cpu) && i > saved()) { try { localStorage.setItem(SAVE, i); } catch (e) {} }
+    if (G.attract || !W.hosts.some((h) => !h.cpu)) return;
+    try { if (i > saved()) localStorage.setItem(SAVE, i); localStorage.setItem(RUN, JSON.stringify(Object.assign(runs(), { [i]: W.stats }))); } catch (e) {}
   };
   function start() {
     G.attract = false; E.paused = false; E.hosts.held.clear();
-    for (const k in W.stats) W.stats[k] = 0;
+    setStats(pick ? runs()[pick] : null);
     W.hosts.forEach((h) => { h.cpu = true; h.ai = { wait: 0.4, react: 0, stuck: 0 }; });
     W.load(E.ORDER[pick]);
   }
+  /* after the ending: back to the title screen, or round again when only the computer is playing */
+  G.finish = () => {
+    const people = W.hosts.some((h) => !h.cpu);
+    setStats(null); E.hosts.held.clear();
+    if (people) { G.attract = true; pick = 0; W.hosts.forEach((h) => { h.cpu = true; h.ai = { wait: 0.4, react: 0, stuck: 0 }; }); }
+    W.load(E.ORDER[0]);
+  };
   function title() {
     E.R(0, 0, 320, 180, "rgba(5,7,13,.45)"); E.R(0, 22, 320, 66, "rgba(5,7,13,.8)"); E.R(0, 122, 320, 58, "rgba(5,7,13,.86)");
     E.ctext("LAST SPRINT TODAY PRESENTS", 160, 28, E.WHITE);
@@ -2058,6 +2070,1495 @@
   for (const t of ["gesturestart", "contextmenu"]) document.addEventListener(t, (e) => { if (E.touch && mine(e.target)) e.preventDefault(); }, { passive: false });
 
   if (matchMedia("(hover: none) and (pointer: coarse)").matches) show(true);
+})();
+
+;
+/* assets/pix.js */
+/* 8-bit drawing kit: 480x270 logical pixels, nearest-neighbour upscale. */
+(function () {
+  const W = 480, H = 270, LOOP = 60;
+  const BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+  function kit(canvas, w, h) {
+    const KW = w || W, KH = h || H; canvas.width = KW; canvas.height = KH;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    const px = (x, y, c) => { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, 1, 1); };
+    const rect = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); };
+    // ordered dither: draw colour c where level (0..1) beats the Bayer threshold
+    const dither = (x, y, w, h, c, levelFn) => {
+      ctx.fillStyle = c;
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+        const X = x + i, Y = y + j, l = levelFn(X, Y);
+        if (l > 0 && l * 16 > BAYER[Y & 3][X & 3] + 0.5) ctx.fillRect(X, Y, 1, 1);
+      }
+    };
+    const line = (x0, y0, x1, y1, c) => { // Bresenham
+      x0 |= 0; y0 |= 0; x1 |= 0; y1 |= 0;
+      const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1; let e = dx + dy;
+      for (;;) { px(x0, y0, c); if (x0 === x1 && y0 === y1) break; const e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } }
+    };
+    const sprite = (x, y, rows, pal) => { // rows: strings, '.' transparent, other chars index pal
+      rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const k = r[i]; if (k !== "." && pal[k]) px(x + i, y + j, pal[k]); } });
+    };
+    return { ctx, px, rect, dither, line, sprite, W: KW, H: KH };
+  }
+
+  // 3x5 and 5x7 bitmap fonts (drawn by hand)
+  const F3 = {
+    A: ["111", "101", "111", "101", "101"], B: ["110", "101", "110", "101", "110"], C: ["111", "100", "100", "100", "111"],
+    D: ["110", "101", "101", "101", "110"], E: ["111", "100", "110", "100", "111"], F: ["111", "100", "110", "100", "100"],
+    H: ["101", "101", "111", "101", "101"], I: ["111", "010", "010", "010", "111"], N: ["1001", "1101", "1011", "1001", "1001"],
+    O: ["111", "101", "101", "101", "111"], P: ["111", "101", "111", "100", "100"], R: ["110", "101", "110", "101", "101"],
+    S: ["111", "100", "111", "001", "111"], T: ["111", "010", "010", "010", "010"], Y: ["101", "101", "010", "010", "010"],
+    W: ["101", "101", "111", "111", "101"], U: ["101", "101", "101", "101", "111"], L: ["100", "100", "100", "100", "111"],
+    M: ["101", "111", "111", "101", "101"], G: ["111", "100", "101", "101", "111"], K: ["101", "101", "110", "101", "101"],
+    "0": ["111", "101", "101", "101", "111"], "1": ["010", "110", "010", "010", "111"], "2": ["111", "001", "111", "100", "111"],
+    "7": ["111", "001", "010", "010", "010"], "9": ["111", "101", "111", "001", "111"], "5": ["111", "100", "111", "001", "111"],
+    ":": ["0", "1", "0", "1", "0"], ".": ["0", "0", "0", "0", "1"], "?": ["111", "001", "011", "000", "010"], "!": ["1", "1", "1", "0", "1"],
+    "$": ["011", "110", "010", "011", "110"], "-": ["000", "000", "111", "000", "000"], "/": ["001", "001", "010", "100", "100"], " ": ["0", "0", "0", "0", "0"], Q: ["111", "101", "101", "111", "001"], X: ["101", "101", "010", "101", "101"], Z: ["111", "001", "010", "100", "111"], J: ["001", "001", "001", "101", "111"], V: ["101", "101", "101", "101", "010"], B: ["110", "101", "110", "101", "110"],
+  };
+  const F5 = {
+    "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"], "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+    "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"], H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+    A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"], P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+    Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+  };
+  function text(k, s, x, y, c, font, gap) {
+    font = font || F3; gap = gap == null ? 1 : gap; let cx = x;
+    for (const ch of s) { const g = font[ch] || font[" "]; g.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === "1") k.px(cx + i, y + j, c); }); cx += g[0].length + gap; }
+    return cx - x - gap;
+  }
+  function textWidth(s, font, gap) { font = font || F3; gap = gap == null ? 1 : gap; let w = 0; for (const ch of s) w += (font[ch] || font[" "])[0].length + gap; return w - gap; }
+
+  // periodic value noise (loop-safe)
+  function hash(x, y, z) { let h = (x * 374761393 + y * 668265263 + z * 2147483647) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+  function vn(x, y, z, px, py, pz) {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), xf = x - xi, yf = y - yi, zf = z - zi;
+    const s = (t) => t * t * (3 - 2 * t), u = s(xf), v = s(yf), w = s(zf), m = (a, p) => ((a % p) + p) % p;
+    const X0 = m(xi, px), X1 = m(xi + 1, px), Y0 = m(yi, py), Y1 = m(yi + 1, py), Z0 = m(zi, pz), Z1 = m(zi + 1, pz);
+    const L = (a, b, t) => a + (b - a) * t;
+    return L(L(L(hash(X0, Y0, Z0), hash(X1, Y0, Z0), u), L(hash(X0, Y1, Z0), hash(X1, Y1, Z0), u), v),
+             L(L(hash(X0, Y0, Z1), hash(X1, Y0, Z1), u), L(hash(X0, Y1, Z1), hash(X1, Y1, Z1), u), v), w);
+  }
+  function fbm(x, y, z, px, py, pz) { let s = 0, a = 0.5; for (let o = 0; o < 4; o++) { s += a * vn(x, y, z, px, py, pz); x *= 2; y *= 2; z *= 2; px *= 2; py *= 2; pz *= 2; a *= 0.5; } return s; }
+
+  function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
+
+  window.Pix = { W, H, LOOP, kit, text, textWidth, F3, F5, fbm, vn, rng, BAYER };
+})();
+
+;
+/* assets/chars3/rui.js */
+/* Rui: black Coffee and Bytes cap, black hoodie, AirPods. Generated by src/gen.py */
+window.Chars3 = window.Chars3 || { reg: {}, register(id, def) { this.reg[id] = def; },
+  draw(k, id, pose, x, y, flip) { const d = this.reg[id], p = d.poses[pose]; p.rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const c = r[i]; if (c !== "." && d.pal[c]) k.px(flip ? x - (i - p.ax) : x + (i - p.ax), y + (j - p.ay), d.pal[c]); } }); } };
+Chars3.register("rui", {
+  pal: {"s": "#EAB595", "H": "#F8CDAE", "S": "#CB9074", "T": "#9C6450", "m": "#B06458", "e": "#2A1C22", "E": "#FDF0E7", "k": "#1D1C22", "K": "#3A3842", "c": "#111014", "L": "#EFE2CC", "w": "#F4F1EA", "v": "#B9B4AC", "j": "#211F27", "J": "#3D3844", "d": "#18171D", "D": "#0E0D11", "a": "#211F27", "A": "#3D3844", "q": "#18171D", "p": "#2C3345", "P": "#404A60", "r": "#1E2331", "o": "#E4DCCD", "O": "#FBF6EC", "u": "#968C7E"},
+  poses: {
+    front: { ax: 11, ay: 65, rows: [
+      ".........ckkkK..........",
+      ".......cckkkkkKK........",
+      "......ccLLkLLLLkK.......",
+      "......ckkkkkkkkkK.......",
+      "......cckLLkLLLkK.......",
+      "......cKKKKKKKKKK.......",
+      ".......TTTTTTTTT........",
+      "......SSTTsssTTsS.......",
+      "......SSsesssessH.......",
+      "......wSssssHsssw.......",
+      "......wSsssSSssHw.......",
+      ".......SSsmmmsHs........",
+      "........SSssssH.........",
+      ".......JDTSssSDJK.......",
+      "......JjdDSsSDdjJ.......",
+      "....djdjjdDSDdjjJjJ.....",
+      "..djjjjddjjDjjjdjjjjJ...",
+      ".djjjjjjjwjjjwjjjjjjjJ..",
+      ".djjJjjjjwjjjwjjjjdjjJ..",
+      ".djjJjjjjwjjjwjjjjdjjJ..",
+      ".djjDjjjjwjjjwjjjjDjjJ..",
+      ".djjDjjjjwjjjwjjjjDjjJ..",
+      ".djjDjjjjwjjjwjjjjDjjJ..",
+      "djjJDjdjjwjjjwjjjjDdjjJ.",
+      "djjJDjdjjwjjjwjjjjDdjjJ.",
+      "djjJDjdjjvjjjvjjjjDdjjJ.",
+      "djjDdjdjjjjjjjjjjjJDjjJ.",
+      "qaaD.ddjDDDDDDDjjjJDaaA.",
+      "qaaD.ddDjjjjjjjJjjJDaaA.",
+      "qaaD.dDjjjjjjjjjJJ.DaaA.",
+      "qaaD.dDjjjjjjjjjJJ.DaaA.",
+      "qaaD.dDjjjjjjjjjJJ.DaaA.",
+      "qaaD.ddjjjjjjjjjjJ.DaaA.",
+      "qaaD.DDDDDDDDDDDDD.DaaA.",
+      "qaaD.djdjdjjjJjJjJ.DaaA.",
+      "qaaA.djdjdjjjJjJjJ..qaaA",
+      "DDD..djjjjjjjjjjjJ..DDD.",
+      "SsH..rpppprppppppP..SsH.",
+      "Sss..rpppprppppppP..SsH.",
+      "SsH..rpppprppppppP..SsH.",
+      "Ss...rppppPrrppppP...sH.",
+      ".S...rppppP.rppppP...s..",
+      ".....rppppP.rppppP......",
+      ".....rppppP.rppppP......",
+      ".....rppppP.rppppP......",
+      ".....rppppP..rppppP.....",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rprpP......",
+      ".....rprpP...rprpP......",
+      ".....rprpP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      "....uoooO.....uoooO.....",
+      "...uooooOO...uooooOO....",
+      "...uooooOO...uooooOO....",
+      "...uuuuuuu...uuuuuuu....",
+    ] },
+    wave: { ax: 11, ay: 65, rows: [
+      ".........ckkkK.............",
+      ".......cckkkkkKK...........",
+      "......ccLLkLLLLkK.....sHsH.",
+      "......ckkkkkkkkkK.....sHsH.",
+      "......cckLLkLLLkK.....sssH.",
+      "......cKKKKKKKKKK....SsssH.",
+      ".......TTTTTTTTT.....ssssH.",
+      "......SSTTsssTTsS....SsssH.",
+      "......SSsesssessH.....SsH..",
+      "......wSssssHsssw.....qqq..",
+      "......wSsssSSssHw.....qaA..",
+      ".......SSsmmmsHs......qaA..",
+      "........SSssssH........qaA.",
+      ".......JDTSssSDJK......qaA.",
+      "......JjdDSsSDdjJ......qaA.",
+      "....djdjjdDSDdjjJjJ....qaA.",
+      "..djjjjddjjDjjjdjjjjJ..qaaA",
+      ".djjjjjjjwjjjwjjjjdjjJqaaA.",
+      ".djjJjjjjwjjjwjjjjjdjjqaaA.",
+      ".djjJjjjjwjjjwjjjjJ.djdjjJ.",
+      ".djjDjjjjwjjjwjjjjJ..ddjjJ.",
+      ".djjDjjjjwjjjwjjjjJ...djjJ.",
+      ".djjDjjjjwjjjwjjjjJ........",
+      "djjJDjdjjwjjjwjjjjJ........",
+      "djjJDjdjjwjjjwjjjjJ........",
+      "djjJDjdjjvjjjvjjjjJ........",
+      "djjDdjdjjjjjjjjjjjJ........",
+      "qaaD.ddjDDDDDDDjjjJ........",
+      "qaaD.ddDjjjjjjjJjjJ........",
+      "qaaD.dDjjjjjjjjjJJ.........",
+      "qaaD.dDjjjjjjjjjJJ.........",
+      "qaaD.dDjjjjjjjjjJJ.........",
+      "qaaD.ddjjjjjjjjjjJ.........",
+      "qaaD.DDDDDDDDDDDDD.........",
+      "qaaD.djdjdjjjJjJjJ.........",
+      "qaaA.djdjdjjjJjJjJ.........",
+      "DDD..djjjjjjjjjjjJ.........",
+      "SsH..rpppprppppppP.........",
+      "Sss..rpppprppppppP.........",
+      "SsH..rpppprppppppP.........",
+      "Ss...rppppPrrppppP.........",
+      ".S...rppppP.rppppP.........",
+      ".....rppppP.rppppP.........",
+      ".....rppppP.rppppP.........",
+      ".....rppppP.rppppP.........",
+      ".....rppppP..rppppP........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rprpP.........",
+      ".....rprpP...rprpP.........",
+      ".....rprpP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      "....uoooO.....uoooO........",
+      "...uooooOO...uooooOO.......",
+      "...uooooOO...uooooOO.......",
+      "...uuuuuuu...uuuuuuu.......",
+    ] },
+    sitR: { ax: 1, ay: 35, rows: [
+      "...cckkkK...................",
+      ".ccckkkkkKK.................",
+      "cckkkkkLLLkK................",
+      "ckkkkkLLkLLK................",
+      "cckkkkkkkkkKKKKK............",
+      "cckkkkkKKKKccccc............",
+      ".TSSSTTSSST.................",
+      ".TSSsSsseEs.................",
+      ".TSSsSsssssss...............",
+      "..TSsswsssssH...............",
+      "..TSSswsssmm................",
+      "....TSsssssS................",
+      ".....TSSSS..................",
+      ".JJj.TSss...................",
+      "JjjdDjjJs...................",
+      "djjjDjjjJ...................",
+      "ddjdjjJjjw..................",
+      "dDdjjjJjjw..................",
+      "djdjjjJjjwJ.................",
+      "djDdjjjJjwJ.................",
+      "ddDdjjjJjwJ.................",
+      "ddDdjjjJjwJ.................",
+      "ddjDjjJjjwJ.................",
+      "ddjDdjjJjjJ.................",
+      "ddjDdJJJjjJ.................",
+      ".djDdjjJJA..................",
+      ".djjdjjjjaAA................",
+      ".djjjddjjaaaDSsssH..........",
+      "ddjjjjDddqaaDSssssHpppp.....",
+      "DDDDDDDDDDqqDPSSSSrrrrr.....",
+      "djjjjJjJjJppqppppppPrrr.....",
+      ".rPPPPPPPPPppppppppPPrrr....",
+      ".ppppppppppppprpppppPrrr....",
+      ".ppprrrrrrrrrprpppppPrrr....",
+      ".ppppppppppppprrrpppPrrr....",
+      ".rrrrrrrrrrrrrrpppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rpppPrrrr....",
+      "...............rpppPrrrr....",
+      "...............rpppPrrrr....",
+      "...............rpppPrrrr....",
+      "...............rpppPrrrr....",
+      "...............uooooouuu....",
+      "...............uoooooOOuuuu.",
+      "...............uooooooOOuuuu",
+      "...............uuuuuuuuu....",
+    ] },
+    talkR: { ax: 1, ay: 35, rows: [
+      "...cckkkK...................",
+      ".ccckkkkkKK.................",
+      "cckkkkkLLLkK................",
+      "ckkkkkLLkLLK................",
+      "cckkkkkkkkkKKKKK............",
+      "cckkkkkKKKKccccc............",
+      ".TSSSTTSSST.................",
+      ".TSSsSsseEs.................",
+      ".TSSsSsssssss...............",
+      "..TSsswsssssH...............",
+      "..TSSswsssmm................",
+      "....TSssssmm................",
+      ".....TSSSS..................",
+      ".JJj.TSss...................",
+      "JjjdDjjJs...................",
+      "djjjDjjjJ...................",
+      "ddjdjjJjjw.........H........",
+      "dDdjjjJjjw........sH........",
+      "djdjjjJjjwJ....sssssHH......",
+      "djDjjjJjjwJ...DSssss........",
+      "ddDjjjJjjwJ.AAD.SSSSs.......",
+      "ddDjjjJjjwJAaaD.............",
+      "ddDdjjJjJJJaaaD.............",
+      "ddDdJJJJjjjaqq..............",
+      "ddDdjjjjjjjq................",
+      ".dDdjjjjjjj.................",
+      ".djdjjjjddd.................",
+      ".djjddddDDD.................",
+      "ddjjjjDjjJppppppppppppp.....",
+      "DDDDDDDDDDPPPPPPPPrrrrr.....",
+      "djjjjJjJjJpppppppppPrrr.....",
+      ".rPPPPPPPPPppppppppPPrrr....",
+      ".ppppppppppppprpppppPrrr....",
+      ".ppprrrrrrrrrprpppppPrrr....",
+      ".ppppppppppppprrrpppPrrr....",
+      ".rrrrrrrrrrrrrrpppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rppppPrrr....",
+      "...............rpppPrrrr....",
+      "...............rpppPrrrr....",
+      "...............rpppPrrrr....",
+      "...............rpppPrrrr....",
+      "...............rpppPrrrr....",
+      "...............uooooouuu....",
+      "...............uoooooOOuuuu.",
+      "...............uooooooOOuuuu",
+      "...............uuuuuuuuu....",
+    ] },
+    walkR1: { ax: 13, ay: 64, rows: [
+      "...........cckkkK............",
+      ".........ccckkkkkKK..........",
+      "........cckkkkkLLLkK.........",
+      "........ckkkkkLLkLLK.........",
+      "........cckkkkkkkkkKKKKK.....",
+      "........cckkkkkKKKKccccc.....",
+      ".........TSSSTTSSST..........",
+      ".........TSSsSsseEs..........",
+      ".........TSSsSsssssss........",
+      "..........TSsswsssssH........",
+      "..........TSSswsssmm.........",
+      "............TSsssssS.........",
+      ".............TSSSS...........",
+      ".........JJj.TSss............",
+      "........JjjdDjjJs............",
+      "........djjjDjjjJ............",
+      "........ddjdjjJjjw...........",
+      "........dDdjjjJjjw...........",
+      "........djdjjjJjjwJ..........",
+      "........dDdjjjJjjwJ..........",
+      "........dDjdjjjJjwJ..........",
+      "........dDjdjjjJjwJ..........",
+      "........dDjdjjJjjwJ..........",
+      "........dDjdjjJjjjJ..........",
+      "........ddjDdjjJjjJ..........",
+      "........ddjDdjjJjjJ..........",
+      ".........djDdjjJjjJ..........",
+      ".........djDqaaADDD..........",
+      ".........djDqaaAjJ...........",
+      ".........djDjqaaAJ...........",
+      ".........djDjqaaAJ...........",
+      ".........djDjqaaAJ...........",
+      "........ddjDjjqaaA...........",
+      "........ddjDjjqaaA...........",
+      "........DDDDDDqaaA...........",
+      "........djjjjJDDDJ...........",
+      "..........rrppSsssP..........",
+      ".........rrrppSssHP..........",
+      ".........rrrppSssH...........",
+      ".........rrrrppSsHP..........",
+      ".........rrrrppSHpP..........",
+      "........rrrrrpppppP..........",
+      "........rrrrrrpppppP.........",
+      "........rrrrrrpppppP.........",
+      "........rrrrrrppppP..........",
+      ".......rrrrrr.rppppP.........",
+      ".......rrrrrr.rppppP.........",
+      ".......rrrrrr.rppppP.........",
+      "......rrrrrr...rppppP........",
+      "......rrrrrr...rppppP........",
+      ".....rrrrrr.....rppppP.......",
+      ".....rrrrrr.....rppppP.......",
+      "....rrrrr.......rppppP.......",
+      "....rrrrr........rpppP.......",
+      "...rrrrr.........rpppP.......",
+      "...rrrrr.........rpppP.......",
+      "..rrrrr...........rpppP......",
+      "..rrrrr...........rpppP......",
+      "..rrrrr............rpppP.....",
+      "uoooor.............rpppP.....",
+      "uoooooo............uoooo.....",
+      ".uuooooO...........uooooooOO.",
+      "...uuooOO..........uoooooooOO",
+      ".....uuOu..........uuoooouuu.",
+      "......uu............uuuu.....",
+    ] },
+    walkR2: { ax: 11, ay: 65, rows: [
+      ".........cckkkK.......",
+      ".......ccckkkkkKK.....",
+      "......cckkkkkLLLkK....",
+      "......ckkkkkLLkLLK....",
+      "......cckkkkkkkkkKKKKK",
+      "......cckkkkkKKKKccccc",
+      ".......TSSSTTSSST.....",
+      ".......TSSsSsseEs.....",
+      ".......TSSsSsssssss...",
+      "........TSsswsssssH...",
+      "........TSSswsssmm....",
+      "..........TSsssssS....",
+      "...........TSSSS......",
+      ".......JJj.TSss.......",
+      "......JjjdDjjJs.......",
+      "......djjjDjjjJ.......",
+      "......ddjdjjJjjw......",
+      "......dDdjjjJjjw......",
+      "......djdjjjJjjwJ.....",
+      "......dDdjjjJjjwJ.....",
+      "......dDdjjjJjjwJ.....",
+      "......dDdjjjJjjwJ.....",
+      "......dDdjjJjjjwJ.....",
+      "......dDdjjJjjjjJ.....",
+      "......dDdjjJjjjjJ.....",
+      "......dDdjjJjjjjJ.....",
+      ".......DdjjJjjjjJ.....",
+      ".......DqaaAjDDDD.....",
+      ".......DqaaADjjJ......",
+      ".......DqaaAjjjJ......",
+      ".......DqaaAjjjJ......",
+      ".......DqaaAjjjJ......",
+      "......dDqaaAjjjJ......",
+      "......dDqaaAjjjJ......",
+      "......DDqaaADDDD......",
+      "......djDDDJjJjJ......",
+      ".......rSssspppP......",
+      ".......rSssHppP.......",
+      ".......rSssHppP.......",
+      ".......rpSsHppP.......",
+      ".......rpSHpppPr......",
+      "........rppppppP......",
+      "........rpppppP.......",
+      "........rpppppPr......",
+      "........rpppppPr......",
+      "........rpppppPr......",
+      "........rpppppPrr.....",
+      "........rpppppPrr.....",
+      "........rpppppPr......",
+      "........rpppppP.......",
+      "........rpppppP.......",
+      ".......rrppppP........",
+      "......rrrppppP........",
+      ".....rrrrppppP........",
+      "....rrrrrrppppP.......",
+      "...rrrrr.rppppP.......",
+      "uoooo....rppppP.......",
+      "uooooo...rppppP.......",
+      ".uuoooOO.rpppP........",
+      "...uuoooOrpppP........",
+      ".....uuuurpppP........",
+      ".........rpppP........",
+      ".........uooooo.......",
+      ".........uoooooOO.....",
+      ".........uooooooOO....",
+      ".........uuuuuuuuu....",
+    ] }
+  }
+});
+
+;
+/* assets/chars3/joao.js */
+/* Joao: bald, wire glasses, grey stubble, Sinclair Spectrum tee. Generated by src/gen.py */
+window.Chars3 = window.Chars3 || { reg: {}, register(id, def) { this.reg[id] = def; },
+  draw(k, id, pose, x, y, flip) { const d = this.reg[id], p = d.poses[pose]; p.rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const c = r[i]; if (c !== "." && d.pal[c]) k.px(flip ? x - (i - p.ax) : x + (i - p.ax), y + (j - p.ay), d.pal[c]); } }); } };
+Chars3.register("joao", {
+  pal: {"s": "#E2A985", "H": "#F6C8A6", "S": "#BD8265", "T": "#8F5A46", "m": "#9C5A4C", "e": "#1E2430", "E": "#FCEEE4", "b": "#8A6E60", "g": "#4E545E", "G": "#8A929C", "z": "#A29489", "Z": "#7C6E66", "w": "#EDEBE6", "j": "#222A3A", "J": "#38445A", "d": "#171D2A", "D": "#0F131C", "a": "#E2A985", "A": "#F6C8A6", "q": "#BD8265", "p": "#343038", "P": "#4C4650", "r": "#232026", "o": "#2A2220", "O": "#55463E", "u": "#0E0A0A", "5": "#6C737E", "6": "#A18B81", "7": "#F2C5A4", "8": "#FBE9DB", "1": "#E2403A", "2": "#F5B731", "3": "#58B848", "4": "#2EA6DE"},
+  poses: {
+    front: { ax: 11, ay: 65, rows: [
+      ".........ssHHs..........",
+      ".......SsssHHHss........",
+      ".......SsssssHHs........",
+      "......SssssssssHs.......",
+      "......SsssssssssH.......",
+      "......SsbbbsssbbbS......",
+      ".....SSs555s555ssS......",
+      ".....S657e757e756S......",
+      ".....SSs666S666ssS......",
+      ".......zzssSSsszz.......",
+      ".......Zzzmmmmzz........",
+      ".......ZzzzzzzzZ........",
+      ".........ZZzzZ..........",
+      ".........TSssS..........",
+      ".......ddSSSSSdJ........",
+      "....djjjjdSsSdjjjjJ.....",
+      "..djjjjjjjdddjjjjjjjJ...",
+      ".djjjjjjjjjjjjjjjjjjjJ..",
+      ".djjJjjjjjjjjjjjjjdjjJ..",
+      ".djjJjjjjjjjjjjjjjdjjJ..",
+      ".djjDjjjjjjjjjj123DjjJ..",
+      ".djjDjjjjjjjjjj123DjjJ..",
+      ".djjDjjjjjjjjj1234DjjJ..",
+      "djjJDjdjjjjjjj1234DdjjJ.",
+      "djjJDjdjjjjjj1234jDdjjJ.",
+      "djjJDjwwjwwwj1234jDdjjJ.",
+      "dddddjdjjjjj1234jjJdddd.",
+      "qaaD.ddjjjjj1234jjJDaaA.",
+      "qaaD.ddjjjjjjjjjjjJDaaA.",
+      "qaaD.ddjdjjjjjjjjJ.DaaA.",
+      "qaaD.ddjdjjjjjjjjJ.DaaA.",
+      "qaaD.ddjjjjjjjdjjJ.DaaA.",
+      "qaaD.ddjjjjjjjdjjJ.DaaA.",
+      "qaaD.ddjjjjjjjjjjJ.DaaA.",
+      "qaaD.ddjjjjjjjjjjJ.DaaA.",
+      "qaaA.djjjjjjjjjjjJ..qaaA",
+      "qaA..ddddddddddddd..qaA.",
+      "SsH..rpppprppppppP..SsH.",
+      "Sss..rpppprppppppP..SsH.",
+      "SsH..rpppprppppppP..SsH.",
+      "Ss...rppppPrrppppP...sH.",
+      ".S...rppppP.rppppP...s..",
+      ".....rppppP.rppppP......",
+      ".....rppppP.rppppP......",
+      ".....rppppP.rppppP......",
+      ".....rppppP..rppppP.....",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rprpP......",
+      ".....rprpP...rprpP......",
+      ".....rprpP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      ".....rpppP...rpppP......",
+      "....uoooO.....uoooO.....",
+      "...uooooOO...uooooOO....",
+      "...uooooOO...uooooOO....",
+      "...uuuuuuu...uuuuuuu....",
+    ] },
+    wave: { ax: 11, ay: 65, rows: [
+      ".........ssHHs.............",
+      ".......SsssHHHss...........",
+      ".......SsssssHHs......sHsH.",
+      "......SssssssssHs.....sHsH.",
+      "......SsssssssssH.....sssH.",
+      "......SsbbbsssbbbS...SsssH.",
+      ".....SSs555s555ssS...ssssH.",
+      ".....S657e757e756S...SsssH.",
+      ".....SSs666S666ssS....SsH..",
+      ".......zzssSSsszz.....SsH..",
+      ".......Zzzmmmmzz......qaA..",
+      ".......ZzzzzzzzZ......qaA..",
+      ".........ZZzzZ.........qaA.",
+      ".........TSssS.........qaA.",
+      ".......ddSSSSSdJ.......qaA.",
+      "....djjjjdSsSdjjjjJ....qaA.",
+      "..djjjjjjjdddjjjjjjjJ..qaaA",
+      ".djjjjjjjjjjjjjjjjdjjJqaaA.",
+      ".djjJjjjjjjjjjjjjjjdjjqaaA.",
+      ".djjJjjjjjjjjjjjjjJ.djdjjJ.",
+      ".djjDjjjjjjjjjj1234..ddjjJ.",
+      ".djjDjjjjjjjjjj1234...djjJ.",
+      ".djjDjjjjjjjjj1234J........",
+      "djjJDjdjjjjjjj1234J........",
+      "djjJDjdjjjjjj1234jJ........",
+      "djjJDjwwjwwwj1234jJ........",
+      "dddddjdjjjjj1234jjJ........",
+      "qaaD.ddjjjjj1234jjJ........",
+      "qaaD.ddjjjjjjjjjjjJ........",
+      "qaaD.ddjdjjjjjjjjJ.........",
+      "qaaD.ddjdjjjjjjjjJ.........",
+      "qaaD.ddjjjjjjjdjjJ.........",
+      "qaaD.ddjjjjjjjdjjJ.........",
+      "qaaD.ddjjjjjjjjjjJ.........",
+      "qaaD.ddjjjjjjjjjjJ.........",
+      "qaaA.djjjjjjjjjjjJ.........",
+      "qaA..ddddddddddddd.........",
+      "SsH..rpppprppppppP.........",
+      "Sss..rpppprppppppP.........",
+      "SsH..rpppprppppppP.........",
+      "Ss...rppppPrrppppP.........",
+      ".S...rppppP.rppppP.........",
+      ".....rppppP.rppppP.........",
+      ".....rppppP.rppppP.........",
+      ".....rppppP.rppppP.........",
+      ".....rppppP..rppppP........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rprpP.........",
+      ".....rprpP...rprpP.........",
+      ".....rprpP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      ".....rpppP...rpppP.........",
+      "....uoooO.....uoooO........",
+      "...uooooOO...uooooOO.......",
+      "...uooooOO...uooooOO.......",
+      "...uuuuuuu...uuuuuuu.......",
+    ] },
+    sitR: { ax: 2, ay: 35, rows: [
+      "....sssHHs...................",
+      "..SssssHHHss.................",
+      ".SsssssssHHs.................",
+      ".SssssssssHss................",
+      "SSsssssssssss................",
+      "SSsssssssbbbs................",
+      "SSssssssss55s................",
+      ".SSsss6665eE5................",
+      ".TSsS6ssss66ss...............",
+      "..TSSsszzsssSS...............",
+      "...TSzzzzzzmm................",
+      ".....ZzzzzzzZ................",
+      "......ZZzzZ..................",
+      "......TSss...................",
+      "...djdSSSd...................",
+      "..djjjjjjJ...................",
+      ".djjdjjJjjJ..................",
+      ".djdjjjJj12..................",
+      ".djdjjjJ1234.................",
+      ".djDdjjjJ34J.................",
+      ".ddDdjjjJ4jJ.................",
+      ".ddDdjjjJjjJ.................",
+      ".ddjDjjJjjjJ.................",
+      ".ddjDddddjjJ.................",
+      ".ddjDAAJJjjJ.................",
+      "..djDaaAAAA..................",
+      "..djjaaaaaaAA................",
+      "..djjqqaaaaaaASsssH..........",
+      ".ddjjjjqqqqaaaSssssHpppp.....",
+      ".djjjjjjjjJqqaPSSSSrrrrr.....",
+      ".ddddddddddppqppppppPrrr.....",
+      "..rPPPPPPPPPppppppppPPrrr....",
+      "..ppppppppppppprpppppPrrr....",
+      "..ppprrrrrrrrrprpppppPrrr....",
+      "..ppppppppppppprrrpppPrrr....",
+      "..rrrrrrrrrrrrrrpppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rpppPrrrr....",
+      "................rpppPrrrr....",
+      "................rpppPrrrr....",
+      "................rpppPrrrr....",
+      "................rpppPrrrr....",
+      "................uooooouuu....",
+      "................uoooooOOuuuu.",
+      "................uooooooOOuuuu",
+      "................uuuuuuuuu....",
+    ] },
+    talkR: { ax: 2, ay: 35, rows: [
+      "....sssHHs...................",
+      "..SssssHHHss.................",
+      ".SsssssssHHs.................",
+      ".SssssssssHss................",
+      "SSsssssssssss................",
+      "SSsssssssbbbs................",
+      "SSssssssss55s................",
+      ".SSsss6665eE5................",
+      ".TSsS6ssss66ss...............",
+      "..TSSsszzsssSS...............",
+      "...TSzzzzzzmm................",
+      ".....Zzzzzzmm................",
+      "......ZZzzZ..................",
+      "......TSss...................",
+      "...djdSSSd...................",
+      "..djjjjjjJ...................",
+      ".djjdjjJjjJ.........H........",
+      ".djdjjjJj12........sH........",
+      ".djdjjjJ1234....sssssHH......",
+      ".djDjjjJ234J..AASssss........",
+      ".ddDjjjJ34jJAAaa.SSSSs.......",
+      ".ddDjjjJ4AAAaaaa.............",
+      ".ddDdddAAaaaaaqq.............",
+      ".ddDdAAaaaaaqq...............",
+      ".ddDdaaaaqqq.................",
+      "..dDdaaqqjJ..................",
+      "..djdqqJjjJ..................",
+      "..djjjjjjjJ..................",
+      ".ddjjjjjjjJppppppppppppp.....",
+      ".djjjjjjjjJPPPPPPPPrrrrr.....",
+      ".ddddddddddpppppppppPrrr.....",
+      "..rPPPPPPPPPppppppppPPrrr....",
+      "..ppppppppppppprpppppPrrr....",
+      "..ppprrrrrrrrrprpppppPrrr....",
+      "..ppppppppppppprrrpppPrrr....",
+      "..rrrrrrrrrrrrrrpppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rppppPrrr....",
+      "................rpppPrrrr....",
+      "................rpppPrrrr....",
+      "................rpppPrrrr....",
+      "................rpppPrrrr....",
+      "................rpppPrrrr....",
+      "................uooooouuu....",
+      "................uoooooOOuuuu.",
+      "................uooooooOOuuuu",
+      "................uuuuuuuuu....",
+    ] },
+    walkR1: { ax: 13, ay: 64, rows: [
+      "...........sssHHs............",
+      ".........SssssHHHss..........",
+      "........SsssssssHHs..........",
+      "........SssssssssHss.........",
+      ".......SSsssssssssss.........",
+      ".......SSsssssssbbbs.........",
+      ".......SSssssssss55s.........",
+      "........SSsss6665eE5.........",
+      "........TSsS6ssss66ss........",
+      ".........TSSsszzsssSS........",
+      "..........TSzzzzzzmm.........",
+      "............ZzzzzzzZ.........",
+      ".............ZZzzZ...........",
+      ".............TSss............",
+      "..........djdSSSd............",
+      ".........djjjjjjJ............",
+      "........djjdjjJjjJ...........",
+      "........djdjjjJj12...........",
+      "........djdjjjJ1234..........",
+      "........dDdjjjJ234J..........",
+      "........dDjdjjjJ4jJ..........",
+      "........dDjdjjjJjjJ..........",
+      "........dDjdjjJjjjJ..........",
+      "........dDjdjjJjjjJ..........",
+      "........ddjDdjjJjjJ..........",
+      "........ddjDdjjJjjJ..........",
+      ".........djDddddjjJ..........",
+      ".........djDqaaAjjJ..........",
+      ".........djDqaaAjJ...........",
+      ".........djDjqaaAJ...........",
+      ".........djDjqaaAJ...........",
+      ".........djDjqaaAJ...........",
+      "........ddjDjjqaaA...........",
+      "........ddjDjjqaaA...........",
+      "........djjjjjqaaA...........",
+      "........ddddddqaAd...........",
+      "..........rrppSsssP..........",
+      ".........rrrppSssHP..........",
+      ".........rrrppSssH...........",
+      ".........rrrrppSsHP..........",
+      ".........rrrrppSHpP..........",
+      "........rrrrrpppppP..........",
+      "........rrrrrrpppppP.........",
+      "........rrrrrrpppppP.........",
+      "........rrrrrrppppP..........",
+      ".......rrrrrr.rppppP.........",
+      ".......rrrrrr.rppppP.........",
+      ".......rrrrrr.rppppP.........",
+      "......rrrrrr...rppppP........",
+      "......rrrrrr...rppppP........",
+      ".....rrrrrr.....rppppP.......",
+      ".....rrrrrr.....rppppP.......",
+      "....rrrrr.......rppppP.......",
+      "....rrrrr........rpppP.......",
+      "...rrrrr.........rpppP.......",
+      "...rrrrr.........rpppP.......",
+      "..rrrrr...........rpppP......",
+      "..rrrrr...........rpppP......",
+      "..rrrrr............rpppP.....",
+      "uoooor.............rpppP.....",
+      "uoooooo............uoooo.....",
+      ".uuooooO...........uooooooOO.",
+      "...uuooOO..........uoooooooOO",
+      ".....uuOu..........uuoooouuu.",
+      "......uu............uuuu.....",
+    ] },
+    walkR2: { ax: 11, ay: 65, rows: [
+      ".........sssHHs....",
+      ".......SssssHHHss..",
+      "......SsssssssHHs..",
+      "......SssssssssHss.",
+      ".....SSsssssssssss.",
+      ".....SSsssssssbbbs.",
+      ".....SSssssssss55s.",
+      "......SSsss6665eE5.",
+      "......TSsS6ssss66ss",
+      ".......TSSsszzsssSS",
+      "........TSzzzzzzmm.",
+      "..........ZzzzzzzZ.",
+      "...........ZZzzZ...",
+      "...........TSss....",
+      "........djdSSSd....",
+      ".......djjjjjjJ....",
+      "......djjdjjJjjJ...",
+      "......djdjjjJj12...",
+      "......djdjjjJ1234..",
+      "......dDdjjjJ234J..",
+      "......dDdjjjJ34jJ..",
+      "......dDdjjjJ4jjJ..",
+      "......dDdjjJ4jjjJ..",
+      "......dDdjjJjjjjJ..",
+      "......dDdjjJjjjjJ..",
+      "......dDdjjJjjjjJ..",
+      ".......DddddjjjjJ..",
+      ".......DqaaAjjjjJ..",
+      ".......DqaaAjjjJ...",
+      ".......DqaaAjjjJ...",
+      ".......DqaaAjjjJ...",
+      ".......DqaaAjjjJ...",
+      "......dDqaaAjjjJ...",
+      "......dDqaaAjjjJ...",
+      "......djqaaAjjjJ...",
+      "......ddqaAddddd...",
+      ".......rSssspppP...",
+      ".......rSssHppP....",
+      ".......rSssHppP....",
+      ".......rpSsHppP....",
+      ".......rpSHpppPr...",
+      "........rppppppP...",
+      "........rpppppP....",
+      "........rpppppPr...",
+      "........rpppppPr...",
+      "........rpppppPr...",
+      "........rpppppPrr..",
+      "........rpppppPrr..",
+      "........rpppppPr...",
+      "........rpppppP....",
+      "........rpppppP....",
+      ".......rrppppP.....",
+      "......rrrppppP.....",
+      ".....rrrrppppP.....",
+      "....rrrrrrppppP....",
+      "...rrrrr.rppppP....",
+      "uoooo....rppppP....",
+      "uooooo...rppppP....",
+      ".uuoooOO.rpppP.....",
+      "...uuoooOrpppP.....",
+      ".....uuuurpppP.....",
+      ".........rpppP.....",
+      ".........uooooo....",
+      ".........uoooooOO..",
+      ".........uooooooOO.",
+      ".........uuuuuuuuu.",
+    ] }
+  }
+});
+
+;
+/* engine/studio.js */
+/* The Last Sprint Today studio for the ending: the approved room from scenes/lst/index.html, drawn on its own canvas.
+   Built only when the ending starts (makeStudio), because painting the room once takes a moment. */
+window.makeStudio = function () {
+// Last Sprint Today cyber den, below deck on an Amsterdam woonboot, New Year 2027. 1 px = 2.65 cm.
+const W = 320, H = 180;
+const P = window.Pix, canvas = document.createElement("canvas");
+let k, px, rect, dither, line, sprite;
+const use = (kit) => { k = kit; ({ px, rect, dither, line, sprite } = kit); };
+const LOOP = P.LOOP, TAU = Math.PI * 2;
+const C = {
+  k0: "#120A07", k1: "#24150F", k2: "#34211A", k3: "#3E271E", k4: "#5A3A2C", k5: "#7A5242", k6: "#8A5E46",
+  s0: "#9E8D78", s1: "#BFAE98", s2: "#D9CBB8", s3: "#F2E6D6", g: "#F0C24B", g2: "#B88A2A", o: "#F29A4A", o2: "#9A4410",
+  f0: "#6E1E0A", f1: "#C2410C", f2: "#F29A4A", f3: "#F0C24B", f4: "#FFF4D6",
+  iron: "#1A1210", iron2: "#4A3A34",
+  bg: "#0B0F14", ink: "#F4F6F2", lime: "#C6FF3D", limeHi: "#EEFFC2", lime2: "#7FA828", lime3: "#3F5418",
+  dim: "#8A949E", panel: "#121821", line: "#1E2833", line2: "#2B3848", teal: "#3FD0B8", teal2: "#1F6A62",
+  sky: "#0A0E1C", sky2: "#16213A", wat: "#0A1220", wat2: "#14223A",
+};
+const sinL = (n, t, p) => Math.sin(TAU * n * t / LOOP + (p || 0));
+const flick = (t) => 0.5 + 0.2 * sinL(37, t) + 0.12 * sinL(61, t, 1.3) + 0.08 * sinL(113, t, 0.4);
+const WALL = 134, F = 164;
+const CY = "#3DE8FF", MG = "#FF3DCB", CYH = "#12485A", LH = "#2F4414", MGH = "#4E1842";
+const ceilY = (x) => 34 + Math.round(5 * ((x - 160) / 160) ** 2);
+const disc = (cx, cy, r, c) => { for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (i * i + j * j <= r * r + r * 0.8) px(cx + i, cy + j, c); };
+const anim = { leds: [], cursor: null, mugs: [], pulses: [] };
+
+// ---- fonts ----
+const F35 = Object.assign({}, P.F3, {
+  "3": ["111", "001", "011", "001", "111"], "4": ["101", "101", "111", "001", "001"], "6": ["111", "100", "111", "101", "111"], "8": ["111", "101", "111", "101", "111"],
+  ">": ["100", "010", "001", "010", "100"], "_": ["000", "000", "000", "000", "111"],
+});
+const F57 = {
+  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"], A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"], T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"], R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  I: ["111", "010", "010", "010", "010", "010", "111"], N: ["10001", "11001", "11001", "10101", "10011", "10011", "10001"],
+  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"], D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"], " ": ["00", "00", "00", "00", "00", "00", "00"],
+};
+const txt = (s, x, y, c, f) => P.text(k, s, x, y, c, f || F35);
+const tw = (s, f) => P.textWidth(s, f || F35);
+const ctxt = (s, cx, y, c, f) => txt(s, cx - Math.floor(tw(s, f) / 2), y, c, f);
+
+const FP = { sx0: 113, sx1: 207, top: 79, ox0: 132, ox1: 188, oy0: 85, oy1: 122, bx0: 140, bx1: 180, by0: 92, by1: 117 };
+// ================= the cyberworld outside =================
+const HZ = 86;                                   // horizon
+const WINS = [{ x: 6, y: 42, w: 98, h: 82 }, { x: 216, y: 42, w: 98, h: 82 }];
+const SKY_L = (x, y) => y >= 0 && x >= 0 && x < W && y < ceilY(x) - 7 && ![-150, -90, -30, 30, 90, 150].some((d) => { const u = 1 - y / ceilY(160 + d); return Math.abs(x - (160 + d + d * 0.22 * u)) <= 6 + u * 1.5; });
+const inGlass = (x, y) => SKY_L(x, y) || WINS.some((w) => { const i = x - w.x, j = y - w.y; if (i < 0 || j < 0 || i >= w.w || j >= w.h) return false; const a = Math.min(i, w.w - 1 - i), b = Math.min(j, w.h - 1 - j); return a + b >= 6; });
+const clipGlass = (ctx) => { ctx.beginPath(); for (let y = 0; y < 40; y++) for (let x = 0; x < W; x++) if (SKY_L(x, y)) ctx.rect(x, y, 1, 1); WINS.forEach((w) => { for (let j = 0; j < w.h; j++) { const d = Math.max(0, 6 - Math.min(j, w.h - 1 - j)); ctx.rect(w.x + d, w.y + j, w.w - 2 * d, 1); } }); ctx.clip(); };
+
+function sky() {
+  rect(0, 0, W, HZ, "#04050B"); rect(0, HZ - 22, W, 22, "#080A18"); rect(0, HZ - 10, W, 10, "#0F1030"); rect(0, HZ - 4, W, 4, "#1D1446");
+  dither(0, HZ - 24, W, 2, "#080A18", () => 0.5); dither(0, HZ - 12, W, 2, "#0F1030", () => 0.5);
+  const R = P.rng(12), R2 = P.rng(13);
+  for (let i = 0; i < 110; i++) { const x = Math.floor(R2() * W), y = Math.floor(R2() * 34), q = R2(); px(x, y, q < 0.08 ? "#F4F6F2" : q < 0.3 ? "#8A949E" : "#2E3A55"); }
+  for (let i = 0; i < 90; i++) { const x = Math.floor(R() * W), y = 42 + Math.floor(R() * 28); px(x, y, R() < 0.2 ? "#8A949E" : "#2E3A55"); }
+  // scanline sun
+  const sx = 69, sy = 72, r = 23;
+  for (let j = -r - 2; j <= r + 2; j++) for (let i = -r - 2; i <= r + 2; i++) { const d = Math.hypot(i, j); if (d > r + 0.4 && d <= r + 2.4 && sy + j < HZ) px(sx + i, sy + j, "#2A0F3A"); }
+  for (let j = -r; j <= r; j++) {
+    const v = (j + r) / (2 * r), col = v < 0.2 ? "#FFE27A" : v < 0.36 ? "#FFB35C" : v < 0.52 ? "#FF7A78" : v < 0.68 ? "#FF3DCB" : "#B42CC0";
+    if (j > -4 && ((j + 4) % 5) < Math.min(3, 1 + ((j + 4) / 9 | 0))) continue;
+    const hw = Math.floor(Math.sqrt(r * r + r * 0.8 - j * j)); if (sy + j < HZ) rect(sx - hw, sy + j, hw * 2 + 1, 1, col);
+  }
+}
+
+// gabled canal house as a neon wireframe: top profile per column
+function wireHouse(x, w, h, type, col, halo, seed) {
+  const R = P.rng(seed), base = HZ + 2, half = (w - 1) / 2, top = base - h;
+  const prof = (i) => { const u = Math.abs(i - half) / half;        // 0 centre, 1 edge
+    if (type === "step") return u < 0.25 ? 0 : u < 0.6 ? 3 : 6;
+    if (type === "spout") return Math.round(u * 8);
+    if (type === "bell") return u < 0.2 ? 0 : u < 0.55 ? Math.round(1 + u * 3) : u < 0.8 ? 6 : 7;
+    return u < 0.45 ? (u < 0.2 ? 0 : 1) : 7; };
+  for (let i = 0; i < w; i++) rect(x + i, top + prof(i), 1, base - top - prof(i), "#070916");
+  for (let i = 0; i < w; i++) {
+    const y = top + prof(i), ny = Math.min(i ? top + prof(i - 1) : base, i < w - 1 ? top + prof(i + 1) : base);
+    px(x + i, y - 1, halo);
+    for (let j = y; j <= Math.max(y, (i === 0 || i === w - 1) ? base - 1 : y); j++) px(x + i, j, col);
+    const prev = i ? top + prof(i - 1) : y; for (let j = Math.min(y, prev); j <= Math.max(y, prev); j++) px(x + (prof(i) < (i ? prof(i - 1) : 0) ? i : i - (i && prev > y ? 0 : 1)), j, col);
+  }
+  rect(x, top + 10, w, 1, halo);
+  px(x + Math.round(half), top + 3, col); px(x + Math.round(half), top + 4, col);
+  for (let yy = top + 13; yy + 3 < base - 1; yy += 6) for (let xx = x + 2; xx + 2 <= x + w - 2; xx += 4) {
+    if (R() < 0.55) { rect(xx, yy, 2, 3, R() < 0.25 ? "#F4F6F2" : col); } else { rect(xx, yy, 2, 3, halo); } }
+}
+
+function city() {
+  const L = "#C6FF3D";
+  [[2, 13, 24, "step"], [16, 11, 18, "neck"], [28, 13, 29, "bell"], [72, 13, 33, "spout"], [86, 11, 25, "step"], [98, 13, 30, "neck"],
+   [212, 13, 31, "neck"], [226, 11, 23, "bell"], [238, 13, 36, "step"], [252, 11, 26, "spout"], [264, 13, 30, "bell"], [278, 11, 22, "step"], [290, 13, 34, "neck"], [304, 13, 25, "spout"]]
+    .forEach(([x, w, h, type], i) => { const c = i % 3 === 0 ? [L, LH] : [CY, CYH]; wireHouse(x, w, h, type, c[0], c[1], 40 + i); });
+}
+
+function ground() {
+  rect(0, HZ + 2, W, H - HZ - 2, "#05070F"); rect(0, HZ + 2, W, 3, "#120F30");
+  for (let i = -24; i <= 24; i++) for (let y = HZ + 3; y < 126; y++) {
+    const x = Math.round(160 + i * 16 * (y - HZ) / 16); if (x >= 0 && x < W) px(x, y, y < HZ + 9 ? "#0F3444" : y < HZ + 20 ? "#176478" : "#2597B0");
+  }
+  rect(0, HZ + 1, W, 1, "#7FF4FF"); rect(0, HZ, W, 1, "#1C7C94"); rect(0, HZ + 2, W, 1, "#1C7C94");
+}
+
+// a glowing arc bridge across the right-hand canal
+function bridge() {
+  const x0 = 214, x1 = 318, base = 112, rise = 15;
+  for (let x = x0; x <= x1; x++) {
+    const u = (x - x0) / (x1 - x0), y = Math.round(base - rise * 4 * u * (1 - u));
+    rect(x, y, 1, 5, "#080A18"); px(x, y - 1, MGH); px(x, y, MG); px(x, y + 1, "#FFC4F0"); px(x, y + 2, MG); px(x, y + 5, CYH);
+    if ((x - x0) % 8 === 4) { rect(x, y - 6, 1, 6, "#8A2A74"); px(x, y - 7, "#FFC4F0"); if (y + 6 < 116) rect(x, y + 6, 1, 116 - y - 6, "#4E1842"); }
+  }
+  for (let x = x0; x <= x1; x++) { const u = (x - x0) / (x1 - x0); px(x, Math.round(base - rise * 4 * u * (1 - u)) - 6, "#8A2A74"); }
+}
+
+function drawWorldMid(t) {                       // behind the city: data rain, wire moon
+  const R = P.rng(77);
+  for (let i = 0; i < 46; i++) {
+    const x = Math.floor(R() * W), trips = 6 + Math.floor(R() * 12), ph = R(), len = 4 + Math.floor(R() * 7), col = R() < 0.7 ? 0 : 1;
+    const head = Math.floor(((t / LOOP) * trips + ph) % 1 * 76) + 36;
+    for (let j = 0; j < len; j++) { const y = head - j * 2; if (y < 42 || y > HZ - 4) continue; km.px(x, y, j === 0 ? "#F4F6F2" : j < 3 ? (col ? CY : "#C6FF3D") : (col ? CYH : "#3F5418")); }
+  }
+  for (let i = 0; i < 34; i++) { const x = Math.floor(R() * W), trips = 8 + Math.floor(R() * 12), ph = R(), len = 5 + Math.floor(R() * 7), col = R() < 0.65 ? 0 : 1;
+    const head = Math.floor(((t / LOOP) * trips + ph) % 1 * 60) - 4;
+    for (let j = 0; j < len; j++) { const y = head - j * 2; if (y < 0 || y > 38) continue; km.px(x, y, j === 0 ? "#F4F6F2" : j < 3 ? (col ? CY : "#C6FF3D") : (col ? CYH : "#3F5418")); } }
+  // wireframe moon, turning
+  const mx = 229, my = 57, r = 10;
+  for (let a = 0; a < 90; a++) { const th = a / 90 * TAU; km.px(Math.round(mx + r * Math.cos(th)), Math.round(my + r * Math.sin(th)), CY); }
+  [-6, 0, 6].forEach((dy) => { const hw = Math.round(Math.sqrt(r * r - dy * dy)); for (let x = -hw + 1; x < hw; x++) km.px(mx + x, my + dy, "#1C7C94"); });
+  for (let m = 0; m < 4; m++) { const ph = ((t / LOOP) * 6 + m / 4) % 1, c = Math.cos(ph * Math.PI); for (let j = -r + 1; j < r; j++) km.px(Math.round(mx + c * Math.sqrt(r * r - j * j)), my + j, "#2597B0"); }
+}
+
+function drawWorldFront(t) {                     // over the grid: scrolling lines, reflections, light trails
+  const f = (t % 1);                             // one grid line per second
+  for (let n = 1; n <= 12; n++) { const z = n - f; if (z <= 0.55) continue; const y = Math.round(HZ + 1 + 26 / z); if (y <= HZ + 3 || y > 125) continue;
+    km.rect(0, y, W, 1, z > 5 ? "#0F3444" : z > 2 ? "#176478" : "#3DC8E0"); }
+  // reflections of the neon city in the data canal
+  const R = P.rng(5);
+  for (let i = 0; i < 74; i++) { const x = Math.floor(R() * W), c = ["#C6FF3D", CY, CY, MG][Math.floor(R() * 4)], y0 = HZ + 4 + Math.floor(R() * 26), n = 5 + Math.floor(R() * 9), p = R() * 6;
+    const s = sinL(n, t, p); if (s > -0.2) km.rect(x + Math.round(s * 2), y0, s > 0.6 ? 4 : 2, 1, c); }
+  // sun reflection
+  for (let j = 0; j < 9; j++) { const y = HZ + 4 + j * 3, hw = 17 - j * 1.4, s = sinL(9 + j, t, j * 1.9); km.rect(Math.round(69 - hw + s * 3), y, Math.round(hw * 2), 1, j < 3 ? "#FF7A78" : j < 6 ? "#FF3DCB" : "#8A2A8A"); }
+  // light trails zipping along the grid
+  [[92, 7, 0.1, 1, "#C6FF3D", LH], [99, 5, 0.55, -1, CY, CYH], [108, 9, 0.3, 1, MG, MGH], [117, 6, 0.8, -1, "#C6FF3D", LH], [95, 11, 0.7, 1, CY, CYH], [120, 8, 0.05, 1, CY, CYH]].forEach(([y, n, ph, dir, c, h]) => {
+    let u = ((t / LOOP) * n * 2 + ph) % 1; if (dir < 0) u = 1 - u; const head = Math.round(u * (W + 120) - 60);
+    for (let i = 0; i < 46; i++) { const x = head - dir * i; if (x < 0 || x >= W) continue; km.px(x, y, i < 3 ? "#F4F6F2" : i < 22 ? c : h); if (i < 14) { km.px(x, y - 1, h); km.px(x, y + 1, h); } } });
+}
+// ================= cyber cabin =================
+const trace = (pts, col, node, n, ph) => {   // circuit trace (orthogonal polyline) with a pulse running along it
+  const path = [];
+  for (let s = 0; s < pts.length - 1; s++) { let [x, y] = pts[s]; const [x1, y1] = pts[s + 1]; while (x !== x1 || y !== y1) { path.push([x, y]); x += Math.sign(x1 - x); y += Math.sign(y1 - y); } }
+  path.push(pts[pts.length - 1]);
+  path.forEach(([x, y]) => px(x, y, col));
+  [pts[0], pts[pts.length - 1]].forEach(([x, y]) => { rect(x - 1, y - 1, 3, 3, node); px(x, y, "#0B0F14"); });
+  anim.pulses.push([path, node, n, ph]);
+};
+
+function shell() {
+  rect(0, 0, W, WALL, "#121821");
+  // ceiling
+  for (let x = 0; x < W; x++) { const cy = ceilY(x); rect(x, 0, 1, cy, "#0B0F14"); }
+  [-150, -90, -30, 30, 90, 150].forEach((d, i) => {
+    const bx = 160 + d, col = i === 2 || i === 3 ? "#C6FF3D" : "#2597B0";
+    for (let yy = 0; yy < ceilY(bx); yy++) {
+      const u = 1 - yy / ceilY(bx), cx = Math.round(bx + d * 0.22 * u), hw = 3 + Math.round(u * 1.5);
+      rect(cx - hw, yy, hw * 2, 1, "#161E29"); px(cx - hw - 1, yy, i === 2 || i === 3 ? LH : CYH); px(cx - hw, yy, col); px(cx + hw - 1, yy, "#2B3848");
+    }
+  });
+  for (let x = 0; x < W; x++) { const cy = ceilY(x); rect(x, cy - 3, 1, 5, "#1E2833"); px(x, cy - 4, "#2B3848"); px(x, cy + 1, LH); px(x, cy + 2, "#C6FF3D"); px(x, cy + 3, LH); if (x % 24 === 12) { rect(x, cy - 2, 2, 2, "#0B0F14"); } }
+  // panel seams
+  for (let x = 4; x < W; x += 20) rect(x, ceilY(x) + 4, 1, WALL - ceilY(x) - 4, "#1E2833");
+  rect(0, 127, W, WALL - 127, "#0B0F14"); rect(0, 126, W, 1, "#2B3848");
+  // floor: dark glass with a neon grid
+  rect(0, WALL, W, H - WALL, "#090C13");
+  for (let i = -16; i <= 16; i++) for (let y = WALL + 1; y < H; y++) { const x = Math.round(160 + i * 22 * (1 + (y - WALL) / 26)); if (x >= 0 && x < W) px(x, y, y < WALL + 8 ? "#10303E" : "#17566A"); }
+  let y = WALL + 3, gap = 4; while (y < H) { rect(0, y, W, 1, y < WALL + 8 ? "#10303E" : "#17566A"); y += gap; gap += 2; }
+  rect(0, WALL - 1, W, 1, CYH); rect(0, WALL, W, 1, CY); rect(0, WALL + 1, W, 1, CYH);
+}
+
+function windowFrames() {
+  WINS.forEach((w, wi) => {
+    for (let j = w.y - 4; j < w.y + w.h + 4; j++) for (let i = w.x - 4; i < w.x + w.w + 4; i++) {
+      if (inGlass(i, j)) continue;
+      const near = (r) => { for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) if (inGlass(i + a, j + b)) return true; return false; };
+      if (near(1)) px(i, j, CY); else if (near(2)) px(i, j, CYH); else if (near(3)) px(i, j, "#1E2833"); else if (near(4)) px(i, j, "#05070A");
+    }
+    // one slim mullion
+    const mx = w.x + 25 + (wi ? 0 : 14);
+    rect(mx - 1, w.y, 1, w.h, CYH); rect(mx, w.y, 2, w.h, "#1E2833"); rect(mx + 2, w.y, 1, w.h, CYH);
+  });
+}
+
+function wallTraces() {
+  const c = "#1F5A6C", l = "#44601A";
+  trace([[2, 41], [2, 60], [1, 61], [1, 120]], c, CY, 6, 0);
+  trace([[318, 41], [318, 120]], c, CY, 5, 0.4);
+  trace([[107, 44], [107, 66], [105, 68], [105, 126], [96, 130], [60, 130]].map((p, i) => i === 3 ? [105, 130] : p).filter((p, i) => i !== 4), l, "#C6FF3D", 4, 0.2);
+  trace([[212, 44], [212, 66], [214, 68], [214, 130], [262, 130]].map((p, i) => i === 2 ? [212, 66] : i === 3 ? [212, 130] : p), l, "#C6FF3D", 4, 0.7);
+  trace([[8, 130], [30, 130]], c, CY, 8, 0.1); trace([[290, 130], [314, 130]], c, CY, 8, 0.6);
+}
+
+// chimney column: dark panel with lime trim, carries the neon sign
+const neonBox = (x, y, w, h, c, halo) => { rect(x - 1, y - 1, w + 2, 1, halo); rect(x - 1, y + h, w + 2, 1, halo); rect(x - 1, y, 1, h, halo); rect(x + w, y, 1, h, halo); rect(x, y, w, 1, c); rect(x, y + h - 1, w, 1, c); rect(x, y, 1, h, c); rect(x + w - 1, y, 1, h, c); };
+function chimney() {
+  const x0 = 110, x1 = 210, y0 = ceilY(160) + 4;
+  rect(x0, y0, x1 - x0, 74 - y0, "#0B0F14");
+  [x0, x1 - 1].forEach((x) => rect(x, y0, 1, 74 - y0, "#C6FF3D")); [x0 - 1, x0 + 1, x1 - 2, x1].forEach((x) => rect(x, y0, 1, 74 - y0, LH));
+}
+
+function neonSign() {
+  const tube = [], glyphs = [], cursor = [];
+  const MX = 113, MY = 44;
+  const seg = (x, y, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) tube.push([x + i, y + j]); };
+  seg(MX + 2, MY + 4, 4, 2); seg(MX, MY + 8, 6, 2); seg(MX + 2, MY + 12, 4, 2);
+  for (let j = 0; j < 16; j++) { const dx = j < 8 ? j : 15 - j; seg(MX + 8 + dx, MY + 1 + j, 3, 1); }
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 6; i++) cursor.push([MX + 18 + i, MY + 14 + j]);
+  const word = (s, x, y) => { let cx = x; for (const ch of s) { const g = F57[ch]; g.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === "1") glyphs.push([cx + i, y + j]); }); cx += g[0].length + 1; } };
+  const tx = 141, w1 = P.textWidth("LAST SPRINT", F57);
+  word("LAST SPRINT", tx, 44); word("TODAY", tx + Math.floor((w1 - P.textWidth("TODAY", F57)) / 2), 54);
+  const ring = (pts, c, r) => pts.forEach(([x, y]) => { for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) if (Math.abs(a) + Math.abs(b) === r) px(x + a, y + b, c); });
+  const lim = tube.concat(cursor, glyphs.filter((p) => p[1] >= 52)), wht = glyphs.filter((p) => p[1] < 52);
+  ring(lim, "#24380F", 1); ring(wht, "#12485A", 1);
+  lim.forEach(([x, y]) => px(x, y, "#C6FF3D")); wht.forEach(([x, y]) => px(x, y, "#F4F6F2"));
+  anim.cursor2 = cursor;
+  rect(tx, 57, 15, 1, CY); rect(tx + w1 - 15, 57, 15, 1, CY);
+}
+
+function fireplace() {
+  const { sx0, sx1, top, ox0, ox1, oy0, oy1, bx0, bx1, by0, by1 } = FP;
+  rect(sx0, top, sx1 - sx0, WALL - top, "#0B0F14");
+  // side pylons with light bars
+  [[sx0, sx0 + 12], [sx1 - 12, sx1]].forEach(([a, b], s) => {
+    neonBox(a + 1, top + 1, b - a - 2, oy1 - top - 2, s ? "#2597B0" : "#2597B0", CYH);
+    for (let y = top + 6; y < oy1 - 5; y += 5) { rect(a + 4, y, 4, 2, "#1E2833"); anim.leds.push([a + 4, y, "#C6FF3D", "#3F5418", 7, y * 0.4 + s, -0.4]); }
+  });
+  rect(ox0 - 7, top, ox1 - ox0 + 14, oy1 - top, "#121821");
+  neonBox(ox0 - 3, oy0 - 3, ox1 - ox0 + 6, oy1 - oy0 + 3, "#C6FF3D", LH);
+  rect(ox0 - 2, oy0 - 2, ox1 - ox0 + 4, oy1 - oy0 + 2, C.iron); rect(ox0 - 2, oy0 - 2, ox1 - ox0 + 4, 1, C.iron2);
+  rect(ox0, oy0, ox1 - ox0, oy1 - oy0, "#140A07");
+  for (let y = by0; y < by1; y++) { const r = Math.floor((y - by0) / 3); for (let x = bx0; x < bx1; x++) { const mort = (y - by0) % 3 === 2 || (x - bx0 + (r & 1 ? 3 : 0)) % 6 === 0; px(x, y, mort ? "#1E0E0A" : "#3A1A12"); } }
+  for (let y = oy0; y < oy1; y++) {
+    if (y >= by1) { const u = (y - by1) / (oy1 - by1); rect(Math.round(bx0 - (bx0 - ox0) * u), y, Math.round(bx1 - bx0 + (bx0 - ox0) * 2 * u), 1, "#2A1510"); continue; }
+    if (y >= by0) { rect(ox0, y, bx0 - ox0, 1, y % 3 === 0 ? "#1E0E0A" : "#2A130D"); rect(bx1, y, ox1 - bx1, 1, y % 3 === 0 ? "#1E0E0A" : "#2A130D"); }
+  }
+  rect(ox0, oy0, ox1 - ox0, 3, C.k0);
+  // floating hearth slab, light underneath
+  rect(106, oy1, 108, 4, "#2B3848"); rect(106, oy1, 108, 1, "#8A949E"); rect(106, oy1 + 3, 108, 1, "#C6FF3D"); rect(108, oy1 + 4, 104, 1, LH);
+  rect(116, oy1 + 5, 88, WALL - oy1 - 5, "#121821"); neonBox(118, oy1 + 7, 84, 4, "#1E2833", "#0B0F14");
+  // mantel: a thin glass shelf
+  rect(106, 74, 108, 1, "#BDF8FF"); rect(106, 75, 108, 2, "#2597B0"); rect(106, 77, 108, 1, "#1E2833"); rect(108, 78, 104, 1, CYH);
+}
+
+function mantelThings() {
+  rect(114, 66, 3, 8, C.s3); rect(116, 66, 1, 8, C.s1); rect(113, 73, 5, 1, "#8A949E"); anim.candle = [115, 65];
+  sprite(125, 67, ["..yyy..", ".yyyky.", ".yyyyoo", "y.yyy..", "yyyyyyy", "yYYYyyy", ".YYYYY."], { y: "#FFD83A", Y: "#D9A41E", k: "#120A07", o: "#F2701C" });
+  neonBox(146, 65, 28, 8, "#2B3848", "#05070A"); rect(147, 66, 26, 6, "#05070A"); ctxt("23:59", 160, 67, "#C6FF3D");
+  // little wire cube ornament
+  neonBox(184, 66, 8, 8, MG, MGH); neonBox(187, 63, 8, 8, "#8A2A74", "#2A0F2A"); line(184, 66, 187, 63, MG); line(191, 66, 194, 63, MG); line(191, 73, 194, 70, MG);
+  sprite(199, 66, ["..g..g..", "g.gGgG.g", ".gGgGGg.", "..gggg..", ".pppppp.", ".pPPPPp.", "..pppp..", "..pppp.."], { g: "#4F9C80", G: "#7FD6B5", p: "#2B3848", P: "#4A5A70" });
+}
+
+// ---- left: server racks and desk with terminal ----
+function rack() {
+  const x = 6, y = 96, w = 26, b = 152;
+  rect(x - 1, b, w + 3, 2, "#05070A");
+  rect(x, y, w, b - y, "#0B0F14"); neonBox(x, y, w, b - y, CY, CYH);
+  let uy = y + 4;
+  [6, 6, 6, 9, 6, 8, 6].forEach((h, u) => {
+    rect(x + 3, uy, w - 6, h - 1, "#1E2833"); rect(x + 3, uy, w - 6, 1, "#34425A");
+    for (let i = 5; i < 12; i += 2) rect(x + i, uy + 2, 1, h - 4, "#0B0F14");
+    for (let j = 0; j < 4; j++) { const lx = x + 13 + j * 2, col = (u + j) % 5 === 4 ? [MG, MGH] : (u + j) % 3 === 2 ? [CY, CYH] : ["#C6FF3D", "#3F5418"];
+      px(lx, uy + 2, col[0]); anim.leds.push([lx, uy + 2, col[0], col[1], 11 + ((u * 7 + j * 13) % 37), u + j * 2.1, -0.3]); }
+    uy += h;
+  });
+}
+function desk() {
+  const x0 = 38, x1 = 94, top = 121, b = 151;
+  rect(x0, b, x1 - x0, 2, "#05070A");
+  line(66, 118, 70, 140, "#05070A"); line(70, 140, 50, 149, "#05070A"); line(50, 149, 32, 146, "#05070A");
+  [x0 + 2, x1 - 5].forEach((x) => { rect(x, top + 3, 3, b - top - 3, "#1E2833"); rect(x + 1, top + 3, 1, b - top - 3, "#C6FF3D"); });
+  rect(x0 - 1, top - 1, x1 - x0 + 2, 1, LH); rect(x0, top, x1 - x0, 1, "#C6FF3D"); rect(x0, top + 1, x1 - x0, 2, "#1E2833"); rect(x0, top + 3, x1 - x0, 1, LH);
+  const mx = 46, my = 99;
+  rect(mx + 9, top - 3, 10, 3, "#2B3848"); rect(mx + 6, top - 1, 16, 1, "#4A5A70");
+  rect(mx, my, 29, 19, "#1E2833"); neonBox(mx, my, 29, 19, CY, CYH);
+  rect(mx + 2, my + 2, 25, 15, "#04140A");
+  rect(mx + 4, my + 4, 7, 1, "#7FA828"); rect(mx + 13, my + 4, 9, 1, "#3F5418"); rect(mx + 4, my + 6, 4, 1, "#3F5418"); rect(mx + 10, my + 6, 12, 1, "#7FA828"); rect(mx + 4, my + 8, 15, 1, "#3F5418");
+  txt(">", mx + 4, my + 10, "#C6FF3D"); anim.cursor = [mx + 8, my + 13];
+  const kx = 76; rect(kx, top - 3, 18, 3, "#1E2833"); rect(kx, top - 3, 18, 1, "#2B3848");
+  for (let i = 1; i < 17; i += 2) { px(kx + i, top - 4, i === 1 ? MG : i > 13 ? "#C6FF3D" : CY); px(kx + i, top - 2, "#8A949E"); }
+  rect(x0 + 2, top - 5, 4, 5, "#C6FF3D"); rect(x0 + 2, top - 5, 4, 1, "#3B2016"); px(x0 + 1, top - 4, "#C6FF3D"); px(x0 + 1, top - 3, "#7FA828"); anim.mugs.push([x0 + 3, top - 6]);
+}
+// right: a data core hovering over its dock (animated in drawCore)
+function coreDock() {
+  const cx = 282;
+  rect(cx - 18, 151, 37, 2, "#05070A");
+  rect(cx - 16, 142, 33, 9, "#0B0F14"); neonBox(cx - 16, 142, 33, 9, CY, CYH); ctxt("2027", cx + 1, 144, "#C6FF3D"); [-13, -10, 10, 13].forEach((d, i) => { px(cx + d, 146, i % 2 ? MG : "#C6FF3D"); });
+  rect(cx - 10, 139, 21, 3, "#2B3848"); rect(cx - 8, 139, 17, 1, "#C6FF3D");
+}
+function drawCore(t) {
+  const cx = 282, cy = 123 + Math.round(2 * sinL(10, t)), R = 11;
+  for (let y = cy + 12; y < 139; y += 2) km.rect(cx - 6 + ((y - cy) % 4 ? 1 : 0), y, 2, 1, CYH), km.rect(cx + 5, y, 2, 1, CYH);
+  const a = (t / LOOP) * 6 * TAU / 4, V = [];
+  for (let i = 0; i < 4; i++) { const th = a + i * TAU / 4 + 0.3; V.push([cx + Math.round(Math.cos(th) * R), Math.round(Math.sin(th) * 3)]); }
+  const L = (x0, y0, x1, y1, c) => { const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) || 1; for (let i = 0; i <= n; i++) km.px(Math.round(x0 + (x1 - x0) * i / n), Math.round(y0 + (y1 - y0) * i / n), c); };
+  V.forEach(([x, dy], i) => { const [x2, dy2] = V[(i + 1) % 4]; L(x, cy - 6 + dy, x2, cy - 6 + dy2, CY); L(x, cy + 6 + dy, x2, cy + 6 + dy2, "#2597B0"); L(x, cy - 6 + dy, x, cy + 6 + dy, CY); });
+  km.rect(cx - 2, cy - 2, 5, 5, "#C6FF3D"); km.rect(cx - 1, cy - 1, 3, 3, "#EEFFC2");
+}
+
+// ---- chairs in profile, seat cushion top = F-16: dark shells with neon piping ----
+const chairKit = (X, flip) => { const sx = (x) => flip ? 2 * X + 30 - x : x; return { pr: (x, y, w, h, c) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) px(sx(x + i), y + j, c); }, pp: (x, y, c) => px(sx(x), y, c) }; };
+const piped = (fns, c, halo, ox) => {   // draw a chair part offscreen, give its silhouette a neon rim, then composite
+  const t = document.createElement("canvas"), kit = P.kit(t, W, H), old = k; use(kit); fns(); use(old);
+  const d = kit.ctx.getImageData(0, 0, W, H).data, on = (x, y) => x >= 0 && y >= 0 && x < W && y < H && d[(y * W + x) * 4 + 3] > 0;
+  const rim = [];
+  for (let y = F - 56; y < F + 3; y++) for (let x = ox - 8; x < ox + 40; x++) if (!on(x, y) && (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) && y < F - 3) rim.push([x, y]);
+  k.ctx.drawImage(t, 0, 0); rim.forEach(([x, y]) => px(x, y, c));
+};
+function gameShell(X) {
+  const { pr, pp } = chairKit(X, false), B = "#161C27", H_ = "#2B3848", L = "#C6FF3D";
+  pr(X + 1, F - 49, 7, 1, H_); pr(X, F - 48, 9, 6, B); pr(X + 8, F - 47, 2, 4, H_);
+  pr(X + 2, F - 42, 6, 2, B); pr(X, F - 40, 12, 7, B); pr(X + 12, F - 39, 1, 5, H_);
+  pr(X + 1, F - 33, 10, 9, B); pr(X + 2, F - 24, 10, 10, B);
+  pr(X + 3, F - 47, 2, 7, L); pr(X + 3, F - 40, 2, 7, L); pr(X + 4, F - 33, 2, 9, L); pr(X + 5, F - 24, 2, 8, L);
+  pr(X + 3, F - 16, 27, 1, H_); pr(X + 2, F - 15, 29, 3, B); pr(X + 30, F - 15, 1, 3, L); pr(X + 4, F - 13, 26, 1, L); pr(X + 4, F - 12, 24, 2, "#0B0F14");
+}
+function gameBack(X) {
+  const { pr, pp } = chairKit(X, false);
+  rect(X + 4, F, 28, 2, "#05070A");
+  piped(() => gameShell(X), "#7FA828", LH, X);
+  // armrest sits behind the sitter (the far arm), so it never crosses the thigh
+  pr(X + 9, F - 25, 15, 1, "#4A5A70"); pr(X + 9, F - 24, 16, 2, "#1E2833"); pr(X + 24, F - 24, 1, 2, "#C6FF3D"); pr(X + 13, F - 22, 3, 7, "#2B3848");
+  pr(X + 14, F - 10, 4, 6, "#8A949E"); pr(X + 14, F - 10, 1, 6, "#F4F6F2");
+  pr(X + 5, F - 4, 22, 2, "#2B3848"); pr(X + 5, F - 4, 22, 1, "#C6FF3D");
+  [4, 14, 25].forEach((i) => { pr(X + i, F - 2, 4, 3, "#05070A"); pp(X + i + 1, F - 1, "#C6FF3D"); });
+}
+const LE = { U: "#35496A", H: "#587299", S: "#26344C", D: "#141C2A" };
+function leatherShell(X) {
+  const { pr } = chairKit(X, true);
+  pr(X + 2, F - 41, 7, 1, LE.H); pr(X + 1, F - 40, 9, 2, LE.U); pr(X + 1, F - 38, 10, 8, LE.U); pr(X + 2, F - 30, 10, 14, LE.U);
+  pr(X + 11, F - 37, 3, 2, LE.U); pr(X + 11, F - 35, 4, 7, LE.U); pr(X + 11, F - 28, 3, 3, LE.U);
+  pr(X + 11, F - 16, 19, 1, "#C6FF3D"); pr(X + 11, F - 15, 20, 3, LE.H);
+  pr(X + 3, F - 12, 28, 8, LE.S);
+}
+function leatherBack(X) {
+  const { pr, pp } = chairKit(X, true);
+  rect(X - 2, F, 32, 2, "#05070A");
+  piped(() => leatherShell(X), CY, CYH, X);
+  pr(X + 2, F - 40, 1, 24, LE.D); pr(X + 6, F - 38, 4, 20, LE.H); pr(X + 6, F - 38, 1, 20, "#C6FF3D"); pr(X + 14, F - 35, 1, 7, CY); pr(X + 11, F - 37, 2, 1, CY); pr(X + 30, F - 15, 1, 3, CY);
+  [[5, 36], [8, 32], [5, 28], [8, 24], [5, 20]].forEach(([dx, dy]) => { pp(X + dx, F - dy, CY); });
+  pr(X + 5, F - 4, 2, 5, "#2B3848"); pr(X + 27, F - 4, 2, 5, "#2B3848"); pr(X + 5, F - 1, 2, 1, CY); pr(X + 27, F - 1, 2, 1, CY);
+}
+function leatherArm(X) {
+  const { pr, pp } = chairKit(X, true);
+  pr(X + 5, F - 22, 25, 1, "#C6FF3D"); pr(X + 4, F - 21, 27, 3, LE.H); pr(X + 4, F - 18, 27, 1, LE.D); pr(X + 31, F - 21, 1, 4, CY);
+  pr(X + 4, F - 17, 5, 12, LE.U); pr(X + 25, F - 17, 4, 12, LE.U); pr(X + 28, F - 17, 1, 12, CY); pr(X + 4, F - 17, 1, 12, CY);
+  pr(X + 9, F - 17, 16, 12, LE.S); pr(X + 10, F - 15, 14, 8, LE.H); pr(X + 10, F - 15, 14, 1, "#C6FF3D");
+  pr(X + 4, F - 5, 25, 1, CY);
+}
+function coffeeTable() {
+  const x0 = 147, w = 26, top = F - 22;
+  rect(x0 + 3, F, w - 6, 2, "#05070A");
+  rect(x0, top, w, 1, "#BDF8FF"); rect(x0, top + 1, w, 1, "#2597B0"); rect(x0 + 1, top + 2, w - 2, 1, CYH);
+  rect(x0 + 11, top + 3, 4, 17, "#1E2833"); rect(x0 + 12, top + 3, 2, 17, "#2597B0"); rect(x0 + 6, top + 20, 14, 1, CY); rect(x0 + 5, top + 21, 16, 2, "#1E2833");
+  const mic = (x, d) => { rect(x - 2, top - 1, 5, 1, C.iron); rect(x, top - 6, 1, 5, "#8A949E"); px(x + d, top - 7, "#8A949E");
+    sprite(x + d * 2 - 1, top - 12, [".l.", "lsd", "sds", "dsd", "kkk", ".k."], { l: "#F4F6F2", s: "#C2C9C6", d: "#5A646E", k: C.iron }); px(x + d * 2, top - 7, "#C6FF3D"); };
+  mic(150, -1); mic(169, 1);
+  const mug = (x, c, c2) => { rect(x, top - 4, 4, 4, c); rect(x + 3, top - 4, 1, 4, c2); px(x + 4, top - 3, c); px(x + 4, top - 2, c); rect(x + 1, top - 4, 2, 1, "#3B2016"); };
+  mug(154, "#F4F6F2", "#C2C9C6"); mug(162, "#C6FF3D", "#7FA828");
+}
+function floorRing() {
+  const cx = 160, cy = 165, rx = 76, ry = 12;
+  for (let y = cy - ry - 1; y <= cy + ry + 1; y++) for (let x = cx - rx - 2; x <= cx + rx + 2; x++) {
+    const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2; if (d > 1.06) continue;
+    px(x, y, d > 0.99 ? LH : d > 0.88 ? "#C6FF3D" : d > 0.82 ? LH : d > 0.6 ? "#121821" : d > 0.54 ? "#2597B0" : "#10141D");
+  }
+}
+
+const CH_H = 112, CH_G = 178;
+window.ROOM = {
+  seats: { host: { x: CH_H + 10, y: F - 17, facing: "R" }, guest: { x: CH_G + 20, y: F - 17, facing: "L" } },
+  floor: F, wallFloor: WALL,
+  // call after drawing seated characters: guest's near arm and the table overlap them
+  drawFront: (kit, who) => { const old = k; use(kit); if (!who || who === "guest") leatherArm(CH_G); coffeeTable(); use(old); },
+};
+
+// ================= layers =================
+const layer = (fns) => { const c = document.createElement("canvas"), kit = P.kit(c, W, H); use(kit); fns.forEach((f) => f()); return c; };
+const skyL = layer([sky]);
+const cityL = layer([city]);
+const groundL = layer([ground]);
+const bridgeL = layer([bridge]);
+const bg2 = layer([shell]);
+const fg = layer([windowFrames, wallTraces, chimney, neonSign, fireplace, mantelThings, rack, desk, coreDock, floorRing,
+  () => { gameBack(CH_H); leatherBack(CH_G); leatherArm(CH_G); }, coffeeTable]);
+anim.mugsT = [[156, F - 27], [164, F - 27]];
+// cut the glass out of the wall so the world shows through
+{ const g = bg2.getContext("2d"), d = g.getImageData(0, 0, W, H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inGlass(x, y)) d.data[(y * W + x) * 4 + 3] = 0; g.putImageData(d, 0, 0); }
+
+// firelight: the dark panels and floor near the fire get warm variants in two hard bands
+const LIT = {};
+["#121821", "#0B0F14", "#1E2833", "#090C13", "#10141D", "#10303E", "#17566A", "#05070A"].forEach((h) => {
+  const v = [1, 3, 5].map((i) => parseInt(h.substr(i, 2), 16));
+  const warm = (a) => "#" + [v[0] * (1 + .2 * a) + 30 * a, v[1] * (1 - .06 * a) + 8 * a, v[2] * (1 - .12 * a)].map((n) => Math.min(255, Math.max(0, Math.round(n))).toString(16).padStart(2, "0")).join("");
+  LIT[h] = [warm(0.45), warm(1)];
+});
+const comp = document.createElement("canvas"), ck = P.kit(comp, W, H); ck.ctx.drawImage(bg2, 0, 0); ck.ctx.drawImage(fg, 0, 0);
+const img = ck.ctx.getImageData(0, 0, W, H).data;
+const glowPix = [];
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const i = (y * W + x) * 4, hex = "#" + [img[i], img[i + 1], img[i + 2]].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const lit = LIT[hex]; if (!lit || inGlass(x, y)) continue;
+  const d = Math.hypot((x - 160) / 92, (y - 118) / (y > 118 ? 62 : 58));
+  if (d < 1.05) glowPix.push(x, y, d, lit);
+}
+const km = P.kit(canvas, W, H);
+        // ---- fire: flame tongues drawn as nested hard-edged layers ----
+        const BASE = 115;
+        const TONGUES = [[146, 5.5, 15], [153, 5.5, 22], [160, 6.5, 27], [167, 5.5, 21], [174, 5.5, 16]];
+        const LAYERS = [[1.12, 1.06, C.f0], [1.0, 1.0, C.f1], [0.7, 0.76, C.f2], [0.44, 0.5, C.f3], [0.2, 0.22, C.f4]];
+        function tongueState(i, t) {
+          const [x, hw, Ht] = TONGUES[i];
+          const h = Ht * (0.8 + 0.13 * sinL(47 + i * 6, t, i * 1.7) + 0.07 * sinL(89 + i * 7, t, i * 2.9));
+          const sway = 1.6 * sinL(13 + i * 2, t, i * 1.1) + 0.6 * sinL(31 + i * 3, t, i);
+          return { x, hw, h, sway, w: 71 + i * 5 };
+        }
+        function drawTongue(s, base, L, t, i) {
+          const [ws, hs, col] = L, hl = s.h * hs;
+          for (let y = base; y > base - hl; y--) {
+            const v = (base - y) / hl, half = s.hw * ws * Math.sqrt(1 - v) * (v < 0.15 ? 0.85 + v : 1);
+            const cx = s.x + s.sway * v * v + 1.1 * Math.sin(v * 5 - TAU * s.w * t / LOOP + i) * v;
+            if (half < 0.45) { if (v < 0.97) km.px(Math.round(cx), y, col); continue; }
+            const a = Math.round(cx - half), b = Math.round(cx + half);
+            km.rect(a, y, b - a + 1, 1, col);
+          }
+        }
+        const LOGC = { bark: "#4A2E22", top: "#7A5242", under: "#2A160E", knot: "#3A2218", end: "#C9A27E", ring: "#A87C5A" };
+        function drawLog(x0, x1, yL, yR, h, t, capSide) {
+          for (let x = x0; x <= x1; x++) { const y = Math.round(yL + (yR - yL) * (x - x0) / (x1 - x0));
+            km.rect(x, y, 1, h, LOGC.bark); km.px(x, y, LOGC.top); km.px(x, y + 1, C.k6); km.px(x, y + h - 1, LOGC.under);
+            if ((x * 5) % 9 === 0) km.px(x, y + 3, LOGC.knot);
+            if ((x * 7 + 3) % 10 === 0) { const hot = flick(t + x * .37) > .5; km.px(x, y + h - 2, hot ? C.f3 : C.f1); km.px(x + 1, y + h - 2, C.f1); } }
+          const cx = capSide < 0 ? x0 - 2 : x1 - 2, cy = capSide < 0 ? yL : yR;
+          km.rect(cx, cy + 1, 5, h - 2, LOGC.end); km.rect(cx + 1, cy, 3, h, LOGC.end); km.rect(cx + 1, cy + 2, 3, h - 4, LOGC.ring); km.px(cx + 2, cy + Math.floor(h / 2), C.k4);
+        }
+        function drawFire(t) {
+          const st = TONGUES.map((_, i) => tongueState(i, t));
+          for (let x = 141; x < 180; x++) { const e = 0.5 + 0.5 * Math.sin(x * 1.7 + TAU * 5 * t / LOOP) * Math.sin(x * 0.37 + TAU * 3 * t / LOOP);
+            km.px(x, 118, e > .6 ? C.f3 : e > .3 ? C.f2 : C.f1); km.px(x, 119, e > .5 ? C.f1 : C.f0); km.px(x, 120, C.f0); }
+          drawLog(148, 179, 108, 106, 6, t, 1);
+          LAYERS.forEach((L) => st.forEach((s, i) => drawTongue(s, BASE, L, t, i)));
+          st.forEach((s, i) => { const u = ((t / LOOP) * (29 + i * 4) + i * 0.37) % 1; if (u > 0.55) return;
+            const y = Math.round(BASE - s.h - 1 - u * 7), x = Math.round(s.x + s.sway * 1.2); if (y < 88) return;
+            km.px(x, y, u < 0.25 ? C.f1 : C.f0); if (u < 0.2) km.px(x, y + 1, C.f1); });
+          drawLog(142, 173, 112, 113, 6, t, -1);
+          [[150, 3, 7], [165, 3, 8]].forEach(([x, hw, h], j) => { const s = { x, hw, h: h * (0.7 + 0.3 * sinL(83 + j * 9, t, j)), sway: sinL(17 + j * 4, t, j), w: 97 + j * 6 };
+            [[1, 1, C.f1], [0.6, 0.7, C.f2], [0.3, 0.4, C.f3]].forEach((L) => drawTongue(s, 112, L, t, j + 7)); });
+          [136, 182].forEach((x) => { km.rect(x, 111, 2, 10, C.iron2); km.rect(x - 1, 109, 4, 2, C.g2); km.px(x, 109, C.g); km.rect(x - 2, 121, 6, 1, C.iron2); });
+        }
+        function drawSparks(t) {
+          const R = P.rng(31);
+          for (let i = 0; i < 12; i++) { const trips = 6 + Math.floor(R() * 8), ph0 = R(), x0 = 145 + R() * 30, sw = 1.5 + R() * 3;
+            const u = ((t / LOOP) * trips + ph0) % 1, y = 106 - u * 19, x = x0 + Math.sin(TAU * (t / LOOP) * trips * 2 + i) * sw;
+            if (u < .85) km.px(x, y, u < .45 ? C.f3 : C.f2); }
+        }
+        function drawSteam(t, x0, y0, seed) {
+          const R = P.rng(seed);
+          for (let i = 0; i < 3; i++) { const trips = 8 + Math.floor(R() * 5), ph0 = R();
+            const u = ((t / LOOP) * trips + ph0) % 1, y = y0 - u * 10, x = x0 + Math.sin(TAU * (t / LOOP) * trips + i) * 1.3;
+            if (u < .8) km.px(Math.round(x), Math.round(y), u < .4 ? C.s2 : C.s0); }
+        }
+
+        function glow(t) {
+          const lift = (flick(t) - 0.5) * 0.06;
+          for (let i = 0; i < glowPix.length; i += 4) {
+            const x = glowPix[i], y = glowPix[i + 1], d = glowPix[i + 2] - lift, edge = 0;
+            if (d + edge < 0.92) km.px(x, y, glowPix[i + 3][d + edge < 0.55 ? 1 : 0]);
+          }
+        }
+
+
+// lime "data bits" peeling off the sparks, inside the firebox above the flames
+function drawBits(t) {
+  const R = P.rng(63);
+  for (let i = 0; i < 7; i++) { const trips = 7 + Math.floor(R() * 9), ph = R(), x0 = 143 + R() * 33, u = ((t / LOOP) * trips + ph) % 1;
+    const y = Math.round(101 - u * 14), x = Math.round(x0 + 2 * Math.sin(TAU * (t / LOOP) * trips + i));
+    if (u < 0.35) km.px(x, y, "#F0C24B"); else if (u < 0.75) { if (i % 4 === 0) km.rect(x, y, 2, 2, "#C6FF3D"); else km.px(x, y, "#C6FF3D"); } else if (u < 0.92) km.px(x, y, "#7FA828"); }
+}
+const floorPix = [];
+{
+  const WARM = {};
+  ["#090C13", "#10141D", "#121821", "#0B0F14", "#05070A", "#1E2833", "#10303E", "#17566A", "#2597B0"].forEach((h) => {
+    const v = [1, 3, 5].map((i) => parseInt(h.substr(i, 2), 16)), line_ = h === "#2597B0" || h === "#17566A";
+    const hex = (c) => "#" + c.map((n) => Math.min(255, Math.max(0, Math.round(n))).toString(16).padStart(2, "0")).join("");
+    const warm = (a) => line_ ? hex([v[0] + 150 * a, v[1] * (1 - .12 * a) + 8 * a, v[2] * (1 - .55 * a)]) : hex([v[0] + 66 * a, v[1] + 20 * a, v[2] * (1 - .25 * a)]);
+    WARM[h] = [warm(0.55), warm(1)];
+  });
+  for (let y = WALL + 1; y < H; y++) for (let x = 0; x < W; x++) {
+    const q = (y * W + x) * 4, hx = "#" + [img[q], img[q + 1], img[q + 2]].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+    const w = WARM[hx]; if (!w) continue;
+    const d = Math.hypot((x - 160) / 112, (y - 138) / 44), b = (P.BAYER[y & 3][x & 3] + 0.5) / 16;
+    if (x >= 147 && x < 173 && y < F + 3 && (hx === "#2597B0" || hx === "#1E2833")) continue;   // table stays cool glass
+    if (d < 0.57 + 0.05 * b) floorPix.push(x, y, d, w[1]); else if (d < 0.86 + 0.07 * b) floorPix.push(x, y, d, w[0]);
+  }
+}
+function floorGlow() { for (let i = 0; i < floorPix.length; i += 4) km.px(floorPix[i], floorPix[i + 1], floorPix[i + 3]); }
+function drawPulses(t) {
+  anim.pulses.forEach(([path, c, n, ph]) => { const head = Math.floor(((t / LOOP) * n * 2 + ph) % 1 * (path.length + 30));
+    for (let i = 0; i < 9; i++) { const p = path[head - i]; if (p) km.px(p[0], p[1], i < 2 ? "#F4F6F2" : c); } });
+}
+function renderAt(t) {
+  t = t % LOOP;
+  km.ctx.clearRect(0, 0, W, H);
+  km.ctx.save(); clipGlass(km.ctx);
+  km.ctx.drawImage(skyL, 0, 0); drawWorldMid(t); km.ctx.drawImage(groundL, 0, 0); drawWorldFront(t); if (window.STUDIO.outside) window.STUDIO.outside(km, t); km.ctx.drawImage(cityL, 0, 0); km.ctx.drawImage(bridgeL, 0, 0);
+  km.ctx.restore();
+  km.ctx.drawImage(bg2, 0, 0);
+  km.ctx.drawImage(fg, 0, 0);
+  glow(t);
+  floorGlow();
+  drawPulses(t);
+  anim.leds.forEach(([x, y, on, off, n, p, th]) => { km.px(x, y, sinL(n, t, p) > th ? on : off); });
+  if ((t % 1) < 0.55) km.rect(anim.cursor[0], anim.cursor[1], 3, 2, "#C6FF3D");
+  if ((t % 2) >= 1.5) anim.cursor2.forEach(([x, y]) => km.px(x, y, "#4E7218"));
+  const c = anim.candle, cf = flick(t + 4.7); km.px(c[0], c[1], C.f3); km.px(c[0], c[1] - 1, cf > .5 ? C.f2 : C.f3); if (cf > .55) km.px(c[0], c[1] - 2, C.f1);
+  drawBits(t); drawFire(t); drawSparks(t);   // bits sit behind the approved flames
+  drawCore(t);
+  anim.mugs.concat(anim.mugsT).forEach(([x, y], i) => drawSteam(t, x, y, 50 + i));
+}
+
+/* t seconds; rui and joao: a seated pose ("sitR", "talkR") or nothing for an empty chair */
+window.STUDIO = { canvas, frame(t, rui, joao) {
+  renderAt(t); const S = window.ROOM.seats, over = [];
+  for (const [id, pose, at, flip] of [["rui", rui, S.host, false], ["joao", joao, S.guest, true]]) { if (!pose) continue;
+    window.Chars3.draw(km, id, pose, at.x, at.y, flip); const d = window.Chars3.reg[id], p = d.poses[pose];
+    over.push(() => p.rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const dx = i - p.ax, dy = j - p.ay; if (dx >= 13 && dy >= -6 && r[i] !== "." && d.pal[r[i]]) km.px(flip ? at.x - dx : at.x + dx, at.y + dy, d.pal[r[i]]); } })); }
+  window.ROOM.drawFront(km); over.forEach((f) => f()); return canvas; } };
+};
+
+;
+/* engine/ending.js */
+/* The ending, after the last boss: midnight, back to the studio, the year in review, your numbers, sign-off.
+   World calls start() and update(dt) while W.phase is "end"; draw.js calls draw(). Enter, Start, a click or a tap jumps to the next scene; fight buttons do not, or a mashing winner would miss it.
+   The countdown itself belongs to the last stage, so this starts at the stroke of midnight. */
+(function () {
+  const INK = "#05070D", RED = "#FF3D5A", R = (...a) => E.R(...a), T = (...a) => E.text(...a), CT = (...a) => E.ctext(...a);
+  const YEAR = [
+    ["FROZEN AISLE", "HACKED SUPERMARKET FRIDGES"], ["LIVING ROOM", "TV BOX BOTNET, 7,000 ROBOT VACUUMS"], ["BUILD PIPELINE", "THE WORM IN THE PACKAGES"],
+    ["PLEASE HOLD", "FAKE VOICES, FAKE FACES"], ["WEB HOST", "TWO HOLES IN PHP"], ["THE BACK OFFICE", "ONE STRAY = SIGN IN JAVA"],
+    ["OVERRULED", "COURT CASES THAT NEVER WERE"], ["THE TRADING FLOOR", "THE JOB INTERVIEW WAS A TRAP"], ["TOKEN FURNACE", "THE AGENT THAT DELETED THE DATABASE"],
+    ["BLACKOUT", "NO HACKERS, JUST AN OLD BUG"], ["SANDBOX BREAK", "THE AGENTS THAT GOT OUT"]];
+  const T0 = { party: 0, leave: 3.6, studio: 5.8, seated: 9, live: 9.6, year: 11, each: 1.6 };
+  T0.numbers = T0.year + YEAR.length * T0.each; T0.bye = T0.numbers + 4.4; T0.alert = T0.bye + 2.6; T0.end = T0.bye + 7;
+  const pen = { px: (x, y, c) => R(x, y, 1, 1, c) };
+  const host = (id, pose, x, y, flip) => { E.oval(x, y, 13, 3, "rgba(3,4,10,.45)"); window.Chars3.draw(pen, id, pose, Math.round(x), Math.round(y), flip); };
+  const step = (t) => Math.floor(t * 7) % 2 ? "walkR1" : "walkR2";
+  const rocket = (px, t, i, x, y, r, c) => { const u = ((t + i * 0.83) % 2.6) / 1.5; if (u > 1) return; for (let a = 0; a < 22; a++) { const q = a * 0.2856, d = r * Math.sqrt(u) * (a % 2 ? 1 : 0.6); px(Math.round(x + Math.cos(q) * d), Math.round(y + Math.sin(q) * d + u * u * 6), u > 0.75 ? "#4E3A6A" : a % 3 ? c : "#FFFFFF"); } };
+  const COL = ["#C6FF3D", "#FF3DCB", "#3DE8FF", "#FFD166"];
+
+  function hub(t) {
+    for (let i = 0; i < 80; i++) R((i * 47 + Math.sin(t * 3 + i) * 6) % 320, (i * 29 + t * (30 + i % 5 * 9)) % 180, 2, 3, COL[i % 4]);
+    if (t < T0.leave) { host("rui", "wave", 132, 164 - Math.abs(Math.sin(t * 7)) * 9, false); host("joao", "wave", 188, 166 - Math.abs(Math.sin(t * 7 + 1.2)) * 9, true); }
+    else { const d = (t - T0.leave) * 82; host("rui", step(t), 132 + d, 164, false); host("joao", step(t + 0.07), 188 + d, 166, false); }
+    R(64, 44, 192, 40, "rgba(5,7,13,.78)");
+    CT("HAPPY 2027", 160, 49, Math.floor(t * 5) % 2 ? E.PINK : E.GOLD, 4); CT(t < T0.leave - 1.2 ? "RUI + JOÃO: ALL PATCHED" : "COME ON. WE HAVE A SHOW TO DO", 160, 74, E.LIME);
+  }
+
+  /* the screen that hangs from the ceiling of the studio */
+  function screen(t) {
+    const drop = Math.round(Math.min(0, -40 + (t - T0.live) * 60)); if (drop <= -40) return;
+    for (const x of [70, 249]) R(x, 0, 1, 3 + drop + 1, "#4A5A70");
+    R(42, 2 + drop, 236, 36, "#3DE8FF"); R(43, 3 + drop, 234, 34, INK); if (drop < 0) return;
+    if (t < T0.year) { CT("FIRST STREAM OF 2027", 160, 11, E.LIME, 2); CT("BUT FIRST, THE YEAR WE PATCHED", 160, 27, E.WHITE); }
+    else if (t < T0.numbers) {
+      const n = Math.floor((t - T0.year) / T0.each), u = (t - T0.year) % T0.each, [a, b] = YEAR[n];
+      T(String(n + 1), 50, 9, E.CY, 2); T(a, 68, 9, E.WHITE, 2); T(b.slice(0, Math.floor(u * 70)), 68, 23, E.GOLD);
+      if (u > 0.6) { const s = u < 0.68 ? 2 : 0; R(228 - s, 8 - s, 43 + s * 2, 13 + s * 2, E.LIME); R(229, 9, 41, 11, INK); CT("PATCHED", 249.5, 12, E.LIME); }
+      for (let i = 0; i < YEAR.length; i++) R(50 + i * 20, 33, 17, 2, i < n || (i === n && u > 0.6) ? E.LIME : "#1C2940");
+    } else if (t < T0.bye) {
+      const s = E.world.stats, sum = (...k) => k.reduce((n, i) => n + (s[i] || 0), 0), u = Math.min(1, (t - T0.numbers) / 1.2); CT("YOUR YEAR", 160, 6, E.CY);
+      [["KNOCKOUTS", sum("kos")], ["THROWS", sum("throws", "tossed")], ["SUPERS", sum("supers", "teams")], ["RETRIES", sum("retries")]].forEach(([l, v], i) => { const x = 74 + i * 57; CT(String(Math.round(v * u)), x, 15, [E.LIME, E.GOLD, E.PINK, E.WHITE][i], 2); CT(l, x, 29, E.WHITE); });
+    } else { CT("HAPPY NEW YEAR 2027", 160, 9, Math.floor(t * 3) % 2 ? E.LIME : E.CY, 2); CT("LAST SPRINT TODAY   RUI + JOÃO", 160, 26, E.WHITE); }
+  }
+
+  /* the room is thousands of single pixels, so it is repainted 12 times a second and copied the rest of the time */
+  let shown = "";
+  function room(t, a, b) { const key = Math.floor(t * 12) + a + b; if (key !== shown) { shown = key; window.STUDIO.frame(t, a, b); } return window.STUDIO.canvas; }
+
+  function studio(t) {
+    const sat = t > T0.seated, live = t > T0.live, talk = sat && live ? (t < T0.year ? 0 : Math.floor((t - T0.year) / T0.each) % 2) : -1, mouth = Math.floor(t * 5) % 2;
+    const pose = (i) => talk === i && mouth ? "talkR" : "sitR";
+    window.STUDIO.outside = (k, s) => [[34, 58, 12], [92, 52, 9], [236, 56, 10], [262, 50, 11], [298, 60, 10], [60, 12, 10], [196, 10, 9], [270, 16, 9]].forEach(([x, y, r], i) => rocket(k.px, t, i, x, y, r, COL[i % 4]));
+    const jx = Math.min(198, -14 + (t - T0.studio) * 74), rx = Math.min(122, -52 + (t - T0.studio) * 74), js = jx >= 198 , rs = rx >= 122;
+    E.g.drawImage(room(t, rs ? pose(0) : null, js ? pose(1) : null), 0, 0);
+    if (!js) host("joao", step(t), jx, 172, false); if (!rs) host("rui", step(t + 0.07), rx, 174, false);
+    R(147, 66, 26, 6, INK); CT("00:27", 160, 67, "#C6FF3D");
+    R(222, 42, 40, 13, "#1E2833"); R(223, 43, 38, 11, live ? "#C0283A" : "#2A0F18"); CT("ON AIR", 242, 46, live ? "#FFF2DC" : "#6A3040");
+    if (live) { R(5, 169, 25, 9, INK); R(8, 172, 3, 3, Math.floor(t * 2) % 2 ? RED : "#5A1420"); T("LIVE", 13, 171, E.WHITE); }
+    screen(t);
+    if (t > T0.alert) {
+      const f = Math.floor(t * 4) % 2; R(48, 101, 25, 15, f ? RED : "#5A1420"); CT("!", 60, 103, E.WHITE, 2);
+      R(36, 84, 57, 11, RED); R(37, 85, 55, 9, INK); CT("1 NEW ALERT", 64.5, 87, f ? RED : E.WHITE); R(59, 95, 3, 2, RED);
+      if (t > T0.alert + 1) { R(207, 97, 42, 13, E.WHITE); R(204, 106, 4, 2, E.WHITE); E.g.save(); CT("UH, RUI?", 228, 101, "#FFD166"); E.g.restore(); R(208, 98, 40, 11, INK); CT("UH, RUI?", 228, 101, E.GOLD); }
+      if (t > T0.alert + 2 && Math.floor(t * 2) % 2) { R(98, 168, 124, 11, "rgba(5,7,13,.8)"); if (E.touch) { R(80, 160, 160, 19, INK); CT("TAP TO PLAY AGAIN", 160, 163, E.WHITE, 2); } else CT("ENTER TO PLAY AGAIN", 160, 171, E.WHITE); }
+    }
+  }
+
+  /* [second, sound] */
+  const CUES = [[1.2, "bang"], [2.1, "bang"], [3.1, "bang"], [T0.live, "ready"], [T0.numbers, "wave"], [T0.bye, "won"], [T0.alert, "warn"], [T0.alert + 0.3, "warn"], [T0.alert + 0.6, "warn"]];
+  YEAR.forEach((_, i) => CUES.push([T0.year + i * T0.each, "card"], [T0.year + i * T0.each + 0.6, "patched"]));
+  const SCENES = [T0.studio, T0.year, T0.numbers, T0.bye, T0.alert + 2];
+  let t = 0, still = 0;                                       // still: time since the last jump, so mashing does not skip everything
+
+  E.ending = {
+    get over() { return t >= T0.alert + 2; }, get done() { return t >= T0.end; },
+    get inStudio() { return t >= T0.studio; },
+    on: () => E.world.phase === "end" && !(window.G && G.attract),
+    start() { t = 0; still = 0; shown = ""; if (!window.STUDIO) window.makeStudio(); },
+    update(dt) { const was = t; t += dt; still += dt; for (const [at, name] of CUES) if (was < at && t >= at) E.sfx(name); },
+    /* true once there is nothing left to skip: the caller leaves the ending */
+    skip() { if (still < (t < T0.studio ? 1.5 : 0.6)) return false; if (this.over) return true; t = SCENES.find((s) => s > t); still = 0; return false; },
+    seek(s) { t = s; },
+    draw() {
+      if (t < T0.studio) hub(t); else studio(t);
+      const cut = Math.max(0, 1 - Math.abs(t - T0.studio) / 0.35); if (cut) R(0, 0, 320, 180, `rgba(5,7,13,${cut})`);
+      if (t < 0.25) R(0, 0, 320, 180, `rgba(255,246,224,${1 - t * 4})`);          // the flash at midnight
+    } };
 })();
 
 ;
@@ -13011,9 +14512,7 @@ window.EKit || (window.EKit = (function () {
     const m = W.flags.midnight; if (!m) return;
     const was = m.t; m.t += dt; e.x = W.camX + 160;
     if (Math.floor(m.t) !== Math.floor(was) && m.t < 6) E.sfx("ready");
-    if (was < 6 && m.t >= 6) { E.sfx("won"); E.sfx("bang"); }
-    if (m.t >= 6 && Math.random() < dt * 8) { E.sfx("bang"); W.burst(W.camX + 20 + Math.random() * 280, 50 + Math.random() * 60, 46, [[E.LIME, "#FFF6B0"], [E.PINK, "#fff"], [E.CY, "#fff"], [E.GOLD, "#fff"]][(Math.random() * 4) | 0]); }
-    if (m.t > 11) e.dead = e.total = 0.01;
+    if (m.t >= 6) { E.sfx("bang"); e.dead = e.total = 0.01; }      // midnight: engine/ending.js takes over
   };
 
   const agent = (id, o) => Object.assign({ art: "v2-sandbox-" + id, cve: "AGENT", hw: 12, tall: 46, col: E.CY }, o);
@@ -13134,7 +14633,6 @@ window.EKit || (window.EKit = (function () {
       if (n && W.phase === "play") {
         g.globalAlpha = 0.55; R(70, 52, 180, 44, INK); g.globalAlpha = 1;
         if (n.t < 6) { E.ctext("MIDNIGHT IN", 160, 57, E.WHITE); E.ctext(String(Math.max(1, Math.ceil(6 - n.t))), 160, 66, Math.floor(t * 4) % 2 ? E.GOLD : E.PINK, 5); }
-        else { E.ctext("HAPPY 2027", 160, 58, Math.floor(t * 6) % 2 ? E.PINK : E.GOLD, 4); E.ctext("RUI + JOÃO: ALL PATCHED", 160, 84, E.LIME); for (let i = 0; i < 70; i++) { const y = (i * 29 + t * (30 + i % 5 * 9)) % 180; R((i * 47 + Math.sin(t * 3 + i) * 6) % 320, y, 2, 3, NOTE[i % 4]); } }
       }
     },
   });
