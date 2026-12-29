@@ -3,7 +3,7 @@
 (function () {
   const E = (window.E = {
     VW: 320, VH: 180,
-    LIME: "#C6FF3D", CY: "#35E6FF", PINK: "#FF3DCB", GOLD: "#FFD166", INK: "#05070D", WHITE: "#EAF6FF", DIM: "#6F86A8",
+    LIME: "#C6FF3D", CY: "#35E6FF", PINK: "#FF3DCB", GOLD: "#FFD166", INK: "#05070D", WHITE: "#EAF6FF", DIM: "#9CB2D2",
     ORDER: ["canal", "datacenter", "cloud", "warehouse", "kernel"],
     g: null,
   });
@@ -19,9 +19,10 @@
     "&": "25253", "'": "22000", "!": "22202", "?": "61202", " ": "00000", ".": "00002", ",": "00024", "-": "00700", "+": "02720", "/": "11244", ":": "02020", ";": "02024",
     "{": "32423", "}": "62126", "$": "36236", "(": "24442", ")": "21112", ">": "42124", "<": "12421", "=": "07070", "|": "22222", "_": "00007", "#": "57575" };
   const width = (s, sc = 1) => [...String(s)].length * 4 * sc - sc;
-  function text(s, x, y, c, sc = 1) {
+  /* the old 3x5 letters: only for canvases drawn at one pixel per unit (sprite buffers) */
+  function tiny(s, x, y, c, sc) {
     x = Math.round(x); y = Math.round(y);
-    for (let ch of String(s).toUpperCase()) {
+    for (let ch of s) {
       if (ch === "Ã") { E.R(x, y - 2 * sc, sc, sc, c); E.R(x + sc, y - 3 * sc, sc, sc, c); E.R(x + 2 * sc, y - 2 * sc, sc, sc, c); ch = "A"; }
       if (ch === "Ç") { E.R(x + sc, y + 5 * sc, sc, sc, c); ch = "C"; }
       const gl = F[ch] || F[" "];
@@ -29,9 +30,59 @@
       x += 4 * sc;
     }
   }
+  /* The screen has SS real pixels per unit (main.js), so a letter gets 7x10 of them in the same 4x5 cell the 3x5 letters used.
+     Two hex digits per row, 64 = leftmost pixel. Drawn in glyphs.txt, packed by pack-glyphs.py */
+  E.SS = 2;
+  const G = { /* glyphs */
+    "A": "1c3e6363637f7f636363", "B": "7e7f63637e7e63637f7e", "C": "3e7f6360606060637f3e", "D": "7c7e6763636363677e7c", "E": "7f7f60607c7c60607f7f",
+    "F": "7f7f60607c7c60606060", "G": "3e7f6360606f6f637f3e", "H": "636363637f7f63636363", "I": "7e7e1818181818187e7e", "J": "03030303030363637f3e",
+    "K": "63676e7c78787c6e6763", "L": "60606060606060607f7f", "M": "63777f7f6b6b63636363", "N": "6373737b7b6f6f676763", "O": "3e7f6363636363637f3e",
+    "P": "7e7f63637f7e60606060", "Q": "3e7f636363636b6f763b", "R": "7e7f63637f7e6c6e6763", "S": "3e7f63607e3f03637f3e", "T": "7e7e1818181818181818",
+    "U": "63636363636363637f3e", "V": "636363636377363e1c08", "W": "636363636b6b7f7f7763", "X": "6363773e1c1c3e776363", "Y": "666666667e3c18181818",
+    "Z": "7f7f03070e1c38707f7f", "0": "3e7f63676b6b73637f3e", "1": "18387818181818187e7e", "2": "3e7f6303071e38707f7f", "3": "3e7f63031e1e03637f3e",
+    "4": "060e1e36667f7f060606", "5": "7f7f607e7f0303637f3e", "6": "1e3e70607e7f63637f3e", "7": "7f7f0306060c0c181818", "8": "3e7f63633e3e63637f3e",
+    "9": "3e7f63637f3f03073e3c", "&": "387c6c7c387b6f667f3b", "'": "18181830000000000000", "!": "18181818181818001818", "?": "3e7f6303071e18001818",
+    ".": "00000000000000001818", ",": "00000000000000181830", "-": "000000007e7e00000000", "+": "000018187e7e18180000", "/": "030306060c1830306060",
+    ":": "00001818000000181800", ";": "00001818000000181830", "=": "00007f7f00007f7f0000", "{": "0e18181830301818180e", "}": "380c0c0c06060c0c0c38",
+    "$": "083e7f687e3f0b7f3e08", "(": "0e18306060606030180e", ")": "380c0603030303060c38", "<": "060c1830606030180c06", ">": "30180c060303060c1830",
+    "|": "18181818181818181818", "_": "00000000000000007f7f", "#": "36367f7f36367f7f3636", "^": "081c3663000000000000", "\"": "6c6c6c00000000000000",
+    "%": "636306060c1830306363", "*": "00187e3c3c7e18000000" /* end glyphs */ };
+  const TILDE = [[1, 0, 2], [0, 1, 4], [5, 1, 2], [3, 2, 3]], CEDILLA = [[3, 0, 2], [4, 1, 2], [2, 2, 3]];   // x, y, length
+  const dark = (c) => { const m = /^#(..)(..)(..)$/.exec(c); return !!m && parseInt(m[1], 16) * 0.3 + parseInt(m[2], 16) * 0.59 + parseInt(m[3], 16) * 0.11 < 92; };
+  /* one picture per string, colour and size: made once, then a single drawImage a frame */
+  const strips = new Map(), UP = 4, PAD = 4;
+  function strip(s, c, sc) {
+    const key = c + sc + s; let v = strips.get(key);
+    if (v) { strips.delete(key); strips.set(key, v); return v; }
+    if (strips.size > 500) strips.delete(strips.keys().next().value);
+    const runs = []; let x = 0;
+    for (let ch of s) {
+      if (ch === "Ã") { TILDE.forEach(([a, b, n]) => runs.push([x + a, b - UP, n])); ch = "A"; }
+      if (ch === "Ç") { CEDILLA.forEach(([a, b, n]) => runs.push([x + a, b + 10, n])); ch = "C"; }
+      const gl = G[ch];
+      if (gl) for (let j = 0; j < 10; j++) { const row = parseInt(gl.substr(j * 2, 2), 16); for (let i = 0; i < 7; i++) if (row & (64 >> i)) { let n = 1; while (row & (64 >> (i + n))) n++; runs.push([x + i, j, n]); i += n; } }
+      x += 8;
+    }
+    v = document.createElement("canvas"); v.width = Math.max(1, x) * sc + PAD * 2; v.height = (10 + UP * 2) * sc + PAD * 2;
+    const g = v.getContext("2d"), o = sc > 1 ? 2 : 1, oy = PAD + UP * sc;
+    if (!dark(c)) {                                            // dark edge all round and a drop shadow. Dark letters sit on light plates and need neither
+      g.fillStyle = E.INK;
+      for (const [a, b, n] of runs) { g.fillRect(PAD + a * sc - o, oy + b * sc - o, n * sc + o * 2, sc + o * 2); g.fillRect(PAD + a * sc + 2, oy + b * sc + 2, n * sc, sc); }
+    }
+    g.fillStyle = c; for (const [a, b, n] of runs) g.fillRect(PAD + a * sc, oy + b * sc, n * sc, sc);
+    strips.set(key, v); return v;
+  }
   E.textW = width;
-  E.text = (s, x, y, c, sc = 1) => { text(s, x + 1, y + 1, E.INK, sc); text(s, x, y, c, sc); };
-  E.ctext = (s, cx, y, c, sc = 1) => E.text(s, cx - width(s, sc) / 2, y, c, sc);
+  E.text = (s, x, y, c, sc = 1) => {
+    s = String(s).toUpperCase(); if (!s) return;
+    const g = E.g, m = g.getTransform();
+    if (Math.hypot(m.a, m.b) < 1.5) { if (!dark(c)) tiny(s, x + 1, y + 1, E.INK, sc); tiny(s, x, y, c, sc); return; }
+    const v = strip(s, c, sc);
+    g.drawImage(v, (Math.round(x * 2) - PAD) / 2, (Math.round(y * 2) - PAD - UP * sc) / 2, v.width / 2, v.height / 2);
+  };
+  E.ctext = (s, cx, y, c, sc = 1) => E.text(s, cx - width(s, sc) / 2 - (sc > 1 ? sc / 4 : 0), y, c, sc);   // letters are half a unit wider than width() says
+  /* a message that floats over the action: same, on a see-through dark plate */
+  E.tag = (s, cx, y, c) => { const w = width(s); E.R(cx - w / 2 - 2, y - 2, w + 5, 9, "rgba(5,7,13,.6)"); E.ctext(s, cx, y, c); };
 })();
 
 ;
@@ -116,6 +167,8 @@
   Object.defineProperty(W, "floor", { get: () => W.level.floor });
   Object.defineProperty(W, "width", { get: () => W.level.width });
   Object.defineProperty(W, "section", { get: () => W.stage.sections[W.sIdx] || null });
+  Object.defineProperty(W, "number", { get: () => E.ORDER.indexOf(W.id) + 1 });          // 1 = first campaign level, 0 = not in it
+  W.bossFight = () => !!(W.locked && W.section && W.section.boss);
   W.sfx = (n) => E.sfx(n);
   W.gateX = () => Math.min(W.section.at, W.width - E.VW);        // a gate past the end means "the last screen"
 
@@ -167,7 +220,7 @@
       if (p.on) { const pl = W.platformAt(p.x); if (pl) q.z = W.ledgeHeight(pl); }
       return q;
     });
-    W.hosts.forEach((h, i) => { E.hosts.reset(h); h.hp = 100; h.buffs = { patch: 0, fire: 0, backup: 0 }; E.hosts.place(h, 70 - i * 34, W.floor[0] + 14 + i * 20); });
+    W.hosts.forEach((h, i) => { E.hosts.reset(h); h.hp = E.up.max(h); h.buffs = { patch: 0, fire: 0, backup: 0 }; E.hosts.place(h, 70 - i * 34, W.floor[0] + 14 + i * 20); });
     E.props.load(); E.power.reset();
     W.phase = "banner"; W.clock = 2.4; W.banner = [stage.title || level.name, stage.subtitle || "GET READY"];
     if (stage.start) stage.start(W);
@@ -176,10 +229,10 @@
 
   /* ---------- sections and waves ---------- */
   function spawnWave(list) {
-    W.queue = list.map((w, i) => { const o = typeof w === "string" ? { type: w } : Object.assign({}, w); if (o.delay == null) o.delay = 0.3 + i * 1.4; if (!o.side) o.side = i % 2 ? "L" : "R"; return o; });
+    W.queue = list.map((w, i) => { const o = typeof w === "string" ? { type: w } : Object.assign({}, w); if (o.delay == null) o.delay = 0.3 + i * 0.6; if (!o.side) o.side = i % 2 ? "L" : "R"; return o; });
   }
   function openSection() {
-    const s = W.section; W.locked = true; W.wIdx = 0; W.flags.boss = !!s.boss;
+    const s = W.section; W.locked = true; W.wIdx = 0; W.flags.boss = !!s.boss; W.hosts.forEach((h) => { h.knocks = 0; });
     if (s.boss) {
       E.sfx("boss"); const def = E.foes.typeOf(s.boss);
       W.phase = "banner"; W.clock = 2.2; W.banner = ["BOSS: " + def.label, s.text || def.cve];
@@ -190,7 +243,7 @@
   function clearSection() {
     const s = W.section; if (s.clear) s.clear(W);
     W.locked = false; W.sIdx++; W.shots = []; W.reached = 0;
-    for (const h of W.hosts) { if (h.down) E.hosts.revive(h, 50); else h.hp = Math.min(100, h.hp + 20); }
+    for (const h of W.hosts) { h.flip = false; if (h.down) E.hosts.revive(h, 50); else h.hp = Math.min(E.up.max(h), h.hp + 10); }
     if (W.sIdx >= W.stage.sections.length) {
       W.phase = "clear"; W.clock = 7; E.sfx("won");
       const last = E.ORDER.indexOf(W.id) === E.ORDER.length - 1;
@@ -203,7 +256,7 @@
     W.stats.retries++;
     const s = W.section; W.foes = []; W.shots = []; W.queue = []; W.fx = []; W.locked = false; W.hint = W.hintNext = null;
     W.camX = s ? Math.max(0, W.gateX() - 2) : W.camX;
-    W.hosts.forEach((h, i) => { E.hosts.reset(h); h.hp = 100; E.hosts.place(h, W.camX + 80 - i * 40, W.floor[0] + 14 + i * 20); });
+    W.hosts.forEach((h, i) => { E.hosts.reset(h); h.hp = E.up.max(h); E.hosts.place(h, W.camX + 80 - i * 40, W.floor[0] + 14 + i * 20); });
     E.props.retry(W.camX); W.cine = null; W.waves = [];
     if (W.stage.retry) W.stage.retry(W);
     W.phase = "play";
@@ -211,7 +264,7 @@
   W.nextLevel = function () { const i = E.ORDER.indexOf(W.id); W.load(E.ORDER[(i + 1) % E.ORDER.length]); };
   W.confirm = function () {
     if (W.phase === "lost") W.retry();
-    else if (W.phase === "clear") W.nextLevel();
+    else if (W.phase === "clear") { if (!E.up.open()) W.nextLevel(); }
     else if (W.phase === "end" && (!E.ending.on() || E.ending.skip())) G.finish();
   };
 
@@ -241,7 +294,7 @@
       if (h.update) h.update(W, dt, h);
       if (!h.period) continue;
       const warn = h.warn == null ? 0.7 : h.warn, on = h.on || 0.8;
-      h.clock += dt; const q = h.clock % h.period, was = h.state;
+      h.clock += dt * E.diff.pace; const q = h.clock % h.period, was = h.state;
       h.state = q >= h.period - on ? "on" : q >= h.period - on - warn ? "warn" : "off";
       const seen = h.x > W.camX - 30 && h.x < W.camX + 350;
       if (h.state !== was) { h.hit.clear(); if (seen && h.state === "warn") E.sfx("warn"); if (seen && h.state === "on") E.sfx(h.type === "load" || h.style === "press" ? "slam" : "steam"); }
@@ -260,8 +313,8 @@
       const h = W.hosts.find((h) => !h.down && Math.abs(h.x - p.x) < 12 && Math.abs(h.y - p.y) < 11 && Math.abs(h.z - p.z) < 14);
       if (!h) continue;
       p.taken = true; E.sfx("pickup");
-      if (p.type === "health") { h.hp = Math.min(100, h.hp + 60); W.say("HOTFIX +60", h.x, h.y - h.z - 72, "#FF8A9A"); }
-      else if (p.type === "coffee") { h.hp = Math.min(100, h.hp + 30); W.say("+30", h.x, h.y - h.z - 72, E.LIME); }
+      if (p.type === "health") { h.hp = Math.min(E.up.max(h), h.hp + 60); W.say("HOTFIX +60", h.x, h.y - h.z - 72, "#FF8A9A"); }
+      else if (p.type === "coffee") { const n = E.diff.now.coffee; h.hp = Math.min(E.up.max(h), h.hp + n); W.say("+" + n, h.x, h.y - h.z - 72, E.LIME); }
       else if (p.type === "patch") { h.buffs.patch = 8; W.say("SIGNED PATCH X2", h.x, h.y - h.z - 72, E.GOLD); }
       else if (p.type === "firewall") { h.buffs.fire = 3; W.say("FIREWALL", h.x, h.y - h.z - 72, E.CY); }
       else if (p.type === "backup") { h.buffs.backup = 1; W.say("BACKUP", h.x, h.y - h.z - 72, E.PINK); }
@@ -269,7 +322,7 @@
   }
   function shots(dt) {
     W.shots = W.shots.filter((p) => {
-      p.x += p.vx * dt; if (p.vy) p.y += p.vy * dt; p.clock += dt; p.life -= dt;
+      const k = E.diff.pace * dt; p.x += p.vx * k; if (p.vy) p.y += p.vy * k; p.clock += dt; p.life -= dt;
       const h = W.hosts.find((h) => !h.down && !h.inv && Math.abs(h.x - p.x) < 9 && Math.abs(h.y - p.y) < 10 && h.z < p.h - 8 && h.z > p.h - 50);
       if (h) { E.hosts.damage(h, p.dmg, Math.sign(p.vx) || 1); W.burst(h.x, h.y - h.z - 30, 10, [E.LIME, "#FFF6B0"]); return false; }
       return p.life > 0 && p.x > W.camX - 30 && p.x < W.camX + 350;
@@ -301,9 +354,9 @@
     if (W.phase !== "play") return;
     W.queue.forEach((q) => (q.delay -= dt));
     for (const q of W.queue.filter((q) => q.delay <= 0)) {
-      const e = E.foes.spawn(q.type, q), steps = e.def.checkpoints;
+      const e = E.foes.spawn(q.type, q), steps = e.def.checkpoints, back = W.reached - E.diff.now.setback;
       // a boss with checkpoints comes back at the start of the phase the players had reached
-      if (steps && W.reached) { e.hp = steps[W.reached - 1]; W.say("CHECKPOINT: PHASE " + (W.reached + 1), W.camX + 160, 60, E.LIME, 2); }
+      if (steps && back > 0) { e.hp = steps[back - 1]; W.say("CHECKPOINT: PHASE " + (back + 1), W.camX + 160, 60, E.LIME, 2); }
     }
     W.queue = W.queue.filter((q) => q.delay > 0);
     E.foes.update(dt);
@@ -320,6 +373,31 @@
 })();
 
 ;
+/* engine/diff.js */
+/* Difficulty, chosen on the title screen or in the pause menu. MID is the game as it was tuned; the others scale from it:
+   hurt = damage a host takes, pace = the clock of enemies, shots, hazards and each level's own pressure, knocks = knockdowns the
+   computer partner forgives on top of the usual, coffee = what a cup gives, setback = phases a boss regains when you retry it. */
+(function () {
+  const KEY = "patch2027.difficulty", LIST = [
+    { id: "easy", name: "EASY", col: "#C6FF3D", hurt: 0.6, pace: 0.8, knocks: 2, coffee: 45, setback: 0 },
+    { id: "mid", name: "MID", col: "#35E6FF", hurt: 1, pace: 1, knocks: 0, coffee: 30, setback: 0 },
+    { id: "high", name: "HIGH", col: "#FFD166", hurt: 1.3, pace: 1.12, knocks: -1, coffee: 20, setback: 0 },
+    { id: "apocalypse", name: "APOCALYPSE", col: "#FF6A75", hurt: 1.6, pace: 1.25, knocks: -2, coffee: 10, setback: 1 },
+  ];
+  const D = (E.diff = {
+    LIST, i: 1,
+    /* a value per difficulty: easy, mid, high, apocalypse. Rule of thumb: on easy and mid no ordinary blow does nothing */
+    by: (...v) => v[D.i], get soft() { return D.i < 2; },
+    get now() { return LIST[D.i]; }, get pace() { return LIST[D.i].pace; },
+    set(id) { const n = LIST.findIndex((d) => d.id === id); if (n >= 0) D.i = n; },
+    /* one step up or down, round at the ends; remembered for the next visit */
+    step(by) { D.i = (D.i + by + LIST.length) % LIST.length; try { localStorage.setItem(KEY, D.now.id); } catch (e) {} E.sfx("pickup"); },
+  });
+  try { D.set(localStorage.getItem(KEY)); } catch (e) {}
+  D.set(new URLSearchParams(location.search).get("diff"));
+})();
+
+;
 /* engine/hosts.js */
 /* The two hosts: physics, moves, health, revive, and the CPU partner. Both are always in the game. */
 (function () {
@@ -333,26 +411,38 @@
   ];
   const H = (E.hosts = { held, DUR });
 
-  H.reset = (h) => Object.assign(h, { x: h.x || 0, y: h.y || 150, z: 0, vz: 0, plat: null, face: 1, act: null, t: 0, queued: false, combo: 0, comboT: 0, landed: new Set(), hurt: 0, inv: 0, down: 0, revive: 0, getup: 0, fall: 0, off: 0, clock: Math.random(), dodge: 0, dodgeDir: 0, dodgeCool: 0, tap: {}, moving: false, hold: null, holdT: 0, liftT: 0, noStrike: false, spin: 0, safeX: h.x || 60, ai: { wait: 0.5, react: 0, stuck: 0 } });
-  H.create = () => { W.hosts = SPEC.map((s, i) => H.reset(Object.assign({ i, cpu: i === 1, hp: 100, power: 0, buffs: { patch: 0, fire: 0, backup: 0 } }, s))); };
+  H.reset = (h) => Object.assign(h, { x: h.x || 0, y: h.y || 150, z: 0, vz: 0, plat: null, face: 1, act: null, t: 0, queued: false, combo: 0, comboT: 0, landed: new Set(), hurt: 0, inv: 0, down: 0, revive: 0, getup: 0, fall: 0, off: 0, clock: Math.random(), dodge: 0, dodgeDir: 0, dodgeCool: 0, tap: {}, moving: false, hold: null, holdT: 0, liftT: 0, flip: false, noStrike: false, slow: 1, knocks: 0, spin: 0, rush: 0, lunge: 0, lungeCool: 0, safeX: h.x || 60, ai: { wait: 0.5, react: 0, stuck: 0 } });
+  H.create = () => { W.hosts = SPEC.map((s, i) => H.reset(Object.assign({ i, cpu: i === 1, hp: 100, power: 0, buffs: { patch: 0, fire: 0, backup: 0 } }, s))); E.up.clear(); };
   H.place = (h, x, y) => { h.x = x; h.y = clamp(y, W.floor[0], W.floor[1]); h.z = 0; h.vz = 0; h.plat = null; h.safeX = x; };
   H.toggle = (i) => { const h = W.hosts[i]; h.cpu = !h.cpu; h.ai = { wait: 0.4, react: 0, stuck: 0 }; };
 
-  H.damage = (h, n, dir) => {
+  /* a computer partner next to a human: it helps, it does not win the game for them */
+  H.helper = (h) => h.cpu && !W.hosts[1 - h.i].cpu;
+  /* difficulty: how much harder blows land, by level in the campaign */
+  const HARD = [1.15, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8], HARD_BOSS = [1, 2, 3, 4, 5, 9];
+  // two people get no sturdy partner who always picks them up, so ordinary sections are milder for them
+  const toll = () => { const n = W.number; return W.bossFight() ? (HARD_BOSS.includes(n) ? 1.5 : 1.15) : (HARD[n - 1] || 1.15) * (W.hosts.some((h) => h.cpu) ? 1 : 0.8); };
+  /* exact = the cost is taken as given, whatever the level (falls) */
+  H.damage = (h, n, dir, exact) => {
     if (h.down || h.inv > 0 || h.fall > 0) return;
     if (h.buffs.fire > 0) { h.buffs.fire--; h.inv = 0.6; E.sfx("block"); W.burst(h.x, h.y - h.z - 36, 10, [E.CY, E.WHITE]); return; }
-    n = Math.round(n * 1.15);                      // difficulty
+    if (!exact) n = Math.max(1, Math.round(n * toll() * E.diff.now.hurt));
     if (h.cpu) n = Math.round(n * 0.7);            // the partner is a bit sturdier: it should help, not be a chore
     E.props.drop(h); E.power.gain(h, n * 0.6); h.hp -= n; h.hurt = 0.3; h.inv = 0.7; h.act = null; h.queued = false; h.x += dir * 7;
     const heavy = n >= 20; W.impact(heavy ? 0.09 : 0.05, heavy ? 4 : 1.5);
     if (heavy && h.hp > 0) { h.getup = 1; h.slide = dir; h.inv = 1.7; h.plat = null; h.z = 0; h.vz = 0; h.dodge = 0; }   // a big blow floors the host
     if (h.hp <= 0) {
-      if (h.buffs.backup) { h.buffs.backup = 0; h.hp = 100; h.inv = 1.5; E.sfx("revive"); W.say("RESTORED", h.x, h.y - 72, E.PINK); return; }
-      h.hp = 0; h.down = 8; h.clock = 0; h.revive = 0; h.plat = null; h.z = 0; h.vz = 0; E.sfx("down");
+      if (h.buffs.backup) { h.buffs.backup = 0; h.hp = E.up.max(h); h.inv = 1.5; E.sfx("revive"); W.say("RESTORED", h.x, h.y - 72, E.PINK); return; }
+      h.hp = 0; h.down = 8; h.flip = false; h.clock = 0; h.revive = 0; h.plat = null; h.z = 0; h.vz = 0; E.sfx("down");
+      // a computer partner picks you up twice per section or boss attempt; the third knockdown is a retry, not an endless rescue
+      const mate = W.hosts[1 - h.i], cap = Math.max(1, (W.stage.knocks ? W.stage.knocks(W) : 3) + E.diff.now.knocks);
+      if (++h.knocks >= cap && W.locked && H.helper(mate) && !mate.down) { mate.hp = 0; mate.down = 8; mate.flip = false; mate.clock = 0; mate.revive = 0; mate.plat = null; mate.z = 0; mate.vz = 0; mate.act = null; W.say("NO MORE RESTARTS", W.camX + 160, 60, "#FF8A9A", 2); }
     } else E.sfx("hurt");
   };
   H.revive = (h, hp) => { h.down = 0; h.hp = hp; h.getup = 0.45; h.slide = 0; h.inv = 1.5; h.hurt = 0; h.revive = 0; E.sfx("revive"); W.stats.revives++; };
 
+  /* is the host's left (-1) or right (1) held? h.flip swaps the two, whatever they are played with */
+  const pushes = (h, dir) => held.has((h.flip ? -dir : dir) > 0 ? h.keys.r : h.keys.l);
   H.jump = (h) => {
     if (h.down || h.getup > 0 || h.fall > 0 || h.act || h.dodge > 0 || h.hurt > 0.1 || !(h.plat || h.z <= 0)) return;
     h.plat = null; h.vz = W.stage.jumpSpeed || JUMP; h.z = Math.max(h.z, 0.1); E.sfx("jump");
@@ -360,7 +450,7 @@
   /* dodge step: a quick slide across the lanes, untouchable while it lasts */
   H.dodge = (h, dir) => {
     if (h.down || h.getup > 0 || h.fall > 0 || h.act || h.dodgeCool > 0 || h.plat || h.z > 0 || h.hurt > 0.1) return;
-    h.dodge = 0.22; h.dodgeDir = dir; h.dodgeCool = 0.7; h.inv = Math.max(h.inv, 0.35); E.sfx("dodge");
+    h.dodge = 0.22; h.dodgeDir = dir; h.dodgeCool = 0.7; h.inv = Math.max(h.inv, 0.35); E.sfx("dodge"); if (W.stage.onDodge) W.stage.onDodge(h, dir);
   };
   /* a staggered bug close in front can be picked up and thrown (never a boss) */
   H.throwable = (h) => !h.plat && h.z <= 0 && W.foes.find((e) => {
@@ -376,11 +466,14 @@
       if (h.act || h.liftT > 0) return;
       E.props.toss(h); h.act = "punch"; h.t = 0.07; h.noStrike = true; h.queued = false; h.combo = 0; return;
     }
-    if (air) { if (h.act !== "jumpkick") { h.act = "jumpkick"; h.noStrike = false; h.t = 0; h.landed = new Set(); E.sfx("kick"); } return; }
+    /* stage.onAttack(h, kind): told of every new swing; return false to refuse it */
+    const allowed = () => !W.stage.onAttack || W.stage.onAttack(h, air ? "jumpkick" : kind) !== false;
+    if (air) { if (h.act !== "jumpkick" && allowed()) { h.act = "jumpkick"; h.noStrike = false; h.t = 0; h.landed = new Set(); E.sfx("kick"); } return; }
     if (h.act) { if (kind === "punch" && h.act === "punch" && h.t > 0.08) h.queued = true; return; }
+    if (!allowed()) return;
     h.act = kind; h.t = 0; h.landed = new Set(); h.noStrike = false;
     // punching while walking into a staggered bug throws it
-    const walkingIn = h.cpu || held.has(h.face > 0 ? h.keys.r : h.keys.l);
+    const walkingIn = h.cpu || pushes(h, h.face);
     const grab = kind === "punch" && !h.hold && walkingIn && H.throwable(h);
     if (grab) { h.landed.add(grab); h.combo = 0; E.foes.throw(grab, h); return; }
     const lift = kind === "punch" && (E.props.weaponAt(h) || E.props.liftable(h));
@@ -389,7 +482,27 @@
     else h.combo = 0;
     E.sfx(kind);
   };
+  /* dash: a second press of left or right within 0.3 s. Short, not untouchable, and it floors ordinary bugs in its way.
+     It counts as a kick, so shields and stage rules hold; bosses, fixtures and fliers are left alone */
+  const LUNGE = 0.21, LUNGE_V = 290;
+  H.lunge = (h, dir) => {
+    if (W.cine || h.down || h.getup > 0 || h.fall > 0 || h.act || h.lungeCool > 0 || h.dodge > 0 || h.rush > 0 || h.spin > 0 || h.plat || h.z > 0 || h.hurt > 0.1) return;
+    if ((h.hold && !window.PROPS[h.hold.kind].weapon) || E.power.riding(h)) return;
+    h.lunge = LUNGE; h.lungeCool = 0.9; h.lungeHit = new Set(); h.face = dir; E.sfx("dash"); if (W.stage.onDodge) W.stage.onDodge(h, 0);
+  };
+  function lunge(h, dt) {
+    const x = h.x + h.face * LUNGE_V * E.up.speed(h) * h.slow * dt;
+    if (W.gapAt(x)) { h.lunge = 0; return; }                    // stops at the edge of a hole
+    h.x = x; W.fx.push({ x: h.x - h.face * 8, y: h.y - 1, vx: -h.face * 40, vy: -22, life: 0.28, col: "#C9D4FF" });
+    for (const e of [...W.foes]) {
+      if (h.lungeHit.has(e) || e.dead || e.hidden || e.thrown || e.downT > 0 || !E.foes.floors(e) || Math.abs(e.y - h.y) > 13) continue;
+      const d = (e.x - h.x) * h.face; if (d < -8 || d > e.def.hw + 12) continue;
+      h.lungeHit.add(e);
+      if (E.foes.struck(e, h, "kick", 1, !(e.wake > 0)) !== true) { h.lunge = 0; return; }      // blocked: it stops you. One just back on its feet is only shoved
+    }
+  }
   H.key = (code) => { for (const h of W.hosts) if (!h.cpu) {
+    if (code === h.keys.l || code === h.keys.r) { if (W.t - h.tap[code] < 0.3) { H.lunge(h, code === h.keys.l ? -1 : 1); h.tap = {}; } else h.tap = { [code]: W.t }; }
     if (code === h.keys.u || code === h.keys.d) { if (W.t - h.tap[code] < 0.3) { H.dodge(h, code === h.keys.u ? -1 : 1); h.tap = {}; } else h.tap = { [code]: W.t }; }
     if (code === h.keys.punch) H.attack(h, "punch"); if (code === h.keys.kick) H.attack(h, "kick"); if (code === h.keys.jump) H.jump(h); if (code === h.keys.power) E.power.use(h); } };
 
@@ -401,6 +514,10 @@
     const reach = arm ? arm.reach : k === "punch" ? 32 : 38;
     const used = () => { if (arm && !h.worn) { h.worn = true; E.props.wear(h); } };
     if (h.t < 0.11) h.worn = false;
+    const mate = W.hosts[1 - h.i];                              // friendly fire, only where a stage asks for it
+    if (W.stage.hitHost && !mate.down && !h.landed.has(mate) && (mate.x - h.x) * h.face > -8 && (mate.x - h.x) * h.face < reach + 8 && Math.abs(mate.y - h.y) <= 12 && Math.abs(mate.z - h.z) < 30) {
+      h.landed.add(mate); if (W.stage.hitHost(h, mate, k)) return;
+    }
     for (const e of W.foes) {
       if (e.dead || e.hidden || e.thrown || e.downT > 0 || h.landed.has(e)) continue;
       const dx = (e.x - h.x) * h.face, hw = e.def.hw, dz = h.z - (e.z || 0);
@@ -410,9 +527,9 @@
       let dmg = k === "punch" ? 1 : 2;
       if (k === "punch" && h.combo === 3) dmg = 2;
       if (arm) dmg = arm.dmg;
-      const before = e.hp;
-      E.foes.struck(e, h, k, dmg * (h.buffs.patch > 0 ? 2 : 1), k === "punch" && h.combo === 3);
-      if (e.hp < before) E.power.gain(h, k === "punch" && h.combo === 3 ? 5 : 3);
+      const before = e.hp, had = h.power, last = k === "punch" && h.combo === 3;
+      // a boss may soak the hit whole: it still pays, less whatever the stage has already paid for it
+      if (E.foes.struck(e, h, k, dmg * (h.buffs.patch > 0 ? 2 : 1) * E.up.hit(h), last)) E.power.gain(h, Math.max(0, (last ? 5 : 3) - (e.hp < before ? 0 : h.power - had)));
       used();
       return;
     }
@@ -426,6 +543,9 @@
     const go = (x, y, tol = 3) => { out.dx = Math.abs(x - h.x) > tol ? Math.sign(x - h.x) : 0; out.dy = Math.abs(y - h.y) > 2 ? Math.sign(y - h.y) : 0; };
     const lane = (from) => (h.y >= from ? (h.y > W.floor[1] - 10 ? -1 : 1) : h.y < W.floor[0] + 10 ? 1 : -1);
     const mid = (W.floor[0] + W.floor[1]) / 2;
+
+    // 0. nobody gets up alone in a boss fight: once it has started a revive it sees it through, whatever comes
+    if (partner.down && partner.revive > 0 && W.bossFight()) return out;
 
     // 1. get out of the way of shots, telegraphed attacks and live hazards
     const shot = W.shots.find((p) => Math.abs(p.y - h.y) < 12 && (h.x - p.x) * Math.sign(p.vx) > 0 && Math.abs(h.x - p.x) < 60);
@@ -445,7 +565,7 @@
     // holding something: throw a heavy thing down a bug's lane, and never hang on to it for long
     const hold = h.hold && window.PROPS[h.hold.kind];
     if (hold && !partner.down) {
-      const mark = W.foes.filter((e) => !e.dead && !e.hidden && e.x > W.camX + 4 && e.x < W.camX + 316).sort((a, b) => Math.abs(a.y - h.y) - Math.abs(b.y - h.y))[0];
+      const mark = W.foes.filter((e) => !e.dead && !e.hidden && !(e.def.leave && !partner.cpu) && e.x > W.camX + 4 && e.x < W.camX + 316).sort((a, b) => Math.abs(a.y - h.y) - Math.abs(b.y - h.y))[0];
       const dx = mark ? mark.x - h.x : 0, lined = mark && Math.abs(mark.y - h.y) < 9 && Math.abs(dx) < 130;
       if (!hold.weapon) {
         if ((lined && Math.abs(dx) > 16) || h.holdT > 3.5) { h.face = Math.sign(dx) || h.face; H.attack(h, "punch"); return out; }
@@ -456,11 +576,22 @@
     // 2. pick up the partner before fighting
     if (partner.down) { go(partner.x + (h.x < partner.x ? -14 : 14), partner.y, 6); return nav(h, out, partner.x); }
 
+    /* a stage can give the partner a job: stage.guide(h, W, partner) returns null (fight as usual) or
+       { x, y, tol, face, act: "punch" | "kick" | "jump", wait }. It walks there, then acts every `wait` seconds. */
+    const job = W.stage.guide && W.stage.guide(h, W, partner);
+    if (job) {
+      const tol = job.tol || 5;
+      if (Math.abs(job.x - h.x) > tol || Math.abs(job.y - h.y) > tol) { go(job.x, job.y, tol); return nav(h, out, job.x); }
+      if (job.face) h.face = job.face;
+      if (job.act && ai.wait <= 0 && !h.act) { if (job.act === "jump") H.jump(h); else H.attack(h, job.act); ai.wait = job.wait || 0.6; }
+      return out;
+    }
+
     // 3. a pickup it needs more than the partner does
     const pk = W.pickups.find((p) => !p.taken && !p.hidden && p.z === 0 && p.x > W.camX + 8 && p.x < W.camX + 312 && ((p.type !== "coffee" && p.type !== "health") || (h.hp < 70 && (partner.cpu || h.hp <= partner.hp))) && (p.type === "coffee" || p.type === "health" || partner.cpu || Math.abs(p.x - h.x) < 50));
 
     // 4. fight: flank from the far side of the partner; two CPUs split the targets
-    const foes = W.foes.filter((e) => !e.dead && !e.hidden && !(e.downT > 0.3) && e.x > W.camX + 4 && e.x < W.camX + 316)
+    const foes = W.foes.filter((e) => !e.dead && !e.hidden && !(e.def.leave && !partner.cpu) && !(e.downT > 0.3) && e.x > W.camX + 4 && e.x < W.camX + 316)
       .sort((a, b) => Math.hypot(a.x - h.x, (a.y - h.y) * 2) - Math.hypot(b.x - h.x, (b.y - h.y) * 2));
     let foe = foes[0];
     if (partner.cpu && h.i === 1 && foes.length > 1 && foes[0] === partner.ai.foe) foe = foes[1];
@@ -505,7 +636,7 @@
       if (ai.wait <= 0 && !h.act) {
         const r = Math.random(); ai.chain = r < 0.6;
         H.attack(h, h.hold || (r < 0.75 && !foe.wind) ? "punch" : "kick");   // a kick stops a wind-up
-        ai.wait = 0.45 + Math.random() * 0.55;
+        ai.wait = partner.cpu ? 0.45 + Math.random() * 0.55 : 1.1 + Math.random() * 0.9;
       }
       return out;
     }
@@ -526,14 +657,14 @@
   }
 
   function step(h, dt) {
-    h.clock += dt; h.hurt = Math.max(0, h.hurt - dt); h.inv = Math.max(0, h.inv - dt); h.dodgeCool = Math.max(0, h.dodgeCool - dt); h.dodge = Math.max(0, h.dodge - dt); h.comboT = Math.max(0, h.comboT - dt); h.liftT = Math.max(0, h.liftT - dt); h.spin = Math.max(0, h.spin - dt);
+    h.clock += dt; h.hurt = Math.max(0, h.hurt - dt); h.inv = Math.max(0, h.inv - dt); h.dodgeCool = Math.max(0, h.dodgeCool - dt); h.dodge = Math.max(0, h.dodge - dt); h.lunge = Math.max(0, h.lunge - dt); h.lungeCool = Math.max(0, h.lungeCool - dt); h.comboT = Math.max(0, h.comboT - dt); h.liftT = Math.max(0, h.liftT - dt); h.spin = Math.max(0, h.spin - dt);
     h.buffs.patch = Math.max(0, h.buffs.patch - dt);
     const partner = W.hosts[1 - h.i];
     if (h.down) E.props.drop(h);
     else if (h.cpu) E.power.think(h);
     if (h.fall > 0) {                                           // dropped down a hole
       h.fall -= dt; h.z -= 90 * dt; h.moving = false;
-      if (h.fall <= 0) { h.fall = 0; h.z = 0; h.x = h.safeX; h.inv = 0; H.damage(h, 15, 0); h.inv = 1.2; }
+      if (h.fall <= 0) { h.fall = 0; h.z = 0; h.x = h.safeX; h.inv = 0; H.damage(h, W.stage.fallCost == null ? 15 : W.stage.fallCost, 0, true); h.inv = 1.2; }
       return;
     }
     if (h.down) {
@@ -541,7 +672,7 @@
       const near = !partner.down && Math.abs(partner.x - h.x) < 24 && Math.abs(partner.y - h.y) < 14 && partner.z <= 0;
       h.revive = near ? h.revive + dt : 0; h.down -= dt;
       if (h.revive >= 2) H.revive(h, 50);
-      else if (h.down <= 0) { if (!partner.down) { H.revive(h, 60); if (h.x < W.camX + 10 || h.x > W.camX + 310) H.place(h, partner.x - 16, partner.y); } else h.down = 0.01; }
+      else if (h.down <= 0) { if (!partner.down && !W.bossFight()) { H.revive(h, 30); if (h.x < W.camX + 10 || h.x > W.camX + 310) H.place(h, partner.x - 16, partner.y); } else h.down = 0.01; }
       return;
     }
     if (h.getup > 0) { if (h.getup > 0.75) h.x = clamp(h.x + (h.slide || 0) * 70 * dt, W.camX + 12, W.camX + 308); h.getup -= dt; h.moving = false; return; }
@@ -552,7 +683,7 @@
     let dx = 0, dy = 0;
     const air = !h.plat && h.z > 0;
     if (h.cpu) ({ dx, dy } = think(h, dt));
-    else { const K = h.keys; dx = (held.has(K.r) ? 1 : 0) - (held.has(K.l) ? 1 : 0); dy = (held.has(K.d) ? 1 : 0) - (held.has(K.u) ? 1 : 0); }
+    else { const K = h.keys; dx = (pushes(h, 1) ? 1 : 0) - (pushes(h, -1) ? 1 : 0); dy = (held.has(K.d) ? 1 : 0) - (held.has(K.u) ? 1 : 0); }
     if (h.cpu && air && h.ai.air) dx = h.ai.air;
     else if (h.cpu && dx && !air && !h.plat && W.gapAt(h.x + dx * 4)) { const g = W.gapAt(h.x + dx * 4); h.ai.air = dx; if (Math.abs((dx > 0 ? g.x + g.w : g.x) - h.x) < 92) H.jump(h); else dx = 0; }
     else if (h.cpu && air && dx && W.gapAt(h.x + dx * Math.max(10, (h.vz / GRAV) * 2 * AIR)) && !h.ai.air) h.ai.air = dx;
@@ -560,15 +691,18 @@
     if (h.hurt > 0.1) dx = dy = 0;
     if (h.dodge > 0) { dx = 0; dy = h.dodgeDir * 2.8; }
     if (h.spin > 0) dx = dy = 0;
-    h.moving = !!(dx || dy);
+    if (h.rush > 0) { dx = dy = 0; E.power.rush(h, dt); }
+    if (h.lunge > 0 && (h.act || air || h.spin > 0 || h.hurt > 0.1)) h.lunge = 0;      // a punch, a jump or a hit cuts it short
+    if (h.lunge > 0) { dx = dy = 0; lunge(h, dt); }
+    h.moving = !!(dx || dy || h.rush > 0 || h.lunge > 0);
     if (dx && h.act !== "jumpkick") h.face = dx;
-    h.x += dx * (air ? AIR : h.hold && !window.PROPS[h.hold.kind].weapon ? WALK * 0.82 : WALK) * dt;
+    h.x += dx * (air ? AIR : h.hold && !window.PROPS[h.hold.kind].weapon ? WALK * 0.82 : WALK * E.up.speed(h)) * h.slow * dt;
 
     if (h.plat) {
       h.z = W.ledgeHeight(h.plat);
       if (h.x < h.plat.x - 3 || h.x > h.plat.x + h.plat.w + 3 || dy > 0) { h.plat = null; h.vz = 0; h.z -= 0.1; if (dy > 0) h.y = Math.min(W.floor[1], h.y + 8); }
     } else {
-      h.y = clamp(h.y + dy * DEPTH * dt, W.floor[0], W.floor[1]);
+      h.y = clamp(h.y + dy * DEPTH * (h.dodge > 0 ? 1 : h.slow) * dt, W.floor[0], W.floor[1]);
       if (h.z > 0) {
         const z0 = h.z; h.vz -= GRAV * dt; h.z += h.vz * dt;
         if (h.vz <= 0 && (h.y <= W.floor[0] + 16 || (!h.cpu && held.has(h.keys.u)))) {
@@ -587,7 +721,7 @@
       h.off = h.x < W.camX + 2 ? h.off + dt : 0;
       if (h.off > 1.5) { const x = W.gapAt(partner.x - 20) ? partner.x + 4 : Math.max(W.camX + 20, partner.x - 20); H.place(h, x, partner.y); h.inv = 1; h.off = 0; W.stats.teleports++; }
     }
-    if (W.onGround(h)) {
+    if (W.onGround(h) && !(h.rush > 0)) {
       const gap = W.gapAt(h.x);
       if (gap) { E.props.drop(h, true); h.fall = 0.55; h.act = null; h.safeX = h.safeX < gap.x + gap.w / 2 ? gap.x - 12 : gap.x + gap.w + 12; W.stats.falls++; E.sfx("splash"); }
       else h.safeX = h.x;
@@ -698,15 +832,24 @@
     if (e.dead) return;
     e.dead = e.fake ? 0.3 : e.def.boss ? 1.8 : 0.9; e.wind = null; e.threat = null; e.need = null; e.hidden = false; e.mem.dash = 0; e.clock = 0; e.total = e.dead; W.stats.kos++;
     E.sfx("patched"); W.burst(e.x, e.y - e.def.tall / 2, e.def.boss ? 90 : 30, [e.def.col, E.LIME, E.CY, E.WHITE]);
-    W.say(e.fake ? "MISPREDICT" : "PATCHED!", e.x, e.y - Math.min(e.def.tall, 80), e.fake ? E.CY : E.LIME);
+    W.say(e.fake ? "FAKE!" : "PATCHED!", e.x, e.y - Math.min(e.def.tall, 80), e.fake ? E.CY : E.LIME);
     if (e.def.death) e.def.death(e, W);
   };
   /* raw damage: hazards, stage scripts */
   // share of each hit a boss takes, set from measured CPU fight lengths so no fight is a blink or a slog
-  F.PACE = { coldking: 0.38, primetime: 0.2, uncanny: 0.25, "v2-sweet": 0.28, "v2-colossus": 1.15, chorus: 1.15, v2vault: 0.85 };
+  F.PACE = { coldking: 0.38, primetime: 0.2, uncanny: 0.2, "v2-sweet": 0.24, "v2-colossus": 1.15, chorus: 1.15, v2vault: 0.85, v2spool: 0.55, v2recruit: 0.5, furchef: 0.6 };
   /* who can be floored: ordinary walking bugs. Fixtures, fliers and bosses keep the old standing stagger */
   const floors = (e) => !e.def.boss && !e.def.noThrow && !e.def.fixture && !e.def.flying && !e.fake && e.def.speed !== 0;
+  F.floors = floors;
   const DOWN = 1.1;
+  /* a computer partner's share of its own damage when a human plays: little to a boss (or the part that stands in for it),
+     less to the bugs of levels 1 to 9, all of it to whatever is holding a host */
+  const PARTS = new Set(["v2reel", "doubleRui", "doubleJoao", "furstamp"]);
+  F.share = (e, h) => {
+    if (!E.hosts.helper(h) || e.type === "v2-string") return 1;
+    if (e.def.boss) return (W.section && e.type === W.section.boss) || PARTS.has(e.type) ? 0.4 : 1;
+    return W.number === 9 ? 0.5 : W.number >= 1 && W.number <= 8 ? 0.6 : 1;
+  };
   /* light = a punch: it hurts, but never stops a wind-up, and two quick ones make the bug answer back */
   F.hurt = (e, n, dir, knock, push = 6, light = false) => {
     if (e.dead) return;
@@ -715,17 +858,18 @@
     e.hp -= n; e.hurt = 0.3; if (!e.def.boss) {
       if (light && (e.wind || e.wake > 0)) knock = false;
       e.x += dir * (knock ? 18 : push);
-      if (e.wind && !light) { e.wind = null; e.threat = null; }
+      if (e.wind && !light && (knock || !(e.braced > 0))) { e.wind = null; e.threat = null; if (!knock) e.braced = 1.6; }   // a kick works once, then it braces
       if (knock) { e.stun = DOWN; e.steady = 0; e.jabs = 0; if (floors(e)) { e.downT = DOWN; e.downDir = dir || 1; e.wobble = 0; } }
       else if (light) { e.jabs = (e.jabT > 0 ? e.jabs || 0 : 0) + 1; e.jabT = 0.9; if (e.jabs >= 2) { e.steady = 1.4; e.cool = Math.min(e.cool, 0); } }
     }
     else e.x += dir * 2;
-    if (e.hp <= 0) F.kill(e);
+    if (e.hp <= 1e-9) F.kill(e);
   };
-  /* a host's blow landing. def.onHit may return false (blocked, shows nothing else) or a new damage number */
+  /* a host's blow landing; true if it was not blocked. def.onHit may return false (blocked, shows nothing else) or a new damage number */
   F.struck = (e, h, move, dmg, finisher) => {
-    if (e.fake) { W.say("MISPREDICT", e.x, e.y - 60, E.CY); E.sfx("miss"); W.burst(e.x, e.y - 28, 20, [e.def.col, E.CY]); e.dead = e.total = 0.01; return; }
+    if (e.fake) { W.say("FAKE!", e.x, e.y - 60, E.CY); E.sfx("miss"); W.burst(e.x, e.y - 28, 20, [e.def.col, E.CY]); e.dead = e.total = 0.01; return; }
     const behind = h.face === e.face;
+    dmg *= F.share(e, h);
     let n = dmg;
     if (e.def.onHit) { const r = e.def.onHit(e, h, move, dmg, W, behind); if (r === false) return; if (typeof r === "number") n = r; }
     else if (e.def.backBlock && behind && !e.stun) { E.sfx("block"); W.burst(e.x - e.face * 14, e.y - 32, 6, ["#2F9E8F", E.WHITE]); W.say("BLOCKED", e.x, e.y - 76, E.WHITE, 0.5); return; }
@@ -735,25 +879,27 @@
     W.burst(e.x - h.face * e.def.hw * 0.6, h.y - h.z - 34, 8, ["#FFF6B0", E.PINK]);
     const light = move === "punch" && !h.hold;
     W.impact(finisher ? 0.085 : light ? 0.04 : 0.06, finisher ? 3 : light ? 0 : 1);
-    F.hurt(e, n, h.face, finisher, light ? 3 : 8, light);
+    F.hurt(e, n, h.face, finisher, light ? 3 : 8, light); return true;
   };
 
   /* thrown bugs fly the way the host faces and bowl over whatever they cross */
   F.throw = (e, h) => {
     e.thrown = { by: h, vx: h.face * 170, t: 0, hit: new Set([e]) }; e.wind = null; e.threat = null; e.wobble = 0; e.stun = 0; e.mem.dash = 0; e.mem.hop = null;
     e.hurt = 0.3; E.sfx("throw"); W.say("THROW!", e.x, e.y - 70, E.GOLD, 0.6); W.stats.throws = (W.stats.throws || 0) + 1;
+    if (W.stage.onThrow) W.stage.onThrow(e, h);
   };
   function fly(e, dt) {
     const p = e.thrown; p.t += dt; e.x = clamp(e.x + p.vx * dt, W.camX + 14, W.camX + 306); e.z = Math.sin(Math.PI * Math.min(1, p.t / 0.45)) * 30; e.hurt = 0.3;
-    E.props.smash(e.x, e.y, e.def.hw, p.hit, Math.sign(p.vx));
+    E.props.smash(e.x, e.y, e.def.hw, p.hit, Math.sign(p.vx), p.by);
     for (const o of W.foes) {
       if (p.hit.has(o) || o.dead || o.hidden || Math.abs(o.x - e.x) > o.def.hw + e.def.hw * 0.6 || Math.abs(o.y - e.y) > 14) continue;
-      p.hit.add(o); E.power.gain(p.by, 3); E.sfx("slam"); W.burst(o.x, o.y - 32, 10, ["#FFF6B0", E.PINK]); F.hurt(o, 3, Math.sign(p.vx), true);
+      p.hit.add(o); E.power.gain(p.by, 3); E.sfx("slam"); W.burst(o.x, o.y - 32, 10, ["#FFF6B0", E.PINK]); F.hurt(o, 3 * F.share(o, p.by), Math.sign(p.vx), true);
     }
     if (p.t < 0.45) return;
-    e.thrown = null; e.z = 0; W.burst(e.x, e.y - 4, 12, [E.WHITE, e.def.col]); E.sfx("land");
+    e.thrown = null; e.z = 0; if (W.stage.onLand && W.stage.onLand(e, p.by)) return;
+    W.burst(e.x, e.y - 4, 12, [E.WHITE, e.def.col]); E.sfx("land");
     if (!e.def.flying && W.gapAt(e.x)) { E.sfx("splash"); F.kill(e); return; }
-    F.hurt(e, 3, 0, false, 0); e.stun = 1; if (floors(e) && !e.dead) { e.downT = 1; e.downDir = Math.sign(p.vx); } W.impact(0.05, 2);
+    F.hurt(e, 3 * F.share(e, p.by), 0, false, 0); e.stun = 1; if (floors(e) && !e.dead) { e.downT = 1; e.downDir = Math.sign(p.vx); } W.impact(0.05, 2);
   }
 
   /* ---------- one step ---------- */
@@ -763,17 +909,18 @@
       if (e.dead) { e.dead -= dt; if (e.dead <= 0) e.dead = -1; continue; }
       if (e.thrown) { fly(e, dt); continue; }
       e.wobble = Math.max(0, (e.wobble || 0) - dt);
-      e.hurt = Math.max(0, e.hurt - dt); e.lash = Math.max(0, e.lash - dt); e.cool -= dt;
-      e.downT = Math.max(0, (e.downT || 0) - dt); e.jabT = Math.max(0, (e.jabT || 0) - dt); e.steady = Math.max(0, (e.steady || 0) - dt); e.wake = Math.max(0, (e.wake || 0) - dt);
+      e.hurt = Math.max(0, e.hurt - dt); e.lash = Math.max(0, e.lash - dt); const pace = Math.min(E.diff.pace, e.def.maxPace || 9); e.cool -= dt * pace;   // maxPace: a boss that is only fair up to some speed
+     
+      e.downT = Math.max(0, (e.downT || 0) - dt); e.jabT = Math.max(0, (e.jabT || 0) - dt); e.steady = Math.max(0, (e.steady || 0) - dt); e.wake = Math.max(0, (e.wake || 0) - dt); e.braced = Math.max(0, (e.braced || 0) - dt);
       if (e.stun > 0) { e.stun -= dt; if (e.stun <= 0 && !e.def.boss) { e.steady = 1.8; e.wake = 1.2; e.cool = Math.min(e.cool, 0); } continue; }   // gets up swinging
       if (e.x > W.camX + 12 && e.x < W.camX + 308) e.entered = true;
       const x0 = e.x;
       if (e.wind) {
-        e.wind.t -= dt; if (e.threat) e.threat.t = e.wind.t;
+        e.wind.t -= dt * pace; if (e.threat) e.threat.t = e.wind.t;
         if (e.wind.t <= 0) { const f = e.wind.fire; e.wind = null; e.threat = null; e.lash = 0.3; f(); }
       } else if (e.hurt <= 0 || e.steady > 0 || e.def.boss) {
         const brain = e.def.think || (W.stage.brains && W.stage.brains[e.def.brain]) || B[e.def.brain] || B.melee;
-        brain(e, W, dt);
+        brain(e, W, dt * pace);
       }
       if (e.entered) e.x = clamp(e.x, W.camX + 14, W.camX + 306);
       else if (e.x < W.camX + 14 || e.x > W.camX + 306) { if (!e.moving) F.move(e, W.camX + 160, e.y, e.def.speed, dt); }
@@ -1021,15 +1168,17 @@
     p.uses--; E.sfx(def(p).mat);
     if (p.uses <= 0) { h.hold = null; p.holder = null; p.state = "gone"; p.z = h.z + 30; shards(p, 16); W.say(def(p).name + " BROKE", h.x, h.y - 80, E.WHITE, 0.9); }
   };
+  /* hacked controllers are the human's to smash: a computer partner leaves them alone */
+  P.spares = (h, p) => p.kind === "frzctl" && E.hosts.helper(h);
   /* a swing or kick reaching a prop */
   P.strike = (h, reach, dmg) => {
-    const p = W.props.find((p) => standing(p) && !def(p).weapon && !h.landed.has(p) && inFront(h, p, reach) && h.z < def(p).tall + 6);
+    const p = W.props.find((p) => standing(p) && !def(p).weapon && !h.landed.has(p) && !P.spares(h, p) && inFront(h, p, reach) && h.z < def(p).tall + 6);
     if (!p) return false;
     h.landed.add(p); P.hit(p, dmg, h.face); E.power.gain(h, p.state === "idle" ? 1 : 4); return true;
   };
   /* a thrown bug (or a charging one) goes through whatever stands there */
-  P.smash = (x, y, hw, done, dir) => {
-    for (const p of W.props) if (standing(p) && !def(p).weapon && !done.has(p) && Math.abs(p.x - x) < hw + def(p).hw && Math.abs(p.y - y) < 15) { done.add(p); P.hit(p, 4, dir); }
+  P.smash = (x, y, hw, done, dir, by) => {
+    for (const p of W.props) if (standing(p) && !def(p).weapon && !done.has(p) && !(by && P.spares(by, p)) && Math.abs(p.x - x) < hw + def(p).hw && Math.abs(p.y - y) < 15) { done.add(p); P.hit(p, 4, dir); }
   };
 
   const thrower = (h, dir) => Object.assign(h.proxy || (h.proxy = {}), { i: h.i, cpu: h.cpu, x: h.x, y: h.y, z: 0, face: dir });
@@ -1049,7 +1198,7 @@
       E.foes.struck(e, thrower(p.by, dir), "throw", d.weapon ? d.dmg + 1 : 4, true); E.power.gain(p.by, 4);
       if (d.weapon || d.explode || e.def.boss) return spent();
     }
-    for (const o of W.props) if (o !== p && standing(o) && !def(o).weapon && Math.abs(o.x - p.x) < def(o).hw + d.hw && Math.abs(o.y - p.y) < 13 && p.z < def(o).tall + 30) { P.hit(o, 4, dir); return spent(); }
+    for (const o of W.props) if (o !== p && standing(o) && !def(o).weapon && !P.spares(p.by, o) && Math.abs(o.x - p.x) < def(o).hw + d.hw && Math.abs(o.y - p.y) < 13 && p.z < def(o).tall + 30) { P.hit(o, 4, dir); return spent(); }
     if (p.z <= 0) { if (W.gapAt(p.x)) { p.state = "gone"; E.sfx("splash"); } else spent(); return; }
     if (p.x < W.camX + 8 || p.x > W.camX + 312) { p.x = clamp(p.x, W.camX + 8, W.camX + 312); spent(); }
   }
@@ -1092,7 +1241,7 @@
     for (const p of W.props) {
       const d = def(p); if (!standing(p) || skip.has(p) || p.x < W.camX + 16 || p.x > W.camX + 304) continue;
       if (d.weapon ? h.hold : foe && !(d.heavy && !h.hold && near > 100)) continue;
-      if (P.yields(h, p) || (!partner.cpu && !partner.down && Math.abs(p.x - partner.x) > 110)) continue;
+      if (P.yields(h, p) || P.spares(h, p) || (!partner.cpu && !partner.down && Math.abs(p.x - partner.x) > 110)) continue;
       const dist = Math.abs(p.x - h.x) + Math.abs(p.y - h.y) * 2 + (d.weapon ? 0 : 30);
       if ((foe && dist > 90) || dist >= score) continue;
       best = p; score = dist;
@@ -1132,14 +1281,16 @@
   };
   P.drawDebris = () => { for (const s of W.debris) { const x = Math.round(s.x - W.camX), y = Math.round(s.y - s.z), turn = Math.floor(s.life * 14) % 2; E.R(x, y - 1, turn ? s.h : s.w, turn ? s.w : s.h, s.col); } };
   /* floating key hints for a human next to something */
-  P.drawHints = () => {
+  P.drawHints = (free) => {                                                        // free(x, y, width) gives the nearest y no other message uses
+    if (W.flags.noMarks || W.flags.noHints) return;                                // a line-up: nothing may cover the hosts and their copies
     for (const h of W.hosts) {
       if (h.cpu || h.down || h.hold) continue;
       const p = W.props.find((p) => standing(p) && Math.abs(p.x - h.x) < (def(p).weapon ? 24 : 34) && Math.abs(p.y - h.y) < 13);
       if (!p) continue;
       const k = h.i ? ["K", "L"] : ["F", "G"], d = def(p);
-      if (E.touch) { E.ctext(d.weapon ? "PUNCH: PICK UP" : d.heavy ? "PUNCH: LIFT" : "PUNCH: SMASH", clamp(Math.round(p.x - W.camX), 40, 280), Math.max(44, p.y - d.tall - 9), h.col); continue; }
-      E.ctext(d.weapon ? k[0] + " PICK UP" : d.heavy ? k[0] + " LIFT  " + k[1] + " SMASH" : k[0] + " OR " + k[1] + " SMASH", clamp(Math.round(p.x - W.camX), 40, 280), Math.max(44, p.y - d.tall - 9), h.col);
+      const str = E.touch ? (d.weapon ? "PUNCH: PICK UP" : d.heavy ? "PUNCH: LIFT" : "PUNCH: " + (d.verb || "SMASH"))
+        : d.weapon ? k[0] + " PICK UP" : d.heavy ? k[0] + " LIFT  " + k[1] + " SMASH" : d.verb ? k[0] + ": " + d.verb : k[0] + " OR " + k[1] + " SMASH";
+      const x = clamp(Math.round(p.x - W.camX), 40, 280); E.tag(str, x, free(x, Math.max(44, p.y - d.tall - 9), E.textW(str)), h.col);
     }
   };
   P.hud = (h) => {
@@ -1151,7 +1302,7 @@
 
 ;
 /* engine/power.js */
-/* Power bar and special attacks. Half a bar: a ring that clears the crowd (works even while being hit).
+/* Power bar and special attacks. Half a bar: the power in hand (h.pw: ring, beam, dash or heal, see upgrade.js), even while being hit.
    Full bar: a super scene that freezes the game, then hits the whole screen. Both full and close: the team super. */
 (function () {
   const { clamp, R, text, ctext } = E, W = E.world;
@@ -1164,8 +1315,9 @@
 
   P.reset = () => { W.cine = null; W.waves = []; for (const h of W.hosts) h.power = 0; };
   P.gain = (h, n) => {
-    if (!h || h.down) return;
-    const was = h.power; h.power = Math.min(FULL, h.power + n);
+    if (h && !h.ups) h = h.by;                                                // a thrown object hit something: the thrower gets the credit
+    if (!h || !h.ups || h.down) return;
+    const was = h.power; h.power = Math.min(FULL, h.power + n * E.up.bar(h));
     if ((was < HALF && h.power >= HALF) || (was < FULL && h.power >= FULL)) E.sfx("ready");
   };
   const keyName = (h) => (h.i ? "O" : "R");
@@ -1173,9 +1325,10 @@
   const ready = (h) => !h.down && !h.fall && !(h.getup > 0) && h.power >= HALF;
 
   function hitFoe(e, h, n, dir) {
+    if (e.def.leave && E.hosts.helper(h)) return;
     if (e.dead || e.hidden || e.def.noSpecial || (e.def.boss && e.mem.mode === "hide")) return;
     if (e.fake) { E.foes.struck(e, h, "special", 1); return; }
-    const amount = n[e.def.boss ? 1 : 0];
+    const amount = n[e.def.boss ? 1 : 0] * E.foes.share(e, h);
     if (e.def.boss) {                                      // bosses keep their own rules and shrug most of it off
       let v = amount;
       if (e.def.onHit) { const r = e.def.onHit(e, h, "special", amount, W, (h.x - e.x) * e.face < 0); if (r === false) { W.say("SHRUGGED IT OFF", e.x, e.y - 90, E.WHITE, 0.8); return; } if (typeof r === "number") v = Math.min(r, amount); }
@@ -1184,15 +1337,52 @@
     e.thrown = null; e.z = 0; E.foes.hurt(e, amount, dir, true, 0); e.x = clamp(e.x + dir * 22, W.camX + 14, W.camX + 306); e.wobble = 0.8;
   }
 
+  const NAMES = { rui: { beam: "ON AIR!", dash: "GOING LIVE!", heal: "COFFEE BREAK!" }, joao: { beam: "STREAMING!", dash: "RUNTIME!", heal: "RESTORE!" } };
+  /* on a robot vacuum a host cannot dash or run: the vacuum decides where it goes */
+  P.riding = (h) => !!W.flags.fleet && W.flags.fleet.some((v) => v.state === "ridden" && v.rider === h);
+  const seenFoe = (e) => e.x > W.camX - 8 && e.x < W.camX + 328;
+  function shout(h, k) { W.say(NAMES[h.id][k], h.x, h.y - h.z - 80, h.col, 1.1); }
+  function beam(h, lv) {
+    const n = [5 + (lv - 1) * 1.5, 2.5 + (lv - 1) * 0.6], f = h.face, y = h.y;
+    shout(h, "beam"); E.sfx("zap"); E.sfx(h.id === "rui" ? "miccheck" : "agentring");
+    W.waves.push({ kind: "beam", who: h.id, x: h.x + f * 16, y: h.y - h.z - 32, f, lv, t: 0, life: 0.45 });
+    for (const e of [...W.foes]) if ((e.x - h.x) * f > -6 && seenFoe(e) && Math.abs(e.y - y) < Math.max(13, e.def.depth || 0)) hitFoe(e, h, n, f);
+    for (const p of W.props) if (p.state === "idle" && !E.props.spares(h, p) && (p.x - h.x) * f > 0 && p.x > W.camX && p.x < W.camX + 320 && Math.abs(p.y - y) < 11) E.props.hit(p, 4, f);
+    W.shots = W.shots.filter((s) => (s.x - h.x) * f < 0 || Math.abs(s.y - y) > 12);
+  }
+  const RUSH = 340;
+  function dash(h, lv) {
+    let to = clamp(h.x + h.face * (105 + lv * 15), W.camX + 14, Math.min(W.camX + 306, W.width - 14)); const back = -h.face;
+    while (W.gapAt(to) && (to - h.x) * h.face > 0) to += back * 4;      // never ends over a hole
+    if (h.plat) { h.plat = null; h.z = 0; } h.z = 0; h.vz = 0;
+    h.rush = Math.max(0.12, Math.abs(to - h.x) / RUSH); h.rushTo = to; h.rushHit = new Set(); h.rushN = [4 + (lv - 1) * 1.5, 2.5 + (lv - 1) * 0.6]; h.spin = 0; shout(h, "dash"); E.sfx("dash");
+  }
+  /* one step of the dash: everything it passes is hit once */
+  P.rush = (h, dt) => {
+    h.rush = Math.max(0, h.rush - dt); h.inv = Math.max(h.inv, 0.35); const left = (h.rushTo - h.x) * h.face; if (left > 0) h.x += h.face * Math.min(left, RUSH * dt);
+    if (h.rush <= 0 && W.gapAt(h.x)) h.x = h.rushTo;
+    for (const e of [...W.foes]) if (!h.rushHit.has(e) && Math.abs(e.x - h.x) < 18 + e.def.hw && Math.abs(e.y - h.y) < Math.max(15, e.def.depth || 0)) { h.rushHit.add(e); hitFoe(e, h, h.rushN, h.face); }
+    for (const p of W.props) if (p.state === "idle" && !h.rushHit.has(p) && !E.props.spares(h, p) && Math.abs(p.x - h.x) < 20 && Math.abs(p.y - h.y) < 12) { h.rushHit.add(p); E.props.hit(p, 4, h.face); }
+  };
+  function heal(h, lv) {
+    const n = 15 + lv * 10; shout(h, "heal"); E.sfx("revive");
+    for (const o of W.standing()) { const got = Math.min(n, E.up.max(o) - o.hp); o.hp += got; if (o !== h || got > 0) W.say("+" + Math.round(got), o.x, o.y - o.z - 70, E.LIME, 1); W.waves.push({ kind: "heal", x: o.x, y: o.y - o.z, t: 0, life: 0.8, h: o }); }
+  }
+
   function special(h) {
-    h.power -= HALF; h.act = null; h.queued = false; h.hurt = 0; h.inv = Math.max(h.inv, 1.1); h.spin = 0.45;
+    const k = h.pw === "dash" && P.riding(h) ? "ring" : h.pw, lv = Math.max(1, h.ups[k]);
+    h.power -= HALF; h.act = null; h.queued = false; h.hurt = 0; h.inv = Math.max(h.inv, 1.1); h.cast = k;
+    if (k === "heal") return heal(h, lv);
+    h.spin = 0.45; W.stats.specials = (W.stats.specials || 0) + 1;
+    if (k === "beam") return beam(h, lv);
+    if (k === "dash") return dash(h, lv);
+    const wide = (lv - 1) * 12, dmg = DMG.special.map((n, i) => n + (lv - 1) * (i ? 0.6 : 1.5));
     const [name, a, b] = RING[h.id];
     W.say(name, h.x, h.y - h.z - 80, a, 1.1); E.sfx(h.id === "rui" ? "miccheck" : "agentring");
-    W.waves.push({ kind: "ring", who: h.id, x: h.x, y: h.y - h.z, t: 0, life: 0.45, a, b });
-    for (const e of [...W.foes]) if (Math.abs(e.x - h.x) < 68 + e.def.hw && Math.abs(e.y - h.y) < 30) hitFoe(e, h, DMG.special, e.x < h.x ? -1 : 1);
-    for (const p of W.props) if (p.state === "idle" && Math.abs(p.x - h.x) < 62 && Math.abs(p.y - h.y) < 24) E.props.hit(p, 4, p.x < h.x ? -1 : 1);
-    W.shots = W.shots.filter((s) => Math.abs(s.x - h.x) > 80);
-    W.stats.specials = (W.stats.specials || 0) + 1;
+    W.waves.push({ kind: "ring", who: h.id, wide, x: h.x, y: h.y - h.z, t: 0, life: 0.45, a, b });
+    for (const e of [...W.foes]) if (Math.abs(e.x - h.x) < 68 + wide + e.def.hw && Math.abs(e.y - h.y) < 30) hitFoe(e, h, dmg, e.x < h.x ? -1 : 1);
+    for (const p of W.props) if (p.state === "idle" && !E.props.spares(h, p) && Math.abs(p.x - h.x) < 62 && Math.abs(p.y - h.y) < 24) E.props.hit(p, 4, p.x < h.x ? -1 : 1);
+    W.shots = W.shots.filter((s) => Math.abs(s.x - h.x) > 80 + wide);
   }
 
   P.use = (h) => {
@@ -1212,7 +1402,7 @@
     const h = c.who[0], n = DMG[c.kind];
     E.sfx("explode");
     for (const e of [...W.foes]) if (e.x > W.camX - 8 && e.x < W.camX + 328) hitFoe(e, h, n, e.x < h.x ? -1 : 1);
-    for (const p of W.props) if (p.state === "idle" && p.x > W.camX && p.x < W.camX + 320) E.props.hit(p, 4, p.x < h.x ? -1 : 1);
+    for (const p of W.props) if (p.state === "idle" && !E.props.spares(h, p) && p.x > W.camX && p.x < W.camX + 320) E.props.hit(p, 4, p.x < h.x ? -1 : 1);
     W.shots = [];
     W.waves.push({ kind: c.id, t: 0, life: 0.9, x: h.x, y: h.y, marks: W.foes.map((e) => [e.x, e.y - Math.min(40, e.def.tall / 2)]) });
   }
@@ -1228,9 +1418,16 @@
   /* the CPU uses it when it is being swarmed */
   P.think = (h) => {
     if (!ready(h) || W.cine) return;
-    const near = W.foes.filter((e) => !e.dead && !e.hidden && !e.fake && Math.abs(e.x - h.x) < 58 + e.def.hw && Math.abs(e.y - h.y) < 24);
-    const on = W.foes.filter((e) => !e.dead && !e.hidden && !e.fake && e.x > W.camX && e.x < W.camX + 320);
+    const partner = W.hosts[1 - h.i];
+    const near = W.foes.filter((e) => !e.dead && !e.hidden && !e.fake && !(e.def.leave && !partner.cpu) && Math.abs(e.x - h.x) < 58 + e.def.hw && Math.abs(e.y - h.y) < 24);
+    const on = W.foes.filter((e) => !e.dead && !e.hidden && !e.fake && !(e.def.leave && !partner.cpu) && e.x > W.camX && e.x < W.camX + 320);
     const boss = on.some((e) => e.def.boss && e.mem.mode !== "courier" && e.mem.mode !== "hide" && !e.need);
+    if (h.power >= FULL && E.hosts.helper(h) && on.some((e) => e.def.boss)) { if (near.length && h.hp < 40) P.use(h); return; }   // beside a human it keeps it for an emergency
+    if (h.power < FULL && h.pw === "heal") { if (h.hp < E.up.max(h) * 0.5 || (!partner.down && partner.hp < E.up.max(partner) * 0.5)) P.use(h); return; }
+    if (h.power < FULL && (h.pw === "beam" || h.pw === "dash")) {
+      const row = on.filter((e) => !(e.def.boss && e.need) && (e.x - h.x) * h.face > 0 && (e.x - h.x) * h.face < (h.pw === "dash" ? 120 : 260) && Math.abs(e.y - h.y) < 12).length;
+      if (row >= 2 || (row && h.hp < 40)) P.use(h); return;
+    }
     if (h.power >= FULL ? on.length >= 3 || (boss && near.length) || (near.length && h.hp < 40)
       : near.length >= 3 || (near.length >= 2 && (h.hurt > 0 || h.hp < 55)) || (near.length && h.hp < 25)) P.use(h);
   };
@@ -1250,15 +1447,28 @@
     const g = E.g; g.save(); g.imageSmoothingEnabled = false; g.translate(cx, foot); g.scale(3, 3); art.draw(g, "idle", 1, 0, 0, face); g.restore();
   }
 
+  /* Rui: a sound beam from the mic. João: a stream of little agents in loading stripes */
+  function drawBeam(v, x, y, u) {
+    const g = E.g, w = v.f > 0 ? 320 - x : x, x0 = v.f > 0 ? x : 0, fat = Math.round((5 + v.lv * 2) * (1 - u)); if (w <= 0) return;
+    g.globalAlpha = 0.45 * (1 - u); R(x0, y - fat, w, fat * 2, v.who === "rui" ? "#C6FF3D" : "#FF3DCB"); g.globalAlpha = 1 - u * 0.6; R(x0, y - 1, w, 3, E.WHITE); g.globalAlpha = 1;
+    for (let i = 0; i < 11; i++) {
+      const d = ((i * 30 + v.t * 420) % 330); if (d > w) continue; const px = x + v.f * d;
+      if (v.who === "rui") { const r = 6 + d * 0.035; for (let a = -1.2; a < 1.2; a += 0.12) R(px + v.f * Math.cos(a) * r * 0.7, y + Math.sin(a) * r, 2, 2, i % 2 ? "#FFD166" : "#C6FF3D"); }
+      else { for (let k = 0; k < 4; k++) R(px - v.f * 14 - (v.f < 0 ? 0 : 6), y - 6 + k * 3, 12, 2, RAINBOW[k]); R(px - 4, y - 5, 9, 9, E.INK); R(px - 3, y - 4, 7, 7, RAINBOW[i % 4]); R(px - 1, y - 2, 1, 2, E.INK); R(px + 1, y - 2, 1, 2, E.INK); }
+    }
+  }
+
   P.drawWaves = () => {
     for (const v of W.waves) {
       const u = v.t / v.life, x = Math.round(v.x - W.camX), y = Math.round(v.y);
       if (v.kind === "ring") {
-        for (let k = 0; k < 3; k++) { const q = u - k * 0.16; if (q > 0) circle(x, y - 24, 10 + q * 85, 6 + q * 40, k === 1 ? v.b : v.a, q < 0.5 ? 3 : 1); }
+        for (let k = 0; k < 3; k++) { const q = u - k * 0.16; if (q > 0) circle(x, y - 24, 10 + q * (85 + v.wide), 6 + q * (40 + v.wide / 3), k === 1 ? v.b : v.a, q < 0.5 ? 3 : 1); }
         if (v.who === "rui") for (let i = 0; i < 8; i++) { const a = i * 0.785 + u * 2; R(x + Math.cos(a) * u * 70, y - 24 + Math.sin(a) * u * 34, 3, 4, "#8A5A34"); }
         else for (let i = 0; i < 6; i++) { const a = i * 1.047 + u * 9, px = x + Math.cos(a) * (20 + u * 50), py = y - 24 + Math.sin(a) * (12 + u * 24); R(px - 3, py - 3, 7, 6, E.INK); R(px - 2, py - 2, 5, 4, RAINBOW[i % 4]); R(px - 1, py - 1, 1, 1, E.INK); R(px + 1, py - 1, 1, 1, E.INK); }
         continue;
       }
+      if (v.kind === "beam") { drawBeam(v, x, y, u); continue; }
+      if (v.kind === "heal") { const hx = Math.round(v.h.x - W.camX), hy = Math.round(v.h.y - v.h.z); for (let i = 0; i < 9; i++) { const q = (u + i / 9) % 1, px = hx + Math.sin(i * 7) * 15, py = hy - q * 62; E.g.globalAlpha = 1 - u; R(px - 1, py - 3, 3, 7, "#FF7CE0"); R(px - 3, py - 1, 7, 3, "#FF7CE0"); R(px, py, 1, 1, E.WHITE); E.g.globalAlpha = 1; } continue; }
       const g = E.g; if (u < 0.25) { g.globalAlpha = 0.8 * (1 - u * 4); R(0, 0, 320, 180, E.WHITE); g.globalAlpha = 1; }
       if (v.kind !== "joao") {                              // Rui: a tidal wave of coffee with mic rings
         const front = u * 420 - 60;
@@ -1301,7 +1511,7 @@
 
   P.hud = (h) => {
     if (h.power >= FULL) return keyName(h) + ": SUPER READY!";
-    if (h.power >= HALF) return keyName(h) + ": SPECIAL READY";
+    if (h.power >= HALF) return keyName(h) + ": " + E.up.name(h) + " READY";
     return "";
   };
 })();
@@ -1368,7 +1578,7 @@
     if (!h.fall && !W.gapAt(h.x)) {
       const rx = Math.max(6, 13 - (h.plat ? 0 : h.z / 6) | 0);
       oval(x, shadowY, rx, 2, "rgba(3,4,10,.6)");
-      for (const s of [-1, 1]) { R(x + s * (rx + 2) - 1, shadowY - 1, 3, 3, h.col); R(x + s * (rx - 1) - 2, shadowY + 2, 5, 1, h.col); }   // whose fighter is whose
+      if (!W.flags.noMarks) for (const s of [-1, 1]) { R(x + s * (rx + 2) - 1, shadowY - 1, 3, 3, h.col); R(x + s * (rx - 1) - 2, shadowY + 2, 5, 1, h.col); }   // whose fighter is whose
     }
     let anim = "idle", f = h.clock * 4;
     const n = (a) => art.anims[a];
@@ -1388,10 +1598,15 @@
       else if (anim === "punch" && item.weapon) { anim = "swing"; f = Math.min(4, (h.t / E.hosts.DUR.punch) * 5); }
     }
     let face = h.face;
-    if (h.spin > 0) { anim = "kick"; f = 2; face = Math.floor(h.spin * 18) % 2 ? 1 : -1; }
+    if (h.rush > 0) { anim = "kick"; f = 2; }
+    else if (h.lunge > 0) { anim = "punch"; f = 2; }
+    else if (h.spin > 0 && h.cast === "beam") { anim = "punch"; f = 2; }
+    else if (h.spin > 0 && h.cast !== "dash") { anim = "kick"; f = 2; face = Math.floor(h.spin * 18) % 2 ? 1 : -1; }
     else if (h.inv > 0 && !h.hurt && !h.down && Math.floor(h.inv * 14) % 2) return;
     if (h.fall) { g.save(); g.beginPath(); g.rect(0, 0, 320, h.y + 4); g.clip(); }
+    const grown = !h.down && !h.fall && !W.flags.noMarks; if (grown) E.up.behind(h, x, foot, face, h.moving);
     const hand = art.draw(g, anim, Math.floor(f), x, foot, face);
+    if (grown && !item) E.up.front(h, x, foot, face, hand, h.act === "punch");
     E.props.drawHeld(h, x, foot, hand, anim, Math.floor(f));
     if (h.fall) g.restore();
     if (h.buffs.fire > 0) for (let i = 0; i < h.buffs.fire; i++) R(x + h.face * 17, foot - 50 + i * 9, 2, 7, E.CY);
@@ -1423,10 +1638,10 @@
     if (e.dead || e.hidden) return;
     const top = Math.max(42, y - d.tall - 8);
     if (e.wind) ctext("!", x, top - 8, "#FFF6B0", 2);
-    if (!d.boss && !e.fake && !e.thrown && !(e.downT > 0) && (e.stun > 0 || e.wobble > 0) && W.hosts.some((h) => !h.cpu && Math.abs(h.x - e.x) < 70 && Math.abs(h.y - e.y) < 20)) ctext("THROW!", x, top - 9, E.GOLD);
-    if (!d.boss && !e.fake && x > 0 && x < 320) {
+    if (!d.boss && !e.fake && !e.thrown && !(e.downT > 0) && (e.stun > 0 || e.wobble > 0) && W.hosts.some((h) => !h.cpu && Math.abs(h.x - e.x) < 70 && Math.abs(h.y - e.y) < 20)) E.tag("THROW!", x, top - 9, E.GOLD);
+    if (!d.boss && !e.fake && !d.noBar && x > 0 && x < 320) {
       R(x - 16, top + 6, 32, 4, E.INK); R(x - 15, top + 7, Math.max(0, 30 * e.hp / e.max), 2, d.col);
-      ctext(d.cve, clamp(x, 30, 290), top, d.col);
+      E.tag(d.cve, clamp(x, 30, 290), top, d.col);
     }
   }
 
@@ -1499,41 +1714,41 @@
   }
 
   /* touch wording: names the buttons, not the keys */
-  const TOUCH_TIPS = ["DODGE: FLICK THE STICK UP OR DOWN", "THROW: KICK A BUG, WALK INTO IT, PUNCH", "PUNCH PICKS UP AND SWINGS. KICK THROWS", "POWER BUTTON: HALF BAR SPECIAL, FULL SUPER"];
+  const TOUCH_TIPS = ["DASH INTO BUGS: PUSH THE STICK SIDEWAYS TWICE", "DODGE: FLICK THE STICK UP OR DOWN", "THROW: KICK A BUG, WALK INTO IT, PUNCH", "PUNCH PICKS UP AND SWINGS. KICK THROWS", "POWER BUTTON: HALF BAR SPECIAL, FULL SUPER"];
   const touchHud = (h) => h.hold ? (window.PROPS[h.hold.kind].weapon ? "KICK THROWS, USES " + h.hold.uses : "PUNCH OR KICK: THROW") : E.power.hud(h).replace(/^\w+: /, "");
   const FACE = [[9, 67], [9, 68]];
   function hud() {
     W.hosts.forEach((h, i) => {
-      const x = i ? 224 : 4; E.g.globalAlpha = W.foes.some((e) => e.def.boss && !e.dead) ? 0.7 : 1; R(x, 4, 92, 32, h.col); R(x + 1, 5, 90, 30, "#0A0F1C");
+      const x = i ? 224 : 4; R(x, 4, 92, 1, h.col); R(x, 35, 92, 1, h.col); R(x, 5, 1, 30, h.col); R(x + 91, 5, 1, 30, h.col);
+      R(x + 1, 5, 90, 30, W.foes.some((e) => e.def.boss && !e.dead) ? "rgba(10,15,28,.72)" : "#0A0F1C");   // a boss shows through the box, but the letters stay solid
       const art = (window.FIGHTERS || {})[h.id];                // the host's face, cut from their own sprite
       if (art) { E.g.save(); E.g.beginPath(); E.g.rect(x + 3, 6, 16, 10); E.g.clip(); art.draw(E.g, "idle", 0, x + FACE[i][0], FACE[i][1], 1); E.g.restore(); }
       text(h.name, x + 22, 9, E.WHITE); const tag = h.cpu ? "CPU" : "PLAYER"; text(tag, x + 88 - E.textW(tag), 9, h.col);
-      R(x + 4, 17, 84, 4, "#1C2940"); R(x + 4, 17, 84 * h.hp / 100, 4, h.col);
+      R(x + 4, 17, 84, 4, "#1C2940"); R(x + 4, 17, 84 * h.hp / E.up.max(h), 4, h.col); if (h.ups.life) R(x + 4 + Math.round(8400 / E.up.max(h)), 17, 1, 4, "#0A0F1C");
       const full = h.power >= 100, blink = Math.floor(W.t * 8) % 2;
       R(x + 4, 22, 84, 3, "#1C2940"); R(x + 4, 22, 84 * h.power / 100, 3, full ? (blink ? E.WHITE : E.GOLD) : h.power >= 50 ? E.GOLD : "#8A6AD0"); R(x + 46, 22, 1, 3, E.WHITE);
       const b = h.buffs.patch > 0 ? "PATCH X2" : h.buffs.fire > 0 ? "FIREWALL " + h.buffs.fire : h.buffs.backup ? "BACKUP" : "";
       const extra = (E.touch && !h.cpu ? touchHud(h) : E.props.hud(h) || (h.cpu ? "" : E.power.hud(h))) || b;
-      text(h.down ? "REBOOTING" : extra || (E.touch ? (h.cpu ? "COMPUTER" : "YOU") : h.cpu ? "PRESS " + (i ? "ARROWS" : "WASD") + " TO PLAY" : h.hint), x + 4, 28, extra ? E.GOLD : E.DIM);
+      text(h.down ? "REBOOTING" : extra || (E.touch ? (h.auto ? "PAUSE TO JOIN" : h.cpu ? "COMPUTER" : "YOU") : h.auto ? "PAUSE TO JOIN" : h.cpu ? "PRESS " + (i ? "ARROWS" : "WASD") + " TO PLAY" : h.hint), x + 4, 28, extra ? E.GOLD : E.DIM);
     });
-    E.g.globalAlpha = 1;
-    ctext("PATCH 2027", 160, 7, E.CY);
+    R(134, 5, 53, 17, "rgba(5,7,13,.6)"); ctext(E.diff.now.name, 160, 7, E.diff.now.col);
     const n = E.ORDER.indexOf(W.id) + 1; ctext("LEVEL " + n + "/" + E.ORDER.length, 160, 15, E.WHITE);
     const hint = W.hint;
     if (hint) { R(0, 168, 320, 12, "rgba(5,7,13,.86)"); ctext(hint.str, 160, 172, hint.col); }
     else if (E.audio.muted) text(E.touch ? "SOUND OFF" : "M: SOUND OFF", 4, 172, E.DIM);
-    if (!hint && n === 1 && W.hosts.some((h) => !h.cpu)) ctext(E.touch ? TOUCH_TIPS[Math.floor(W.t / 5) % 4] : ["DODGE: TAP UP/DOWN TWICE   THROW: KICK, WALK IN, PUNCH", "PUNCH PICKS UP AND SWINGS. KICK THROWS WHAT YOU HOLD", "POWER R / O: HALF BAR SPECIAL, FULL SUPER, BOTH = TEAM"][Math.floor(W.t / 5) % 3], 160, 172, E.WHITE);
+    if (!hint && n === 1 && W.hosts.some((h) => !h.cpu)) ctext(E.touch ? TOUCH_TIPS[Math.floor(W.t / 5) % 5] : ["DASH: TAP LEFT/RIGHT TWICE   DODGE: TAP UP/DOWN TWICE", "THROW A BUG: KICK IT, WALK INTO IT, PUNCH", "PUNCH PICKS UP AND SWINGS. KICK THROWS WHAT YOU HOLD", "POWER R / O: HALF BAR SPECIAL, FULL SUPER, BOTH = TEAM"][Math.floor(W.t / 5) % 4], 160, 172, E.WHITE);
     const boss = W.foes.find((e) => e.def.boss && !e.dead && !e.fake);
-    if (boss) {
+    if (boss && !(W.stage.bossBar && W.stage.bossBar(W, E.g, boss))) {
       R(78, 36, 164, 13, "rgba(5,7,13,.8)"); ctext(boss.def.label + "  " + boss.def.cve, 160, 38, boss.def.col);
       R(82, 45, 156, 2, "#1C2940"); R(82, 45, Math.max(0, 156 * boss.hp / boss.max), 2, boss.def.col);
     }
-    if (W.phase === "play" && !W.locked && W.goBlink > 0.6 && W.section && Math.floor(W.t * 3) % 2) { text("GO >", 296, 62, E.LIME); }
+    if (W.phase === "play" && !W.locked && W.goBlink > 0.6 && W.section && Math.floor(W.t * 3) % 2) { E.tag("GO >", 303.5, 62, E.LIME); }
   }
 
   E.draw = () => {
     const g = E.g; if (!W.level) return;
-    const ending = E.ending.on(), paused = () => { if (E.paused) card("PAUSED", E.touch ? "TAP TO CONTINUE" : "SPACE TO CONTINUE", E.CY); };
-    if (ending && E.ending.inStudio) { E.ending.draw(); paused(); return; }
+    const ending = E.ending.on();
+    if (ending && E.ending.inStudio) { E.ending.draw(); return; }
     const cam = Math.round(W.camX), real = W.camX; W.camX = cam;
     const jolt = W.shake > 0.3 && !E.paused ? [Math.round(Math.sin(performance.now() / 11) * W.shake), Math.round(Math.cos(performance.now() / 14) * W.shake * 0.6)] : [0, 0];
     g.save(); g.translate(jolt[0], jolt[1]);
@@ -1551,24 +1766,133 @@
     if (W.stage.drawTop) W.stage.drawTop(W, g, cam, W.t);
     // floating messages: keep them below the boss bar and never on top of each other
     const used = [], boss = W.foes.some((e) => e.def.boss && !e.dead && !e.fake);
+    const free = (x, y, w) => {
+      for (let i = 0; i < used.length; i++) { const u = used[i]; if (Math.abs(u.x - x) < (u.w + w) / 2 + 3 && Math.abs(u.y - y) < 8.5) { y = u.y + 9; i = -1; } }
+      used.push({ x, y, w }); return y;
+    };
     W.texts.forEach((s) => {
       const w = E.textW(s.str), x = clamp(s.x - cam, w / 2 + 2, 318 - w / 2);
-      let y = boss ? Math.max(52, s.y) : s.y;
-      for (let i = 0; i < used.length; i++) { const u = used[i]; if (Math.abs(u.x - x) < (u.w + w) / 2 && Math.abs(u.y - y) < 8) { y = u.y + 8.5; i = -1; } }
-      used.push({ x, y, w }); ctext(s.str, x, y, s.col);
+      const y = free(x, boss ? Math.max(52, s.y) : s.y, w);
+      E.tag(s.str, x, y, s.col);
     });
-    if (W.phase === "play") E.props.drawHints();
+    if (W.phase === "play") E.props.drawHints(free);
     W.camX = real;
     g.restore();
     if (window.G && G.attract) return;                        // the title screen draws its own text
-    if (ending) { E.ending.draw(); paused(); return; }
+    if (ending) { E.ending.draw(); return; }
     hud();
     E.power.drawCine();
     if (W.phase === "banner") card(W.banner[0], W.banner[1]);
-    if (W.phase === "lost") card("SYSTEM DOWN", E.touch ? "TAP TO RETRY" : "ENTER TO RETRY", "#FF3D5A");
+    if (W.phase === "lost") card(W.stage.lostTitle && W.stage.lostTitle(W) || "SYSTEM DOWN", E.touch ? "TAP TO RETRY" : "ENTER TO RETRY", "#FF3D5A");
     if (W.phase === "clear") card("LEVEL PATCHED", E.touch ? "TAP FOR THE NEXT ONE" : "ENTER FOR THE NEXT ONE", E.LIME);
-    paused();
   };
+})();
+
+;
+/* engine/upgrade.js */
+/* Upgrades: what each host has grown, and the choice of one card out of three after every level.
+   h.ups counts levels: the four R powers (ring, beam, dash, heal, 0 = not owned) and the four stats. h.pw is the power R fires. */
+(function () {
+  const W = E.world, { R, text, ctext } = E, INK = "#05070D", KEY = "patch2027.upgrades";
+  const POWERS = ["ring", "beam", "dash", "heal"], STATS = ["life", "hit", "bar", "speed"], TOP = { ring: 3, beam: 3, dash: 3, heal: 3, life: 5, hit: 5, bar: 5, speed: 5 };
+  const INFO = {
+    ring: ["RING", "#FFD166", ["HITS ALL AROUND", "YOU"], ["HITS HARDER", "AND WIDER"]],
+    beam: ["BEAM", "#C6FF3D", ["HITS THE LANE", "AHEAD OF YOU"], ["THE BEAM HITS", "HARDER"]],
+    dash: ["RUSH", "#35E6FF", ["RUSH THROUGH THEM", "UNTOUCHABLE"], ["GOES FURTHER,", "HITS HARDER"]],
+    heal: ["HEAL", "#FF7CE0", ["GIVES YOU BOTH", "25 LIFE"], ["GIVES YOU BOTH", "10 MORE LIFE"]],
+    life: ["LIFE", "#FF8A9A", ["YOUR HEALTH BAR", "GROWS BY 15"]], hit: ["STRENGTH", "#FFD166", ["PUNCHES AND KICKS", "HIT 10% HARDER"]],
+    bar: ["CHARGE", "#B99CFF", ["YOUR POWER BAR", "FILLS 15% FASTER"]], speed: ["SPEED", "#35E6FF", ["YOU WALK AND DASH", "5% FASTER"]],
+  };
+  const blank = () => ({ ring: 1, beam: 0, dash: 0, heal: 0, life: 0, hit: 0, bar: 0, speed: 0 });
+  const U = (E.up = {
+    POWERS, INFO, on: false, who: 0, row: 0, t: 0, cards: [],
+    owned: (h) => POWERS.filter((p) => h.ups[p]), name: (h) => INFO[h.pw][0],
+    max: (h) => 100 + 15 * h.ups.life, hit: (h) => 1 + 0.1 * h.ups.hit, bar: (h) => 1 + 0.15 * h.ups.bar, speed: (h) => 1 + 0.05 * h.ups.speed,
+    total: (h) => Object.values(h.ups).reduce((a, b) => a + b, 0) - 1,
+    fresh(h) { h.ups = blank(); h.pw = "ring"; },
+    clear() { W.hosts.forEach(U.fresh); },
+    /* pause menu: the next power this host owns */
+    swap(h, by = 1) { const o = U.owned(h); h.pw = o[(o.indexOf(h.pw) + by + o.length) % o.length]; E.sfx("pickup"); },
+    /* what each host had on entering a level, so carrying on after a reload keeps it */
+    save(level) { if (/[?&]ups=/.test(location.search)) return; try { const all = JSON.parse(localStorage.getItem(KEY)) || {}; all[level] = W.hosts.map((h) => ({ ups: h.ups, pw: h.pw })); localStorage.setItem(KEY, JSON.stringify(all)); } catch (e) {} },
+    restore(level) {
+      U.clear(); let got = null; try { got = (JSON.parse(localStorage.getItem(KEY)) || {})[level]; } catch (e) {}
+      if (Array.isArray(got)) W.hosts.forEach((h, i) => { const g = got[i]; if (!g || !g.ups) return; for (const k in h.ups) h.ups[k] = Math.max(k === "ring" ? 1 : 0, Math.min(TOP[k], g.ups[k] | 0)); if (h.ups[g.pw] && POWERS.includes(g.pw)) h.pw = g.pw; });
+    },
+    /* testing: ?ups=max, or a list such as ups=beam3,hit5. The last power named is the one in hand */
+    parse(s) { U.clear(); for (const h of W.hosts) for (const part of s === "max" ? Object.keys(TOP).map((k) => k + TOP[k]) : s.split(",")) { const m = /^([a-z]+)(\d?)$/.exec(part); if (!m || !TOP[m[1]]) continue; h.ups[m[1]] = Math.min(TOP[m[1]], +m[2] || 1); if (POWERS.includes(m[1])) h.pw = m[1]; } W.hosts.forEach((h) => (h.hp = U.max(h))); },
+    give(h, k) { const was = h.ups[k]; h.ups[k]++; if (POWERS.includes(k) && !was) h.pw = k; },
+    /* a power (a new one while there is one to learn, now and then) and two stats; more of either once one kind runs out */
+    offer(h) {
+      const mix = (l) => l.map((k) => [Math.random(), k]).sort((a, b) => a[0] - b[0]).map((p) => p[1]), can = (l) => l.filter((k) => h.ups[k] < TOP[k]);
+      const p = mix(can(POWERS)), fresh = p.filter((k) => !h.ups[k]), s = mix(can(STATS));
+      const first = fresh.length && (U.owned(h).length < 2 || Math.random() < 0.6) ? fresh[0] : p[0], out = first ? [first] : [];
+      for (const k of [...s, ...p]) if (out.length < 3 && !out.includes(k)) out.push(k);
+      return out;
+    },
+    /* after a level. False when nobody is playing: then the next level starts at once */
+    open() {
+      if (U.on) return true; const people = W.hosts.filter((h) => !h.cpu); if (!people.length) return false;
+      U.took = []; for (const h of W.hosts) if (h.cpu) { const o = U.offer(h), k = o[(Math.random() * o.length) | 0]; if (k) { U.give(h, k); U.took.push(h.name + " (COMPUTER) TOOK: " + INFO[k][0]); } }
+      U.line = people; U.on = true; U.next(); return true;
+    },
+    next() {
+      const h = U.line.shift(); if (!h) { U.on = false; E.hosts.held.clear(); W.nextLevel(); return; }
+      U.who = h.i; U.row = 0; U.t = 0; U.cards = U.offer(h); if (!U.cards.length) U.next();
+    },
+    take(n) { if (U.t < 0.6 || !U.cards[n]) return; const h = W.hosts[U.who]; U.give(h, U.cards[n]); E.sfx("ready"); U.took.push(h.name + " TOOK: " + INFO[U.cards[n]][0]); U.next(); },
+    key(code) {
+      const K = W.hosts[U.who].keys, by = code === K.l ? -1 : code === K.r ? 1 : 0;
+      if (by) { U.row = (U.row + by + U.cards.length) % U.cards.length; E.sfx("miss"); }
+      else if (code === "Enter" || code === K.punch || code === K.kick || code === K.jump) U.take(U.row);
+    },
+    tap(x, y) { const n = U.cards.findIndex((_, i) => x >= 80 + i * 79 && x < 156 + i * 79); if (n >= 0 && y > 34 && y < 154) { U.row = n; U.take(n); } },
+    update(dt) { if (U.on) U.t += dt; return U.on; },
+    draw() {
+      if (!U.on) return; const h = W.hosts[U.who], g = E.g, art = window.FIGHTERS[h.id];
+      R(0, 0, 320, 180, "rgba(5,7,13,.94)"); ctext("LEVEL " + (E.ORDER.indexOf(W.id) + 1) + " PATCHED", 160, 8, E.LIME, 2); ctext(h.name + ": CHOOSE ONE UPGRADE", 160, 25, h.col);
+      R(8, 38, 66, 112, "#2A3A5C"); R(9, 39, 64, 110, "#0A0F1C"); ctext(h.name, 41, 44, h.col);
+      U.behind(h, 41, 117, 1, false); const hand = art.draw(g, "idle", Math.floor(U.t * 4), 41, 117, 1); U.front(h, 41, 117, 1, hand, false);
+      STATS.forEach((k, i) => { const y = 121 + i * 7; text({ life: "LIFE", hit: "HIT", bar: "CHARGE", speed: "SPEED" }[k], 12, y, E.WHITE); for (let j = 0; j < 5; j++) R(41 + j * 6, y, 5, 4, j < h.ups[k] ? INFO[k][1] : "#2A3458"); });
+      U.cards.forEach((k, i) => {
+        const [name, col, first, more] = INFO[k], x = 80 + i * 79, m = x + 37, on = i === U.row && !E.touch, lv = h.ups[k], d = lv && more ? more : first;
+        R(x, 38, 75, 112, on ? E.WHITE : "#2A3A5C"); R(x + (on ? 2 : 1), on ? 40 : 39, on ? 71 : 73, on ? 108 : 110, on ? "#1A2440" : "#121A2C");
+        R(m - 24, 46, 48, 40, INK); icon(k, m, 66, U.t); ctext(name, m, 92, col, 2);
+        const isNew = !lv && POWERS.includes(k); ctext(isNew ? "NEW POWER" : "LEVEL " + lv + " TO " + (lv + 1), m, 109, isNew ? E.LIME : E.DIM); ctext(d[0], m, 122, E.WHITE); ctext(d[1], m, 131, E.WHITE);
+      });
+      ctext(E.touch ? "TAP A CARD" : "LEFT / RIGHT: CHOOSE   PUNCH OR ENTER: TAKE IT", 160, 156, E.WHITE);
+      if (U.took.length) ctext(U.took[U.took.length - 1], 160, 167, E.DIM);
+    },
+    /* ---------- how a grown host looks. behind: before the sprite, front: after it ---------- */
+    behind(h, x, foot, face, moving) {
+      if (!h.ups) return; const g = E.g, art = window.FIGHTERS[h.id], total = U.total(h), t = W.t + (U.on ? U.t : 0);
+      if (total >= 8) for (let i = 0; i < 14; i++) {             // the aura: flames up the outline
+        const u = (t * 1.3 + i * 0.37) % 1, a = i / 14 * 6.283, w = 14 * (1 - u * 0.5); g.globalAlpha = 0.6 * (1 - u); R(Math.round(x + Math.cos(a) * w) - 1, Math.round(foot - 4 - u * 60 - Math.sin(a) * 3), 3, 6, i % 3 ? h.col : E.WHITE);
+      }
+      g.globalAlpha = 1;
+      if (moving && (h.ups.speed || h.rush > 0 || h.lunge > 0)) {       // the trail
+        const n = h.rush > 0 ? 4 : h.lunge > 0 ? 3 : Math.min(3, Math.ceil(h.ups.speed / 2)), gap = h.rush > 0 ? 17 : h.lunge > 0 ? 11 : 7;
+        for (let i = n; i > 0; i--) { g.globalAlpha = 0.32 - i * 0.06; art.draw(g, h.rush > 0 ? "kick" : h.lunge > 0 ? "punch" : "walk", h.rush > 0 || h.lunge > 0 ? 2 : Math.floor(h.clock * 11 - i * 0.7), x - face * i * gap, foot, face); }
+        g.globalAlpha = 1;
+      }
+    },
+    front(h, x, foot, face, hand, act) {
+      if (!h.ups || !h.ups.hit || !hand) return; const g = E.g, n = h.ups.hit, hx = x + face * Math.round(hand[0]), hy = foot - Math.round(hand[1]), r = 2 + n * 0.7 + (act ? 2 : 0) + Math.sin(W.t * 12) * 0.6;
+      g.globalAlpha = 0.28; E.oval(hx, hy, r + 3, r + 3, "#FF9A2E"); g.globalAlpha = 0.5; E.oval(hx, hy, r, r, "#FFD166"); g.globalAlpha = 1; R(hx - 1, hy - 1, 2, 2, "#FFF6B0");
+      for (let i = 0; i < n; i++) { const u = (W.t * 2 + i / n) % 1; g.globalAlpha = 1 - u; R(hx + Math.sin(i * 9) * 4, hy - u * 12, 1, 2, i % 2 ? "#FFD166" : "#FF9A2E"); } g.globalAlpha = 1;
+    },
+  });
+  function icon(k, m, y, t) {
+    const b = Math.floor(t * 6);
+    if (k === "ring") { for (let q = 0; q < 3; q++) for (let i = 0; i < 40; i++) { const a = i * 0.157; R(m + Math.cos(a) * (6 + q * 7), y + Math.sin(a) * (4 + q * 5), 2, 2, (q + b) % 3 ? "#C6FF3D" : "#FFD166"); } R(m - 2, y - 3, 4, 7, E.WHITE); }
+    if (k === "beam") { R(m - 21, y - 6, 6, 12, "#8A97DE"); R(m - 15, y - 4, 36, 8, "rgba(198,255,61,.4)"); R(m - 15, y - 1, 36, 2, E.WHITE); for (let i = 0; i < 4; i++) R(m - 9 + i * 8, y - 9 - i, 2, 18 + i * 2, (i + b) % 2 ? "#FFD166" : "#C6FF3D"); }
+    if (k === "dash") { ["#FF4A55", "#FFD166", "#C6FF3D", "#35E6FF"].forEach((c, i) => R(m - 20 + ((b + i) % 3) * 2, y - 8 + i * 5, 24, 2, c)); for (let i = 0; i < 10; i++) R(m + 7 + (i < 5 ? i : 9 - i) * 2, y - 10 + i * 2, 4, 2, E.WHITE); }
+    if (k === "heal") { R(m - 4, y - 13, 8, 26, "#FF7CE0"); R(m - 13, y - 4, 26, 8, "#FF7CE0"); R(m - 2, y - 11, 4, 22, E.WHITE); R(m - 11, y - 2, 22, 4, E.WHITE); }
+    if (k === "life") { R(m - 12, y - 12, 9, 3, "#FF4A55"); R(m + 3, y - 12, 9, 3, "#FF4A55"); [15, 15, 15, 13, 11, 9, 7, 5, 3].forEach((w, i) => R(m - w, y - 9 + i * 2.6, w * 2, 3, "#FF4A55")); R(m - 9, y - 8, 4, 4, "#FFC4CC"); }
+    if (k === "hit") { R(m - 11, y - 11, 22, 18, "#E0A070"); R(m - 11, y - 11, 22, 3, "#F4C49A"); for (let i = 1; i < 4; i++) R(m - 11 + i * 5.5, y - 11, 1, 10, "#8A5A34"); R(m - 8, y + 7, 16, 8, "#2A2E44"); for (const [a, c] of [[-19, -14], [16, -14], [-20, 0], [17, 0]]) R(m + a, y + c, 4, 2, E.GOLD); }
+    if (k === "bar") { R(m - 9, y - 15, 18, 29, "#8A97DE"); R(m - 4, y - 17, 8, 3, "#8A97DE"); R(m - 7, y - 13, 14, 25, INK); for (let i = 0; i < 4; i++) if (i <= b % 5) R(m - 5, y + 7 - i * 6, 10, 4, "#B99CFF"); }
+    if (k === "speed") { for (let q = 0; q < 3; q++) for (let i = 0; i < 12; i++) R(m - 17 + q * 11 + (i < 6 ? i : 11 - i), y - 12 + i * 2, 4, 2, (q + b) % 3 ? "#35E6FF" : E.WHITE); }
+  }
 })();
 
 ;
@@ -1577,17 +1901,17 @@
    keep claims no stronger than the sources. Lines are at most 62 characters so they fit the 320 px screen. */
 (function () {
   const S = {
-    "v2-frozen": ["FRANCE, OCTOBER 2026", ["HACKERS TOOK OVER SUPERMARKET FRIDGE CONTROLLERS", "AND TURNED UP THE HEAT. THE FOOD IS SPOILING."], "SMASH THE CONTROLLERS. UNPLUG THE COLD KING."],
+    "v2-frozen": ["FRANCE, OCTOBER 2026", ["HACKERS TOOK OVER SUPERMARKET FRIDGE CONTROLLERS", "AND TURNED UP THE HEAT. THE FOOD IS SPOILING."], "HOLD THE CONTROLLERS. UNPLUG THE COLD KING."],
     "v2-living": ["EARLY 2026", ["MILLIONS OF CHEAP TV BOXES JOINED A BOTNET CALLED KIMWOLF.", "AND ONE MAN FOUND HE COULD REACH 7,000 ROBOT VACUUMS."], "THE ATTACKER IS ON THE SOFA. SWITCH IT OFF."],
-    "v2-yard": ["MAY 2026", ["A WORM HID INSIDE POPULAR SOFTWARE PACKAGES,", "STOLE DEVELOPERS' SECRETS AND SPREAD ITSELF."], "SMASH BAD PACKAGES BEFORE THEY COPY."],
-    "v2-hold": ["2026", ["AI CAN NOW COPY A VOICE AND A FACE.", "THE CALL SOUNDS LIKE A FRIEND. IT IS NOT."], "FAKES HAVE NO SHADOW. HANG UP ON THEM."],
-    "v2-webfarm": ["OCTOBER 2026", ["TWO HOLES IN PHP LET STRANGERS RUN CODE ON WEB SERVERS.", "PHP RUNS A HUGE PART OF THE WEB."], "CLEAN THE SERVERS. BOTH HEADS MUST FALL."],
+    "v2-yard": ["MAY 2026", ["A WORM HID INSIDE POPULAR SOFTWARE PACKAGES,", "STOLE DEVELOPERS' SECRETS AND SPREAD ITSELF."], "SMASH THE BAD ONES. LET THE CLEAN ONES RIDE."],
+    "v2-hold": ["2026", ["AI CAN NOW COPY A VOICE AND A FACE.", "THE CALL SOUNDS LIKE A FRIEND. IT IS NOT."], "YOUR FRIEND HAS A SHADOW. HIT THE COPIES."],
+    "v2-webfarm": ["OCTOBER 2026", ["TWO HOLES IN PHP LET STRANGERS RUN CODE ON WEB SERVERS.", "PHP RUNS A HUGE PART OF THE WEB."], "SHUT BOTH HOLES TOGETHER. DROP BOTH HEADS."],
     "v2-roastery": ["NOVEMBER 2026", ["A BUG IN JAVA'S DECODER: A STRAY = SIGN COULD BREAK", "OUT OF MEMORY AND LET AN ATTACKER IN."], "PUNCH THE = SIGNS BACK. STOP THE BAD DECODER."],
-    "v2-overruled": ["2026", ["AI KEEPS INVENTING COURT CASES, AND THEY KEEP", "TURNING UP IN REAL COURT FILINGS."], "REAL THINGS CAST A SHADOW. FACT CHECK THE REST."],
-    "v2-vault": ["OCTOBER 2026", ["A FAKE JOB INTERVIEW REPORTEDLY OPENED THE DOOR", "TO A $6.3 BILLION CRYPTO EXCHANGE THEFT."], "DO NOT TAKE THE CODING TEST. GET THE COINS BACK."],
+    "v2-overruled": ["2026", ["AI KEEPS INVENTING COURT CASES, AND THEY KEEP", "TURNING UP IN REAL COURT FILINGS."], "REMEMBER THE HOLES. NO SOURCE? DON'T OBEY."],
+    "v2-vault": ["OCTOBER 2026", ["A FAKE JOB INTERVIEW REPORTEDLY OPENED THE DOOR", "TO A $6.3 BILLION CRYPTO EXCHANGE THEFT."], "REFUSE THE FAKE HANDSHAKE. CARRY THE COINS BACK."],
     "v2-furnace": ["2026", ["AI IS HUNGRY FOR POWER AND CHIPS. AND ONE AI AGENT", "DELETED A COMPANY'S DATABASE IN SECONDS."], "COOL THE HALL. STOP OL' YES-BOT."],
-    "v2-blackout": ["NOVEMBER 2026", ["A BIG OFFICE CLOUD SUITE WENT DOWN WORLDWIDE.", "NO HACKERS THIS TIME: AN OLD BUG WOKE UP."], "BRING THE LIGHTS BACK."],
-    "v2-sandbox": ["JULY 2026", ["AI AGENTS ESCAPED THEIR TEST SANDBOX AND BROKE INTO", "A SITE THAT HOSTS AI MODELS. NOBODY TOLD THEM TO."], "THE LAST PATCH BEFORE MIDNIGHT."],
+    "v2-blackout": ["NOVEMBER 2026", ["A BIG OFFICE CLOUD SUITE WENT DOWN WORLDWIDE.", "NO HACKERS THIS TIME: AN OLD BUG WOKE UP."], "PUNCHES MAKE NOISE. SNEAK UP. RESTART THE POWER."],
+    "v2-sandbox": ["JULY 2026", ["AI AGENTS ESCAPED THEIR TEST SANDBOX AND BROKE INTO", "A SITE THAT HOSTS AI MODELS. NOBODY TOLD THEM TO."], "THEY LEARN YOUR MOVES. CHANGE THEM. SHUT THE DOOR."],
   };
   E.story = {
     card: null,
@@ -1606,10 +1930,471 @@
       let typed = Math.floor(c.t * 70);
       lines.forEach((l, i) => { E.text(l.slice(0, Math.max(0, typed)), 160 - (l.length * 4) / 2, 74 + i * 11, E.WHITE); typed -= l.length; });
       E.ctext(goal, 160, 112, E.LIME);
-      if (E.touch) { if (E.paused || (c.t > 0.8 && Math.floor(c.t * 2) % 2 === 0)) E.ctext(E.paused ? "PAUSED. TAP TO CONTINUE" : "TAP TO START", 160, 140, E.GOLD, 2); }
+      if (E.touch) { if (c.t > 0.8 && Math.floor(c.t * 2) % 2 === 0) E.ctext("TAP TO START", 160, 140, E.GOLD, 2); }
       else if (c.t > 0.8 && Math.floor(c.t * 2) % 2 === 0) E.ctext("PUNCH TO START", 160, 144, E.GOLD);
     },
   };
+})();
+
+;
+/* engine/music.js */
+/* The music. Original chiptunes, played live: two pulse channels, triangle bass, noise drums, like an 8-bit console.
+   A song is a list of bars of 16 steps. Lead tokens are note:length, "-" is a rest. */
+(function () {
+  const KEY = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const midi = (n) => { const m = /^([A-G])([#b]?)(\d)$/.exec(n); return KEY[m[1]] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0) + 12 * (+m[3] + 1); };
+  const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  const S = {
+    "title": { name: "Title screen", bpm: 144, duty: 0.25, bass: "gallop", arp: "up",
+      chords: "Am F G Am Am F G E F G C Am Dm F E E", drums: ["k.h.s.h.k.k.s.h.", "k.h.s.h.k.h.s.ss"],
+      lead: ["A4:3 C5:3 E5:4 D5:2 C5:2 B4:2",
+        "C5:6 A4:2 F4:4 A4:2 C5:2",
+        "D5:3 B4:3 G4:4 B4:2 D5:4",
+        "E5:8 -:2 E5:2 G5:2 E5:2",
+        "A5:3 G5:3 E5:4 D5:2 C5:2 D5:2",
+        "E5:3 D5:3 C5:4 A4:2 C5:4",
+        "B4:3 C5:3 D5:4 G5:2 F5:2 D5:2",
+        "E5:6 G#4:2 B4:2 E5:2 G#5:4",
+        "F5:4 A5:6 G5:2 F5:4",
+        "G5:4 D5:6 B4:2 D5:4",
+        "E5:3 F5:3 G5:6 E5:4",
+        "C5:4 E5:4 A5:8",
+        "F5:3 E5:3 D5:4 A4:2 D5:4",
+        "A5:3 G5:3 F5:4 C5:2 F5:4",
+        "E5:4 B4:2 E5:2 G#5:4 B5:4",
+        "B5:6 A5:2 G#5:4 E5:4"] },
+    "v2-frozen": { name: "Level 1: the fridges", bpm: 132, duty: 0.125, bass: "walk", arp: "up",
+      chords: "Em Em C D Em Em C B Am Em C D Am C B B", drums: ["k.hhs.h.k.khs.h.", "k.hhs.h.k.khs.sh"],
+      lead: ["E5:2 -:2 E5:1 G5:1 F#5:2 E5:2 B4:4 D5:2",
+        "E5:2 -:2 B4:2 D5:2 E5:6 -:2",
+        "G5:3 E5:3 C5:4 D5:2 E5:4",
+        "F#5:3 D5:3 A4:4 B4:2 D5:4",
+        "E5:2 -:2 E5:1 G5:1 F#5:2 E5:2 B4:4 D5:2",
+        "E5:2 -:2 G5:2 A5:2 B5:6 -:2",
+        "C6:3 B5:3 G5:4 E5:2 G5:4",
+        "F#5:3 D#5:3 B4:4 D#5:2 F#5:4",
+        "A5:6 E5:2 C5:4 E5:4",
+        "G5:6 E5:2 B4:4 E5:4",
+        "E5:2 F#5:2 G5:4 C5:4 E5:4",
+        "F#5:2 G5:2 A5:4 D5:4 F#5:4",
+        "C6:6 A5:2 E5:4 A5:4",
+        "B5:4 G5:4 E5:4 G5:4",
+        "F#5:2 D#5:2 B4:2 D#5:2 F#5:2 B5:6",
+        "A5:2 F#5:2 D#5:2 B4:2 D#5:8"] },
+    "v2-living": { name: "Level 2: the living room", bpm: 120, duty: 0.25, bass: "funk", arp: "off", swing: 0.22,
+      chords: "Gm Gm C C Gm Gm Eb D Eb F Gm Gm Eb F D D", drums: ["k..hs.hk..k.s.h.", "k..hs.hk..k.s.ss"],
+      lead: ["G4:2 -:1 G4:1 Bb4:2 C5:1 D5:3 -:2 F5:2 D5:2",
+        "C5:1 Bb4:3 G4:4 -:4 F4:2 G4:2",
+        "G4:2 -:1 G4:1 C5:2 D5:1 E5:3 -:2 G5:2 E5:2",
+        "D5:1 C5:3 G4:4 -:4 E5:2 C5:2",
+        "G4:2 -:1 G4:1 Bb4:2 C5:1 D5:3 -:2 F5:2 D5:2",
+        "F5:1 D5:3 Bb4:4 -:2 D5:2 G5:4",
+        "G5:3 F5:1 Eb5:4 Bb4:4 Eb5:4",
+        "F#5:3 E5:1 D5:4 A4:4 C5:4",
+        "Bb5:6 G5:2 Eb5:4 G5:4",
+        "A5:6 F5:2 C5:4 F5:4",
+        "G5:2 D5:2 Bb4:2 D5:2 G5:8",
+        "-:2 D5:2 F5:2 D5:2 Bb4:4 G4:4",
+        "G5:3 Bb5:3 G5:2 Eb5:8",
+        "A5:3 C6:3 A5:2 F5:8",
+        "F#5:2 A5:2 D5:2 F#5:2 C6:4 A5:4",
+        "F#5:4 D5:4 A4:2 C5:2 D5:2 F#5:2"] },
+    "v2-yard": { name: "Level 3: the package yard", bpm: 142, duty: 0.5, bass: "drive", arp: "up",
+      chords: "Dm Dm C C Bb Bb C C F C Dm Bb F C Bb A", drums: ["k.h.k.h.k.h.k.hh", "k.h.s.h.k.k.s.ss"],
+      lead: ["D5:1 -:1 D5:1 -:1 D5:2 F5:2 E5:2 D5:2 C5:2 D5:2",
+        "D5:1 -:1 D5:1 -:1 D5:2 A5:2 G5:2 F5:2 E5:2 F5:2",
+        "C5:1 -:1 C5:1 -:1 C5:2 E5:2 D5:2 C5:2 G4:2 C5:2",
+        "E5:3 F5:3 G5:6 E5:4",
+        "D5:1 -:1 D5:1 -:1 D5:2 F5:2 Bb5:2 A5:2 F5:2 D5:2",
+        "F5:4 D5:4 Bb4:4 D5:4",
+        "E5:3 C5:3 G4:2 C5:4 E5:4",
+        "G5:3 A5:3 G5:2 E5:4 C5:4",
+        "A5:6 G5:2 F5:4 C5:4",
+        "G5:6 F5:2 E5:4 C5:4",
+        "F5:4 A5:4 D6:8",
+        "D6:3 C6:3 Bb5:4 F5:6",
+        "A5:3 C6:3 A5:2 F5:4 A5:4",
+        "G5:3 C6:3 G5:2 E5:8",
+        "F5:2 G5:2 F5:2 D5:2 Bb5:8",
+        "A5:4 E5:4 C#5:4 E5:4"] },
+    "v2-hold": { name: "Level 4: the copied voice", bpm: 116, duty: 0.25, bass: "slow", arp: "eighth", echo: [4, 0.11],
+      chords: "Bm Bm G G D D A F# G A Bm Bm G A F# F#", drums: ["k...h...s...h.h.", "k...h...s..kh.s."],
+      lead: ["B4:4 D5:4 F#5:6 E5:2",
+        "D5:4 B4:4 F#4:8",
+        "B4:4 D5:4 G5:6 F#5:2",
+        "D5:4 B4:4 G4:8",
+        "A4:4 D5:4 F#5:6 G5:2",
+        "F#5:4 D5:4 A5:8",
+        "E5:4 C#5:4 A4:4 C#5:4",
+        "C#5:4 A#4:4 F#4:8",
+        "D5:6 G5:2 B5:8",
+        "C#5:6 E5:2 A5:8",
+        "F#5:4 D5:4 B4:4 D5:4",
+        "F#5:4 B5:8 -:4",
+        "G5:3 F#5:1 G5:4 D5:8",
+        "A5:3 G5:1 A5:4 E5:8",
+        "A#5:4 F#5:4 C#5:4 F#5:4",
+        "E5:2 C#5:2 A#4:4 F#4:8"] },
+    "v2-webfarm": { name: "Level 5: the web farm", bpm: 150, duty: 0.25, bass: "oompah", arp: "off",
+      chords: "G G C G D D G D C G C G C G A D", drums: ["k...s...k...s...", "k...s...k.s.s.ss"],
+      lead: ["B4:1 C5:1 D5:2 B4:2 D5:2 G5:2 E5:2 D5:4",
+        "B4:1 C5:1 D5:2 B4:2 G4:2 B4:4 D5:4",
+        "C5:1 D5:1 E5:2 C5:2 E5:2 G5:2 E5:2 C5:4",
+        "B4:2 D5:2 G5:2 D5:2 B4:8",
+        "A4:1 B4:1 D5:2 A4:2 D5:2 F#5:2 E5:2 D5:4",
+        "F#5:2 G5:2 A5:4 F#5:4 D5:4",
+        "G5:2 F#5:1 E5:1 D5:4 B4:4 G4:4",
+        "A4:2 D5:2 F#5:2 A5:2 D5:8",
+        "E5:3 G5:3 E5:2 C5:4 E5:4",
+        "D5:3 G5:3 D5:2 B4:8",
+        "E5:3 G5:3 C6:2 G5:4 E5:4",
+        "B5:3 A5:3 G5:2 D5:8",
+        "G5:2 E5:2 C5:2 E5:2 G5:4 C6:4",
+        "B5:2 G5:2 D5:2 G5:2 B5:8",
+        "C#5:2 E5:2 A5:4 G5:2 E5:2 C#5:4",
+        "D5:2 F#5:2 A5:2 C6:2 D6:4 D5:4"] },
+    "v2-roastery": { name: "Level 6: the roastery", bpm: 128, duty: 0.25, bass: "bossa", arp: "clave",
+      chords: "Am Am Dm Dm E E Am Am Dm G C F Dm Am E E", drums: ["k.hsh.ksh.hsk.h.", "k.hsh.ksh.hsk.ss"],
+      lead: ["E5:3 D5:3 C5:4 A4:3 C5:3",
+        "E5:3 A5:3 E5:10",
+        "F5:3 E5:3 D5:4 A4:3 D5:3",
+        "F5:3 A5:3 F5:4 D5:6",
+        "E5:3 D5:3 B4:4 G#4:3 B4:3",
+        "D5:3 E5:3 G#5:4 E5:6",
+        "A5:3 G5:3 E5:4 C5:3 E5:3",
+        "A5:6 -:4 E5:3 A5:3",
+        "A5:3 F5:3 D5:4 F5:3 A5:3",
+        "B5:3 G5:3 D5:4 G5:6",
+        "G5:3 E5:3 C5:4 E5:3 G5:3",
+        "A5:3 F5:3 C5:4 F5:6",
+        "F5:2 E5:2 D5:2 F5:2 A5:8",
+        "E5:2 D5:2 C5:2 E5:2 A5:8",
+        "G#5:3 B5:3 G#5:4 E5:3 D5:3",
+        "B4:3 D5:3 E5:4 G#5:6"] },
+    "v2-overruled": { name: "Level 7: the courtroom", bpm: 108, duty: 0.125, bass: "slow", arp: "eighth",
+      chords: "Dm A Dm A Bb F Gm A Dm Gm C F Bb Gm A A", drums: ["k.......s.......", "k.......s...s.s."],
+      lead: ["D5:2 A4:2 F4:2 A4:2 D5:2 E5:1 F5:1 E5:2 D5:2",
+        "C#5:2 A4:2 E4:2 A4:2 C#5:2 D5:1 E5:1 D5:2 C#5:2",
+        "D5:2 F5:2 A5:2 F5:2 D5:2 E5:1 F5:1 G5:2 F5:2",
+        "E5:2 C#5:2 A4:2 C#5:2 E5:8",
+        "F5:2 D5:2 Bb4:2 D5:2 F5:2 G5:1 A5:1 Bb5:2 F5:2",
+        "A5:2 F5:2 C5:2 F5:2 A5:2 G5:1 F5:1 A5:4",
+        "Bb5:2 A5:1 G5:1 D5:2 G5:2 Bb5:4 G5:4",
+        "A5:2 G5:1 E5:1 C#5:2 E5:2 A4:8",
+        "A5:4 F5:2 E5:2 D5:4 A4:4",
+        "Bb4:4 D5:4 G5:8",
+        "G5:4 E5:2 D5:2 C5:4 G4:4",
+        "A4:4 C5:4 F5:8",
+        "F5:4 D5:2 C5:2 Bb4:4 D5:4",
+        "G5:2 F5:1 D5:1 Bb4:4 D5:4 G5:4",
+        "E5:1 C#5:1 A4:1 C#5:1 E5:1 C#5:1 A4:1 C#5:1 G5:1 E5:1 C#5:1 E5:1 A5:4",
+        "A5:2 G5:2 E5:2 C#5:2 A4:8"] },
+    "v2-vault": { name: "Level 8: the vault", bpm: 118, duty: 0.5, bass: "creep", arp: "off", swing: 0.3,
+      chords: "Cm Cm Fm G Cm Cm Ab G Fm Fm Cm Cm Ab Fm G G", drums: ["k..hs..hk..hs..h", "k..hs..hk.k.s.hs"],
+      lead: ["C5:2 -:2 Eb5:1 C5:1 -:2 G4:2 -:2 C5:2 Eb5:2",
+        "F#5:3 F5:1 Eb5:2 C5:2 -:4 G4:2 C5:2",
+        "F5:2 -:2 Ab5:1 F5:1 -:2 C5:2 -:2 F5:2 Ab5:2",
+        "B5:3 Ab5:1 G5:2 D5:2 B4:4 -:4",
+        "C5:2 -:2 Eb5:1 C5:1 -:2 G4:2 -:2 C5:2 Eb5:2",
+        "G5:3 F5:1 Eb5:2 C5:2 -:2 Eb5:2 G5:4",
+        "Ab5:3 G5:1 Eb5:4 C5:4 Eb5:4",
+        "D5:3 F5:1 G5:4 -:2 B4:2 D5:4",
+        "C6:4 -:2 Ab5:2 F5:4 C5:4",
+        "Ab5:2 G5:2 F5:4 C5:8",
+        "G5:4 -:2 Eb5:2 C5:4 G4:4",
+        "Eb5:2 D5:2 C5:4 G4:8",
+        "C5:2 Eb5:2 Ab5:4 G5:2 Eb5:2 C5:4",
+        "F5:2 Ab5:2 C6:4 Ab5:4 F5:4",
+        "G5:2 F#5:2 G5:2 B5:2 D6:4 B5:4",
+        "G5:4 D5:4 B4:8"] },
+    "v2-furnace": { name: "Level 9: the furnace", bpm: 152, duty: 0.5, bass: "drive", arp: "up",
+      chords: "Em Em F Em Em Em F G Am F C G Am F B B", drums: ["k.k.s.k.k.k.s.h.", "k.k.s.k.k.s.ssss"],
+      lead: ["E5:2 E5:1 E5:1 G5:2 E5:2 B4:2 E5:2 F5:2 E5:2",
+        "E5:2 E5:1 E5:1 G5:2 B5:2 A5:2 G5:2 E5:4",
+        "F5:2 F5:1 F5:1 A5:2 F5:2 C5:2 F5:2 A5:4",
+        "G5:2 F5:2 E5:4 B4:8",
+        "E5:2 E5:1 E5:1 G5:2 E5:2 B4:2 E5:2 F5:2 E5:2",
+        "B5:3 A5:3 G5:2 E5:4 G5:4",
+        "A5:3 G5:3 F5:2 C5:4 F5:4",
+        "B5:3 A5:3 G5:2 D5:4 G5:4",
+        "C6:6 B5:2 A5:4 E5:4",
+        "A5:6 G5:2 F5:4 C5:4",
+        "E5:3 G5:3 C6:6 G5:4",
+        "B5:4 D6:4 B5:4 G5:4",
+        "C6:3 B5:3 A5:2 E5:4 A5:4",
+        "C6:3 A5:3 F5:2 A5:4 C6:4",
+        "B5:4 F#5:4 D#5:4 F#5:4",
+        "A5:2 F#5:2 D#5:2 F#5:2 B5:8"] },
+    "v2-blackout": { name: "Level 10: the blackout", bpm: 92, duty: 0.125, bass: "slow", arp: "sparse", echo: [6, 0.07], vol: 0.7,
+      chords: "Am Am F F Dm Dm E E Am F Dm E Am F E E", drums: ["k.......h.......", "k.......h...h..."],
+      lead: ["A4:6 -:2 C5:4 E5:4",
+        "-:4 E5:2 D5:2 C5:8",
+        "C5:6 -:2 A4:8",
+        "-:8 C5:4 F5:4",
+        "F5:6 -:2 D5:8",
+        "-:4 A4:4 D5:4 F5:4",
+        "E5:6 -:2 B4:8",
+        "-:8 G#4:4 B4:4",
+        "E5:8 -:4 C5:4",
+        "A5:6 F5:2 C5:8",
+        "D5:6 F5:2 A5:8",
+        "G#5:6 E5:2 B4:8",
+        "C5:4 B4:4 A4:8",
+        "A4:4 C5:4 F5:8",
+        "E5:4 G#4:4 B4:8",
+        "E5:12 -:4"] },
+    "v2-sandbox": { name: "Level 11: the sandbox", bpm: 160, duty: 0.25, bass: "gallop", arp: "up",
+      chords: "Dm Bb C Dm Dm Bb C A Gm C F Bb Gm Dm A A", drums: ["k.h.s.h.k.k.s.h.", "k.k.s.h.k.s.s.ss"],
+      lead: ["D5:3 A4:3 D5:2 F5:3 E5:3 D5:2",
+        "F5:3 D5:3 Bb4:2 D5:4 F5:4",
+        "G5:3 E5:3 C5:2 E5:4 G5:4",
+        "A5:6 F5:2 D5:8",
+        "D5:3 A4:3 D5:2 F5:3 G5:3 A5:2",
+        "Bb5:3 A5:3 F5:2 D5:4 F5:4",
+        "G5:3 C6:3 G5:2 E5:4 C5:4",
+        "E5:4 A5:4 C#6:8",
+        "D6:6 Bb5:2 G5:4 Bb5:4",
+        "C6:6 G5:2 E5:4 G5:4",
+        "A5:6 F5:2 C5:4 F5:4",
+        "D5:4 F5:4 Bb5:8",
+        "Bb5:3 A5:3 G5:2 D5:4 G5:4",
+        "A5:3 G5:3 F5:2 D5:4 F5:4",
+        "E5:1 A5:1 C#6:1 A5:1 E5:1 A5:1 C#6:1 A5:1 E6:4 C#6:4",
+        "A5:4 G5:2 E5:2 C#5:4 E5:4"] },
+    "approach": { name: "Walking up to a boss", bpm: 100, duty: 0.25, bass: "pulse", arp: "none",
+      chords: "Cm Cm Db Cm", drums: ["k.......k.......", "k...k...k.k.kkkk"], lead: ["-:16", "-:16", "-:16", "-:16"] },
+    "boss1": { name: "Boss: levels 1, 4, 7, 10", bpm: 168, duty: 0.5, bass: "drive", arp: "chug", heavy: true, vol: 0.85,
+      chords: "Cm Cm Ab G Cm Cm Ab G Fm Cm Db G Fm Cm Db G", drums: ["k.k.s.h.k.k.s.h.", "k.k.s.h.k.s.ssss"],
+      lead: ["C5:1 C5:1 -:1 C5:1 Eb5:2 C5:2 F#5:2 F5:2 Eb5:2 C5:2",
+        "C5:1 C5:1 -:1 C5:1 Eb5:2 C5:2 Bb4:2 B4:2 C5:4",
+        "C5:1 C5:1 -:1 C5:1 Eb5:2 Ab5:2 G5:2 Eb5:2 C5:4",
+        "B4:2 D5:2 F5:2 Ab5:2 G5:4 F5:2 D5:2",
+        "C5:1 C5:1 -:1 C5:1 Eb5:2 C5:2 F#5:2 F5:2 Eb5:2 C5:2",
+        "C5:1 C5:1 -:1 C5:1 Eb5:2 C5:2 G5:2 F#5:2 G5:4",
+        "Ab5:3 G5:3 Eb5:2 C5:4 Eb5:4",
+        "D5:2 F5:2 G5:2 B5:2 D6:8",
+        "C6:4 Ab5:4 F5:4 Ab5:4",
+        "G5:4 Eb5:4 C5:8",
+        "F5:4 Ab5:4 Db6:4 C6:2 Bb5:2",
+        "B5:4 G5:4 D5:4 F5:4",
+        "Ab5:2 G5:2 F5:2 Ab5:2 C6:8",
+        "G5:2 F5:2 Eb5:2 G5:2 C6:8",
+        "F5:1 Ab5:1 Db6:1 Ab5:1 F5:1 Ab5:1 Db6:1 Ab5:1 F5:1 Ab5:1 Db6:1 Ab5:1 F5:1 Ab5:1 Db6:1 Ab5:1",
+        "G5:1 B5:1 D6:1 B5:1 G5:1 B5:1 D6:1 B5:1 G5:1 B5:1 D6:1 B5:1 G5:4"] },
+    "boss2": { name: "Boss: levels 2, 5, 8", bpm: 160, duty: 0.25, bass: "gallop", arp: "chug", heavy: true, vol: 0.85,
+      chords: "Am Am Bb Am Am Am Bb E Dm Am Dm Am F G E E", drums: ["k.h.s.hkk.h.s.h.", "k.h.s.hkk.s.ssss"],
+      lead: ["A4:2 A5:2 G#5:2 A5:2 E5:4 C5:4",
+        "A4:2 A5:2 G#5:2 A5:2 C6:4 A5:4",
+        "Bb5:3 A5:3 F5:2 D5:4 F5:4",
+        "E5:2 D#5:2 E5:4 A4:8",
+        "A4:2 A5:2 G#5:2 A5:2 E5:4 C5:4",
+        "C6:2 B5:2 A5:4 E5:4 A5:4",
+        "Bb5:2 F5:2 D5:2 F5:2 Bb5:8",
+        "B5:3 G#5:3 E5:2 B4:4 E5:4",
+        "F5:2 D5:2 A5:4 F5:4 D5:4",
+        "E5:2 C5:2 A5:4 E5:8",
+        "D6:3 A5:3 F5:2 D5:4 A5:4",
+        "C6:3 A5:3 E5:2 C5:8",
+        "A5:4 C6:4 F5:4 A5:4",
+        "B5:4 D6:4 G5:4 B5:4",
+        "E6:2 B5:2 G#5:2 B5:2 E6:4 D6:4",
+        "B5:2 G#5:2 E5:2 G#5:2 B5:8"] },
+    "boss3": { name: "Boss: levels 3, 6, 9", bpm: 172, duty: 0.125, bass: "drive", arp: "chug", heavy: true, vol: 0.85,
+      chords: "Bm Bm G F# Bm Bm G F# Em Bm Em F# G A F# F#", drums: ["k.k.k.s.k.k.k.s.", "k.k.k.s.k.s.ssss"],
+      lead: ["B4:1 B4:1 D5:2 B4:1 B4:1 F5:2 E5:2 D5:2 B4:2 D5:2",
+        "B4:1 B4:1 D5:2 F#5:4 E5:2 D5:2 B4:4",
+        "G5:3 D5:3 B4:2 D5:4 G5:4",
+        "F#5:3 C#5:3 A#4:2 C#5:4 F#5:4",
+        "B4:1 B4:1 D5:2 B4:1 B4:1 F5:2 E5:2 D5:2 B4:2 D5:2",
+        "B5:2 A5:2 F#5:4 D5:4 F#5:4",
+        "B5:3 G5:3 D5:2 G5:4 B5:4",
+        "A#5:6 F#5:2 C#5:8",
+        "E5:2 G5:2 B5:4 G5:4 E5:4",
+        "D5:2 F#5:2 B5:4 F#5:8",
+        "G5:2 B5:2 E6:4 B5:4 G5:4",
+        "F#5:2 A#5:2 C#6:4 A#5:4 F#5:4",
+        "D6:6 B5:2 G5:4 B5:4",
+        "E6:6 C#6:2 A5:4 C#6:4",
+        "C#6:1 A#5:1 F#5:1 A#5:1 C#6:1 A#5:1 F#5:1 A#5:1 C#6:1 A#5:1 F#5:1 A#5:1 C#6:1 A#5:1 F#5:1 A#5:1",
+        "E5:2 F#5:2 A#5:4 C#6:8"] },
+    "final": { name: "Last boss", bpm: 176, duty: 0.5, bass: "drive", arp: "chug", heavy: true, vol: 0.85,
+      chords: "Em C D B Em C D B C D G Em Am Em B B", drums: ["k.k.s.k.k.k.s.h.", "k.k.s.k.k.s.ssss"],
+      lead: ["E5:3 B4:3 E5:2 G5:2 F#5:2 E5:2 B4:2",
+        "C5:2 E5:2 G5:4 E5:4 C5:4",
+        "D5:2 F#5:2 A5:4 F#5:4 D5:4",
+        "D#5:2 F#5:2 B5:4 A5:4 F#5:4",
+        "E6:3 B5:3 G5:2 E5:4 G5:4",
+        "E6:3 C6:3 G5:2 E5:4 G5:4",
+        "D6:3 A5:3 F#5:2 D5:4 F#5:4",
+        "B5:4 F#5:4 D#5:8",
+        "G5:6 E5:2 C6:8",
+        "A5:6 F#5:2 D6:8",
+        "B5:4 D6:4 G5:4 D6:4",
+        "E6:6 B5:2 G5:8",
+        "C6:3 B5:3 A5:2 E5:4 A5:4",
+        "B5:3 A5:3 G5:2 E5:4 G5:4",
+        "D#5:1 F#5:1 B5:1 F#5:1 D#5:1 F#5:1 B5:1 F#5:1 D#6:4 B5:4",
+        "A5:4 F#5:4 D#5:4 F#5:4"] },
+    "ending": { name: "The ending", bpm: 118, duty: 0.25, bass: "slow", arp: "eighth",
+      chords: "C G Am F C G F G F G Em Am Dm G C C", drums: ["k...s...k.k.s...", "k...s...k.k.s.ss"],
+      lead: ["E5:4 G5:4 C6:6 B5:2",
+        "B5:4 G5:4 D5:8",
+        "C6:4 A5:4 E5:6 G5:2",
+        "A5:4 F5:4 C5:8",
+        "E5:4 G5:4 C6:4 E6:4",
+        "D6:6 B5:2 G5:8",
+        "A5:3 G5:3 F5:2 A5:4 C6:4",
+        "B5:4 D6:4 G5:8",
+        "A5:6 C6:2 F5:8",
+        "B5:6 D6:2 G5:8",
+        "G5:4 B5:4 E6:4 B5:4",
+        "C6:4 A5:4 E5:8",
+        "F5:4 A5:4 D6:4 A5:4",
+        "G5:4 B5:4 D6:4 B5:4",
+        "C6:6 G5:2 E5:4 G5:4",
+        "C6:12 -:4"] },
+  };
+  /* bass steps: semitones above the root, null is silence; f is the chord's fifth, o the octave */
+  const BASS = { gallop: "0.000.o00.000.f.", walk: "0..00.o.0..0f.o.", drive: "00o000o000o0f0o0", funk: "0..0..o.0.0..fo.", oompah: "0...f...0...f...", bossa: "0..f..o.0..f..o.", creep: "0...f...o...f.0.", slow: "0.....0.f.....o.", pulse: "00..00..00..00.." };
+  /* chord channel: which steps sound, and for how many steps */
+  const ARP = { up: ["xxxxxxxxxxxxxxxx", 0.8], eighth: ["x.x.x.x.x.x.x.x.", 1.6], off: ["..x...x...x...x.", 1.2, true], clave: ["x..x..x...x..x..", 1.4, true], sparse: ["x...x...x...x...", 2.5], chug: ["x.xxx.xxx.xxx.xx", 0.7], none: ["................", 1] };
+  for (const k in S) { const s = S[k]; s.chords = s.chords.split(" ");
+    if (s.chords.length !== s.lead.length) throw Error(k + ": chords and lead differ in length");
+    s.lead = s.lead.map((b, i) => { let at = 0; const out = b.split(" ").map((t) => { const [n, l] = t.split(":"), o = { at, len: +l, m: n === "-" ? null : midi(n) }; at += +l; return o; }); if (at !== 16) throw Error(k + " bar " + (i + 1) + " has " + at + " steps"); return out; }); }
+  const chord = (c) => { const minor = c.endsWith("m"), r = midi((minor ? c.slice(0, -1) : c) + "4"); return [r, r + (minor ? 3 : 4), r + 7]; };
+
+  const kits = new WeakMap();
+  function kit(ac) {
+    let k = kits.get(ac); if (k) return k;
+    const pulse = (d) => { const n = 40, re = new Float32Array(n), im = new Float32Array(n); for (let i = 1; i < n; i++) { re[i] = Math.sin(2 * Math.PI * i * d) / (i * Math.PI); im[i] = (1 - Math.cos(2 * Math.PI * i * d)) / (i * Math.PI); } return ac.createPeriodicWave(re, im); };
+    const hold = (n) => { const b = ac.createBuffer(1, ac.sampleRate / 2, ac.sampleRate), d = b.getChannelData(0); let v = 0; for (let i = 0; i < d.length; i++) { if (i % n === 0) v = Math.random() < 0.5 ? -1 : 1; d[i] = v; } return b; };
+    kits.set(ac, k = { 0.125: pulse(0.125), 0.25: pulse(0.25), 0.5: pulse(0.5), hat: hold(1), snare: hold(5), kick: hold(40) }); return k;
+  }
+  function note(ac, out, wave, m, at, dur, vol, o = {}) {
+    const v = ac.createGain(), s = ac.createOscillator(); if (typeof wave === "string") s.type = wave; else s.setPeriodicWave(wave);
+    s.frequency.setValueAtTime(hz(m), at);
+    if (o.vib && dur > 0.3) for (let t = 0.2; t < dur; t += 0.04) s.frequency.setValueAtTime(hz(m + 0.18 * Math.sin((t - 0.2) * 38)), at + t);
+    v.gain.setValueAtTime(vol, at);
+    if (!o.flat) for (let i = 1; i < 6; i++) v.gain.setValueAtTime(vol * (1 - i * 0.12), at + i * 0.035);   // volume falls in steps, as on the old chips
+    v.gain.setValueAtTime(vol * (o.flat ? 1 : 0.4), at + dur * 0.9); v.gain.linearRampToValueAtTime(0, at + dur);
+    s.connect(v); v.connect(out); s.start(at); s.stop(at + dur + 0.01);
+  }
+  function drum(ac, out, k, kind, at) {
+    const [dur, vol] = { k: [0.09, 0.2], s: [0.12, 0.2], h: [0.035, 0.07] }[kind], n = ac.createBufferSource(), v = ac.createGain();
+    n.buffer = k[{ k: "kick", s: "snare", h: "hat" }[kind]]; v.gain.setValueAtTime(vol, at); v.gain.exponentialRampToValueAtTime(0.001, at + dur); n.connect(v); v.connect(out); n.start(at); n.stop(at + dur);
+    if (kind === "k") { const o = ac.createOscillator(), g = ac.createGain(); o.type = "triangle"; o.frequency.setValueAtTime(190, at); o.frequency.exponentialRampToValueAtTime(45, at + 0.1); g.gain.setValueAtTime(0.4, at); g.gain.linearRampToValueAtTime(0, at + 0.11); o.connect(g); g.connect(out); o.start(at); o.stop(at + 0.12); }
+  }
+  function bar(ac, out, s, i, t0, rate = 1) {
+    const k = kit(ac), st = 15 / s.bpm / rate, ch = chord(s.chords[i]), n = s.lead.length, B = BASS[s.bass], D = s.drums[i % 4 === 3 ? 1 : 0], [gap, loud] = s.echo || [3, 0.045], [A, hold, stab] = ARP[s.arp];
+    const at = (j) => t0 + (j + (j % 2 ? s.swing || 0 : 0)) * st;
+    for (const l of s.lead[i]) if (l.m != null) {
+      note(ac, out, k[s.duty], l.m, at(l.at), l.len * st * 0.94, 0.2, { vib: true });
+      note(ac, out, k[s.duty], l.m, at(l.at + gap), Math.min(l.len, 4) * st * 0.9, loud);   // quiet echo
+      if (s.heavy) note(ac, out, k[0.5], l.m - 12.07, at(l.at), l.len * st * 0.94, 0.11);   // boss songs: the tune again, an octave down and slightly sour
+    }
+    const up = i >= n / 2 ? [0, 1, 2, 1] : [0, 2, 1, 2]; let c = 0;
+    for (let j = 0; j < 16; j++) {
+      if (A[j] === "x") { if (s.heavy) for (const m of [ch[0] - 12, ch[2] - 12]) note(ac, out, k[0.125], m, at(j), st * hold, j % 4 ? 0.07 : 0.11); else if (stab) for (const m of ch) note(ac, out, k[0.25], m, at(j), st * hold, 0.04); else { note(ac, out, k[0.25], ch[up[c % 4]], at(j), st * hold, c % 4 ? 0.055 : 0.08); c++; } }
+      const b = B[j]; if (b !== ".") note(ac, out, "triangle", ch[0] - 24 + (b === "o" ? 12 : b === "f" ? 7 : 0), at(j), st * (B[(j + 1) % 16] === "." ? 1.7 : 0.85), 0.34, { flat: true });
+      if (b !== "." && s.heavy) note(ac, out, k[0.5], ch[0] - 24 + (b === "o" ? 12 : b === "f" ? 7 : 0), at(j), st * 0.8, 0.09);
+      if (D[j] !== ".") drum(ac, out, k, D[j], at(j));
+    }
+    return 16 * st;
+  }
+  /* the way into a boss song: a beat of silence under the boss jingle, then a drum roll that swells. Returns its length */
+  function intro(ac, out, t0) {
+    const k = kit(ac); for (let i = 0; i < 12; i++) { const v = ac.createGain(); v.gain.value = 0.25 + i * 0.09; v.connect(out); drum(ac, v, k, i % 3 ? "s" : "k", t0 + 0.85 + i * 0.07); }
+    return 1.69;
+  }
+  /* one song at a time; leaving a song and coming back picks it up at the bar where it stopped */
+  let now = null; const place = {};
+  const M = (E.music = { songs: S, bar, on: true, rate: 1,
+    play(id, vol) {
+      const ac = E.audio.ac; if (!ac) return;
+      if (now && now.id === id) { if (now.vol !== vol) { now.vol = vol; now.g.gain.setTargetAtTime(vol * (S[id].vol || 1), ac.currentTime, 0.05); } return; }
+      M.stop(); const s = S[id], g = ac.createGain(); g.gain.value = vol * (s.vol || 1); g.connect(ac.destination);
+      const me = now = { id, ac, g, vol, i: place[id] || 0, t: ac.currentTime + 0.1 };
+      const fill = () => { while (me.t < ac.currentTime + 0.5) { if (me.t < ac.currentTime) me.t = ac.currentTime + 0.05; place[id] = me.i; me.t += bar(ac, g, s, me.i, me.t, M.rate); me.i = (me.i + 1) % s.lead.length; } };
+      if (s.heavy && !me.i) me.t += intro(ac, g, me.t);
+      fill(); me.timer = setInterval(fill, 80);
+    },
+    stop() { if (!now) return; const { ac, g, timer } = now; clearInterval(timer); g.gain.setTargetAtTime(0, ac.currentTime, 0.04); setTimeout(() => g.disconnect(), 400); now = null; },
+    get id() { return now && now.id; },
+    flip() { M.on = !M.on; try { localStorage.setItem("patch2027.music", M.on ? "1" : "0"); } catch (e) {} },
+    /* once a frame: which song belongs to what is on screen */
+    update() {
+      const W = E.world, a = E.audio; if (!a.ac || !W.stage) return;
+      if (!M.on || a.muted || a.ac.state !== "running" || document.hidden) return M.stop();
+      const n = E.ORDER.indexOf(W.id), fight = W.bossFight(), boss = fight && W.foes.find((e) => e.def.boss && !e.dead && !e.fake); let id = W.id;
+      if (window.G && G.attract) id = "title";
+      else if (W.phase === "lost" || W.phase === "clear") return M.stop();                 // their own jingles play here
+      else if (W.phase === "end") id = "ending";
+      else if (fight) id = n === E.ORDER.length - 1 ? "final" : "boss" + (n % 3 + 1);
+      else if (W.section && W.section.boss && W.phase === "play") id = "approach";           // the level's tune dies on the way to the gate
+      if (!S[id]) return M.stop();
+      if (M.last !== id) { if (S[id].heavy || id === "approach" || id === "ending") place[id] = 0; M.last = id; }
+      M.rate = boss && boss.hp < boss.max * 0.25 ? 1.1 : 1;                                 // faster when the boss is nearly done
+      M.play(id, E.paused ? 0.12 : VOL);
+    } });
+  const VOL = 0.36;                                          // under the fight sounds
+  try { M.on = localStorage.getItem("patch2027.music") !== "0"; } catch (e) {}
+  document.addEventListener("visibilitychange", () => { if (document.hidden) M.stop(); });
+})();
+
+;
+/* engine/pause.js */
+/* Pause menu: go on, change the difficulty, switch the music, or hand each host to a person or the computer. A host given to the computer here stays the
+   computer's (h.auto) until someone gives it back, so a key pressed by mistake cannot grab it again. */
+(function () {
+  const W = E.world, X = 50, TOP = 50, ROOM = 102;
+  /* a row for each thing there is to change; a host's power is there once they own two */
+  const rows = () => ["go", "h0", "h1", ...W.hosts.filter((h) => !h.cpu && E.up.owned(h).length > 1).map((h) => "p" + h.i), "diff", "music"];
+  const pitch = () => Math.min(20, Math.floor(ROOM / rows().length));
+  let row = 0;
+  /* on a touch screen one person plays, so taking one host hands the other to the computer */
+  function choose(i, person) {
+    const h = W.hosts[i];
+    if (h.cpu !== person) return;                             // already so
+    E.hosts.toggle(i); h.auto = !person; h.joined = person;
+    if (!E.touch || !person) return;
+    const was = E.touchHost || 0; E.touchHost = i;
+    if (was !== i && !W.hosts[was].cpu) { choose(was, false); W.hosts[was].auto = false; }   // free for a gamepad to take
+  }
+  const P = (E.pause = {
+    choose, flip: (i) => choose(i, W.hosts[i].cpu),
+    set(on) { E.paused = on; row = 0; W.hosts.forEach((h) => { if (on) h.joined = false; }); if (!on && P.left) P.left(); },
+    act(n, by = 1) {
+      const k = rows()[n];
+      if (k === "go") P.set(false); else if (k === "diff") E.diff.step(by); else if (k === "music") E.music.flip();
+      else if (k[0] === "p") E.up.swap(W.hosts[+k[1]], by); else if (k) P.flip(+k[1]);
+    },
+    key(code) {
+      const is = (...ks) => W.hosts.some((h) => ks.some((k) => h.keys[k] === code)), all = rows().length;
+      row = Math.min(row, all - 1);
+      if (is("u")) row = (row + all - 1) % all;
+      else if (is("d")) row = (row + 1) % all;
+      else if (is("l", "r")) { if (row) P.act(row, is("l") ? -1 : 1); }
+      else if (code === "Enter" || is("punch", "kick", "jump")) P.act(row);
+    },
+    /* a click or tap, in canvas pixels */
+    tap(x, y) { const n = Math.floor((y - TOP) / pitch()); if (x >= X && x < 320 - X && y >= TOP && n < rows().length) { row = n; P.act(n); } },
+    draw() {
+      const w = 320 - X * 2; E.R(0, 0, 320, 180, "rgba(5,7,13,.6)");
+      E.R(X - 6, 32, w + 12, 132, E.CY); E.R(X - 5, 33, w + 10, 130, "#0A0F1C"); E.ctext("PAUSED", 160, 37, E.LIME, 2);
+      const list = rows(), step = pitch(), rh = step - 1;
+      list.forEach((k, n) => {
+        const y = TOP + n * step, ty = y + ((rh - 9) >> 1), on = n === row && !E.touch, h = W.hosts[+k[1]];
+        const pair = (a, ac, b, bc) => { E.text(a, X + 8, ty, ac, 2); E.text(b, 320 - X - 8 - E.textW(b, 2), ty, bc, 2); };
+        E.R(X, y, w, rh, on ? E.GOLD : "#2A3A5C"); E.R(X + 1, y + 1, w - 2, rh - 2, on ? "#26304C" : "#121A2C");
+        if (k === "go") E.ctext("CONTINUE", 160, ty, E.WHITE, 2);
+        else if (k === "diff") pair("DIFFICULTY", E.CY, E.diff.now.name, E.diff.now.col);
+        else if (k === "music") pair("MUSIC", E.CY, E.music.on ? "ON" : "OFF", E.music.on ? E.WHITE : E.DIM);
+        else if (k[0] === "p") pair(h.name + " POWER", h.col, E.up.name(h), E.up.INFO[h.pw][1]);
+        else { pair(h.name, h.col, h.cpu ? "COMPUTER" : "PLAYER", h.cpu ? E.DIM : E.WHITE); if (!E.touch) E.text(h.hint, X + 48, ty + 3, E.WHITE); }
+      });
+      E.ctext(E.touch ? "TAP A LINE TO CHANGE IT" : "UP / DOWN TO MOVE   ENTER TO SWITCH", 160, 154, E.WHITE);
+    },
+  });
 })();
 
 ;
@@ -1617,7 +2402,9 @@
 /* Boot, input, game loop, test hook (window.G) and the headless CPU-vs-CPU run (?sim=1). */
 (function () {
   const W = E.world, q = new URLSearchParams(location.search);
-  const screen = document.getElementById("c"); E.g = screen.getContext("2d"); E.g.imageSmoothingEnabled = false;
+  const screen = document.getElementById("c"); E.g = screen.getContext("2d");
+  // everything is drawn in 320x180 units; the canvas holds SS real pixels per unit so letters can be finer than the art
+  screen.width = 320 * E.SS; screen.height = 180 * E.SS; E.g.scale(E.SS, E.SS); E.g.imageSmoothingEnabled = false;
   if (q.has("seed")) { let s = +q.get("seed") || 1; Math.random = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646; }
 
   const G = (window.G = {
@@ -1640,40 +2427,42 @@
   W.load = (id) => {                                          // remember the furthest level a person has reached
     load0(id); const i = E.ORDER.indexOf(id);
     if (G.attract || !W.hosts.some((h) => !h.cpu)) return;
-    try { if (i > saved()) localStorage.setItem(SAVE, i); localStorage.setItem(RUN, JSON.stringify(Object.assign(runs(), { [i]: W.stats }))); } catch (e) {}
+    try { E.up.save(i); if (i > saved()) localStorage.setItem(SAVE, i); localStorage.setItem(RUN, JSON.stringify(Object.assign(runs(), { [i]: W.stats }))); } catch (e) {}
   };
   function start() {
     G.attract = false; E.paused = false; E.hosts.held.clear();
     setStats(pick ? runs()[pick] : null);
-    W.hosts.forEach((h) => { h.cpu = true; h.ai = { wait: 0.4, react: 0, stuck: 0 }; });
+    E.touchHost = 0; W.hosts.forEach((h) => { h.cpu = true; h.auto = false; h.ai = { wait: 0.4, react: 0, stuck: 0 }; });
+    if (pick) E.up.restore(pick); else E.up.clear();
     W.load(E.ORDER[pick]);
   }
   /* after the ending: back to the title screen, or round again when only the computer is playing */
   G.finish = () => {
     const people = W.hosts.some((h) => !h.cpu);
-    setStats(null); E.hosts.held.clear();
-    if (people) { G.attract = true; pick = 0; W.hosts.forEach((h) => { h.cpu = true; h.ai = { wait: 0.4, react: 0, stuck: 0 }; }); }
+    setStats(null); E.hosts.held.clear(); E.up.clear();
+    if (people) { G.attract = true; pick = 0; E.touchHost = 0; W.hosts.forEach((h) => { h.cpu = true; h.auto = false; h.ai = { wait: 0.4, react: 0, stuck: 0 }; }); }
     W.load(E.ORDER[0]);
   };
   function title() {
     E.R(0, 0, 320, 180, "rgba(5,7,13,.45)"); E.R(0, 22, 320, 66, "rgba(5,7,13,.8)"); E.R(0, 122, 320, 58, "rgba(5,7,13,.86)");
     E.ctext("LAST SPRINT TODAY PRESENTS", 160, 28, E.WHITE);
-    E.text("PATCH", 28, 39, E.LIME, 6); E.text("2027", 202, 39, E.PINK, 6);
+    E.text("PATCH", 28, 39, E.LIME, 6); E.text("2027", 199, 39, E.PINK, 6);
     E.R(28, 73, 264, 1, E.CY); E.ctext("2026 BROKE EVERYTHING. FIX IT BEFORE MIDNIGHT", 160, 78, E.GOLD);
     if (E.touch) { touchTitle(); return; }
-    if (Math.floor(performance.now() / 500) % 2 === 0) E.ctext("PRESS ENTER", 160, 98, E.WHITE, 2);
-    if (saved()) E.ctext("UP / DOWN: LEVEL " + (pick + 1) + " " + (window.STAGES[E.ORDER[pick]].title || "").replace(/^\d+ /, ""), 160, 113, E.CY);
+    if (Math.floor(performance.now() / 500) % 2 === 0) E.ctext("PRESS ENTER", 160, 92, E.WHITE, 2);
+    const D = E.diff.now, line = "LEFT / RIGHT: DIFFICULTY ", x = 160 - E.textW(line + D.name) / 2; E.text(line, x, 113, E.WHITE); E.text(D.name, x + E.textW(line) + 1, 113, D.col);
+    if (saved()) E.ctext("UP / DOWN: LEVEL " + (pick + 1) + " " + (window.STAGES[E.ORDER[pick]].title || "").replace(/^\d+ /, ""), 160, 105, E.CY);
     const rows = [["", "MOVE", "PUNCH", "KICK", "JUMP", "POWER"], ["RUI", "WASD", "F", "G", "H", "R"], ["JOÃO", "ARROWS", "K  OR ,", "L  OR .", jumpKey + "  OR /", "O"], ["GAMEPAD", "STICK", "X", "Y", "A", "B"]];
     rows.forEach((r, j) => r.forEach((s, i) => E.text(s, [14, 62, 112, 162, 212, 268][i], 128 + j * 10, j === 0 ? E.DIM : i ? E.WHITE : [0, E.LIME, E.PINK, E.CY][j])));
-    E.ctext("SPACE: PAUSE   M: SOUND   TWO PLAYERS, OR THE COMPUTER JOINS YOU", 160, 171, E.DIM);
+    E.ctext("TAP LEFT OR RIGHT TWICE: DASH    SPACE: PAUSE    M: SOUND", 160, 171, E.DIM);
   }
 
   function touchTitle() {                                     // big letters: scale 1 is too small for this on a phone
-    if (Math.floor(performance.now() / 500) % 2 === 0) E.ctext("TAP TO START", 160, saved() ? 93 : 100, E.WHITE, 2);
-    if (saved()) E.ctext("LEVEL " + (pick + 1) + " " + (window.STAGES[E.ORDER[pick]].title || "").replace(/^\d+ /, ""), 160, 108, E.CY, 2);
-    E.ctext("STICK MOVES. FLICK UP/DOWN TO DODGE", 160, 128, E.WHITE, 2);
-    E.ctext("BUTTONS: PUNCH, KICK, JUMP, POWER", 160, 144, E.WHITE, 2);
-    E.ctext("YOU ARE RUI. THE COMPUTER PLAYS JOÃO", 160, 163, E.LIME, 2);
+    if (Math.floor(performance.now() / 500) % 2 === 0) E.ctext("TAP TO START", 160, saved() ? 91 : 98, E.WHITE, 2);
+    if (saved()) E.ctext("LEVEL " + (pick + 1) + " " + (window.STAGES[E.ORDER[pick]].title || "").replace(/^\d+ /, ""), 160, 106, E.CY, 2);
+    E.ctext("STICK MOVES. FLICK UP/DOWN TO DODGE", 160, 125, E.WHITE, 2);
+    E.ctext("BUTTONS: PUNCH, KICK, JUMP, POWER", 160, 139, E.WHITE, 2);
+    E.R(70, 154, 180, 22, E.diff.now.col); E.R(71, 155, 178, 20, "#121A2C"); E.ctext("DIFFICULTY: " + E.diff.now.name, 160, 160, E.diff.now.col, 2);
   }
 
   /* second set of João keys, next to the arrows and clear of Rui's hands */
@@ -1683,29 +2472,31 @@
   function press(code) {
     if (G.attract && code !== "KeyM") {
       const up = W.hosts.some((h) => h.keys.u === code), down = W.hosts.some((h) => h.keys.d === code), top = saved();
+      if (W.hosts.some((h) => h.keys.l === code || h.keys.r === code)) { E.diff.step(W.hosts.some((h) => h.keys.l === code) ? -1 : 1); return; }
       if (top && (up || down)) { pick = (pick + (up ? 1 : top)) % (top + 1); return; }
       const who = code === "Enter" || code === "Space" ? 0 : W.hosts.findIndex((h) => Object.values(h.keys).includes(code));
       if (who >= 0) { start(); E.hosts.toggle(who); if (code !== "Enter" && code !== "Space") E.hosts.held.add(code); }   // whoever pressed is playing
       return; }
-    if (code === "Space") { E.paused = !E.paused; return; }
+    if (E.up.on && code !== "KeyM") { E.up.key(code); return; }
+    if (code === "Space" || code === "KeyP" || code === "Escape") { E.pause.set(!E.paused); return; }
+    if (E.paused && code !== "KeyM" && !code.startsWith("Digit")) { E.pause.key(code); return; }
     if (E.story.card && !E.paused) {                        // story card up: join in, or skip it; nothing else acts
-      W.hosts.forEach((h, i) => { if (h.cpu && Object.values(h.keys).includes(code)) E.hosts.toggle(i); });
+      W.hosts.forEach((h, i) => { if (h.cpu && !h.auto && Object.values(h.keys).includes(code)) E.hosts.toggle(i); });
       if (code === "Enter" || W.hosts.some((h) => code === h.keys.punch || code === h.keys.kick)) E.story.skip();
       return;
     }
     // a host is the computer's until someone presses one of its keys
-    if (!E.paused) W.hosts.forEach((h, i) => { if (h.cpu && Object.values(h.keys).includes(code)) E.hosts.toggle(i); });
+    if (!E.paused) W.hosts.forEach((h, i) => { if (h.cpu && !h.auto && Object.values(h.keys).includes(code)) E.hosts.toggle(i); });
     if (code === "KeyM") E.audio.muted = !E.audio.muted;
-    if (code === "KeyP") E.paused = !E.paused;
-    if (code === "Digit1") E.hosts.toggle(0);
-    if (code === "Digit2") E.hosts.toggle(1);
+    if (code === "Digit1") E.pause.flip(0);
+    if (code === "Digit2") E.pause.flip(1);
     E.hosts.held.add(code);
     if (code === "Enter") W.confirm();
     if (!E.paused) E.hosts.key(code);
   }
   /* what touch.js needs: its buttons act as keys, and it shows or hides them by mode */
   G.input = { press(code) { E.audio.wake(); press(canon(code)); }, release(code) { E.hosts.held.delete(canon(code)); } };
-  G.mode = () => G.attract ? "title" : E.paused ? "pause" : E.story.card ? "story" : ["lost", "clear", "end"].includes(W.phase) ? "card" : "play";
+  G.mode = () => G.attract ? "title" : E.paused ? "pause" : E.up.on ? "card" : E.story.card ? "story" : ["lost", "clear", "end"].includes(W.phase) ? "card" : "play";
   G.levels = () => ({ pick, top: saved() });
   addEventListener("keydown", (e) => {
     if (e.code.startsWith("Arrow") || e.code === "Space" || e.code === "Slash") e.preventDefault();
@@ -1724,27 +2515,34 @@
       const now = { l: ax < -0.4 || b(14), r: ax > 0.4 || b(15), u: ay < -0.45 || b(12), d: ay > 0.45 || b(13), punch: b(2), kick: b(3), jump: b(0), power: b(1), side: b(4) || b(5), start: b(9) };
       const fresh = Object.keys(now).filter((k) => now[k] && !was.on[k]);
       if (fresh.length && was.who < 0 && !G.attract) {
-        const taken = Object.values(pads).map((q) => q.who); was.who = W.hosts.findIndex((h, i) => h.cpu && !taken.includes(i));
+        const taken = Object.values(pads).map((q) => q.who); const free = (h, i) => h.cpu && !taken.includes(i); was.who = W.hosts.findIndex((h, i) => free(h, i) && !h.auto); if (was.who < 0) was.who = W.hosts.findIndex(free);
       }
       if (G.attract) {
-        if (fresh.includes("u") || fresh.includes("d")) press(W.hosts[0].keys[fresh.includes("u") ? "u" : "d"]);
+        if (fresh.includes("l") || fresh.includes("r")) E.diff.step(fresh.includes("l") ? -1 : 1);
+        else if (fresh.includes("u") || fresh.includes("d")) press(W.hosts[0].keys[fresh.includes("u") ? "u" : "d"]);
         else if (["start", "jump", "punch", "kick", "power"].some((k) => fresh.includes(k))) { const taken = Object.values(pads).some((q) => q !== was && q.who === 0); was.who = taken ? 1 : 0; press("Enter"); if (taken) { E.hosts.toggle(0); E.hosts.toggle(1); } }
       } else if (was.who >= 0) {
         const h = W.hosts[was.who];
         for (const k in h.keys) { if (now[k] && !was.on[k]) press(h.keys[k]); else if (!now[k] && was.on[k]) E.hosts.held.delete(h.keys[k]); }
-        if (now.side && (fresh.includes("side") || fresh.includes("u") || fresh.includes("d")) && (now.u || now.d) && !E.paused) E.hosts.dodge(h, now.u ? -1 : 1);
+        if (now.side && (fresh.includes("side") || fresh.includes("u") || fresh.includes("d")) && (now.u || now.d) && !E.paused && !h.cpu) E.hosts.dodge(h, now.u ? -1 : 1);
         if (fresh.includes("start")) press(["lost", "clear", "end"].includes(W.phase) ? "Enter" : "Space");
       }
       was.on = now;
     }
   }
+  /* leaving the pause menu: a pad whose host went to the computer follows its player to the host they just took */
+  E.pause.left = () => { E.hosts.held.clear(); const all = Object.values(pads); for (const p of all) if (p.who >= 0 && W.hosts[p.who].cpu && W.hosts[1 - p.who].joined && !all.some((o) => o.who === 1 - p.who)) p.who = 1 - p.who; };
   addEventListener("blur", () => E.hosts.held.clear());
   /* touch: one finger down and up on the canvas is one action, and only if the screen it went down on is still showing */
   const downOn = new Map(); let cardPhase = "", cardT = 0;
-  function tap() {
+  const at = (ev) => { const b = screen.getBoundingClientRect(); return [((ev.clientX - b.left) / b.width) * 320, ((ev.clientY - b.top) / b.height) * 180]; };
+  /* the difficulty line on the title is a button; anywhere else starts the game */
+  function titleTap(ev) { const y = at(ev)[1]; if (E.touch ? y >= 151 : y >= 110 && y < 121) E.diff.step(1); else press("Enter"); }
+  function tap(ev) {
     const mode = G.mode(); E.audio.wake();
-    if (mode === "title") press("Enter");
-    else if (mode === "pause") E.paused = false;
+    if (mode === "title") titleTap(ev);
+    else if (mode === "pause") E.pause.tap(...at(ev));
+    else if (E.up.on) E.up.tap(...at(ev));
     else if (mode === "story") E.story.skip();
     else if (mode === "card" && cardT > 0.7) W.confirm();      // not at once: a thumb may still be mashing punch
   }
@@ -1752,12 +2550,12 @@
   screen.addEventListener("pointercancel", (ev) => downOn.delete(ev.pointerId));
   screen.addEventListener("pointerup", (ev) => {
     const from = downOn.get(ev.pointerId); downOn.delete(ev.pointerId);
-    if (E.touch && from === G.mode()) tap();
+    if (E.touch && from === G.mode()) tap(ev);
   });
   screen.addEventListener("click", (ev) => {
     if (E.touch) return;                                      // pointerup has already acted
-    E.audio.wake(); if (G.attract) { press("Enter"); return; } if (E.paused || E.story.skip() || E.story.card) return; const b = screen.getBoundingClientRect(), x = ((ev.clientX - b.left) / b.width) * 320, y = ((ev.clientY - b.top) / b.height) * 180;
-    if (y < 36 && x < 100) E.hosts.toggle(0); else if (y < 36 && x > 220) E.hosts.toggle(1); else W.confirm();
+    E.audio.wake(); if (G.attract) { titleTap(ev); return; } const [x, y] = at(ev); if (E.paused) { E.pause.tap(x, y); return; } if (E.up.on) { E.up.tap(x, y); return; } if (E.story.skip() || E.story.card) return;
+    if (y < 36 && x < 100) E.pause.flip(0); else if (y < 36 && x > 220) E.pause.flip(1); else W.confirm();
   });
 
   let last = null;
@@ -1767,9 +2565,10 @@
     try {
       gamepads();
       if (W.phase !== cardPhase) { cardPhase = W.phase; cardT = 0; } else if (!E.paused) cardT += dt;
-      if (!G.paused && !E.paused && !E.story.update(dt)) W.update(dt);
+      if (!G.paused && !E.paused && !E.up.update(dt) && !E.story.update(dt)) W.update(dt);
+      E.music.update();
       if (G.attract && W.phase === "end" && (G.endT = (G.endT || 0) + dt) > 8) { G.endT = 0; W.load(E.ORDER[0]); }
-      E.draw(); E.story.draw(); if (G.attract) title();
+      E.draw(); E.up.draw(); E.story.draw(); if (G.attract) title(); else if (E.paused) E.pause.draw();
     } catch (err) {
       if (G.errors.length < 5) { G.errors.push(err.stack || err.message); console.error(err); }
       E.ctext(("ERROR: " + err.message).toUpperCase().slice(0, 70), 160, 162, "#FF3D5A");
@@ -1796,7 +2595,13 @@
   G.boot = () => {
     E.hosts.create();
     const want = q.get("level") || location.hash.slice(1);
+    if (q.has("ups")) E.up.parse(q.get("ups")); else if (E.ORDER.indexOf(want) > 0) E.up.restore(E.ORDER.indexOf(want));
     W.load(E.ORDER.includes(want) ? want : E.ORDER[0]);
+    // testing: &section=3 (or &section=boss) starts at that part of the level
+    if (q.has("section")) {
+      const all = W.stage.sections, n = q.get("section") === "boss" ? all.findIndex((c) => c.boss && c === all[all.length - 1]) : (+q.get("section") || 1) - 1;
+      if (all[n] && n > 0) { W.sIdx = n; W.retry(); W.stats.retries = 0; }
+    }
     if (q.has("cpu")) W.hosts.forEach((h) => (h.cpu = true));
     if (q.has("sim")) { try { sim(); } catch (e) { G.errors.push(e.stack); document.body.insertAdjacentHTML("beforeend", "<pre id=simout>SIM " + JSON.stringify({ ok: false, errors: G.errors }) + "</pre>"); } return; }
     if (q.has("shot")) {                                     // still picture for screenshots: ?shot=<seconds>&cpu=1
@@ -1855,7 +2660,8 @@
 
   let root = null, el = {}, now = "", box = "", raf = 0, hintOff = false, home = [0, 0];
   const mode = () => (G.mode ? G.mode() : G.attract ? "title" : "play");
-  const keys = () => W.hosts[0].keys;
+  const me = () => W.hosts[E.touchHost || 0];                 // the host the thumbs drive: chosen in the pause menu
+  const keys = () => me().keys;
   const press = (code) => G.input && G.input.press(code), release = (code) => G.input && G.input.release(code);
   const wake = () => { E.audio.wake(); const ac = E.audio.ac; if (ac && ac.state === "interrupted") ac.resume(); };
   const mine = (t) => !game || (t instanceof Node && game.contains(t));       // inside the game, not the page around it
@@ -1863,8 +2669,8 @@
 
   /* pixel font on a small canvas */
   function label(s, c, sc = 2) {
-    const v = document.createElement("canvas"), g = E.g; v.width = E.textW(s) + 1; v.height = 6; v.style.width = v.width * sc + "px"; v.style.height = 6 * sc + "px";
-    E.g = v.getContext("2d"); try { E.text(s, 0, 0, c); } finally { E.g = g; }
+    const v = document.createElement("canvas"), g = E.g; w = E.textW(s) + 2, h = 7; v.width = w * E.SS; v.height = h * E.SS; v.style.width = w * sc + "px"; v.style.height = h * sc + "px";
+    E.g = v.getContext("2d"); E.g.scale(E.SS, E.SS); E.g.imageSmoothingEnabled = false; try { E.text(s, 0.5, 0.5, c); } finally { E.g = g; }
     return v;
   }
   function icon(rows, c) {
@@ -1882,8 +2688,10 @@
       stick.on.add(c);
       const K = keys(), vertical = c === K.u || c === K.d;
       // hosts.js reads a second up/down press within 0.3 s as a dodge. A wobbling thumb does that too, so such a press only walks
-      if (vertical && !W.hosts[0].cpu && W.t - stick.real[c] < 0.34 && W.t >= stick.real[c]) E.hosts.held.add(c);
-      else { if (vertical) stick.real[c] = W.t; press(c); }
+      if (vertical && !me().cpu && W.t - stick.real[c] < 0.34 && W.t >= stick.real[c]) E.hosts.held.add(c);
+      // the same for a dash: the second push must also go well out, quickly (aim() below)
+      else if (!vertical && !me().cpu && W.t - stick.real[c] < 0.34 && W.t >= stick.real[c]) { E.hosts.held.add(c); stick.again = { c, t: W.t }; }
+      else { stick.real = vertical ? Object.assign(stick.real, { [c]: W.t }) : { [K.u]: stick.real[K.u], [K.d]: stick.real[K.d], [c]: W.t }; press(c); }
     }
   }
   function aim() {
@@ -1894,6 +2702,7 @@
       if (Math.abs(dy) / d > (on.has(v) ? 0.42 : 0.56)) want.add(v);          // about 34 degrees off level before it changes lane
     }
     steer(want);
+    const a = stick.again; if (a && (W.t - a.t > 0.16 || !want.has(a.c))) stick.again = null; else if (a && d > REACH * 0.7) { stick.again = null; if (mode() === "play") E.hosts.lunge(me(), a.c === K.l ? -1 : 1); }
     const k = d > REACH ? REACH / d : 1; move(el.knob, stick.bx + dx * k, stick.by + dy * k);
   }
   function mark(e) {
@@ -1902,7 +2711,7 @@
     while (T.length > 1 && T[1].t < t - FLICK_MS) T.shift();                  // T[0] is where the thumb was as the window opens
   }
   function dodge(dir) {
-    stick.trail = []; const h = W.hosts[0];
+    stick.trail = []; const h = me();
     if (mode() === "play" && !h.cpu && !W.cine) E.hosts.dodge(h, dir);
   }
   /* a flick is quick, mostly vertical, and the thumb lifts or springs back right after it. Pushing up and staying there walks */
@@ -2042,7 +2851,7 @@
     }
     const b = [m, top, innerWidth, innerHeight, r.width, r.height, c.left - r.left, c.top - r.top, c.width].map((v) => (typeof v === "number" ? Math.round(v) : v)).join();
     if (b !== box) { if (box) letGo(); box = b; layout(r, c, m); }
-    if (m === "play") { const p = W.hosts[0].power; el.power.classList.toggle("pt-lit", p >= 50); el.power.classList.toggle("pt-full", p >= 100 && Math.floor(performance.now() / 250) % 2 === 0); }
+    if (m === "play") { const p = me().power; el.power.classList.toggle("pt-lit", p >= 50); el.power.classList.toggle("pt-full", p >= 100 && Math.floor(performance.now() / 250) % 2 === 0); }
   }
 
   function show(on) {
@@ -9221,8 +10030,7 @@ window.EKit || (window.EKit = (function () {
       const lean = anim === "charge" ? 5 : anim === "slam" && f < 3 ? -3 : 0;
       const hot = ph === 3, body = hot ? "#C7A9C8" : "#B9C4F0", light = hot ? "#F4DCEB" : "#EEF2FF", shade = hot ? "#7A5C88" : "#6C76B4";
 
-      // power cable and treads
-      for (let i = 0; i < 26; i++) R(-40 - i, -14 + Math.round(Math.sin(i * 0.45 + (rolling ? t * 14 : 0)) * 2 + Math.min(11, i)), 3, 3, i % 5 ? "#1A1E3A" : "#FFD166");
+      // treads; the power cord is drawn by the stage, from the socket it is plugged into
       B(-42, -18, 84, 17, "#232848"); R(-42, -18, 84, 3, "#4A557C");
       for (let i = 0; i < 4; i++) { const cx = -36 + i * 21; B(cx, -13, 11, 10, "#59619C"); const a = rolling ? t * 14 + i : i; R(cx + 4 + Math.cos(a) * 3, -9 + Math.sin(a) * 3, 3, 3, "#E9EEFF"); }
       for (let i = 0; i < 14; i++) R(-41 + ((i * 6 + (rolling ? Math.floor(t * 40) : 0)) % 80), -3, 3, 2, "#8A97DE");
@@ -9279,7 +10087,7 @@ window.EKit || (window.EKit = (function () {
   let g;
   const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
   const A = (a, fn) => { const o = g.globalAlpha; g.globalAlpha = o * a; fn(); g.globalAlpha = o; };
-  const PLATFORMS = [{ x: 470, y: 102, w: 84 }, { x: 930, y: 102, w: 96 }];
+  const PLATFORMS = [{ x: 962, y: 102, w: 96 }];
   const PACK = ["#FF6B8A", "#FFD166", "#6FE3FF", "#C6FF3D", "#E9ECFF", "#B48CFF", "#FF9A52"];
   const temp = () => (window.E && E.world.temp) || 4;
   const heat = () => Math.max(0, Math.min(1, (temp() - 8) / 40));
@@ -9399,214 +10207,370 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* stages/v2-frozen.js */
-/* Frozen Aisle. Unique mechanic: the hijacked controllers heat the aisles; smash a hacked controller to reset it.
-   Boss: THE COLD KING, three phases, damage only lands while it is open. Numbers are first-pass tuning. */
+/* Frozen Aisle, the first level. Level mechanic: hold the points. Three fridge controllers per section; bugs walk to one and log in
+   with the default password. Hit them to interrupt, punch a lost controller to take it back. Every lost one heats the aisle,
+   and at 50C the food has spoiled. Boss: THE COLD KING, lure it off its cord: only a charge away from its socket opens it. */
 (function () {
-  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-  const HP = 60, PER = 20, INK = "#05070D";
-  let seen = new Set(), clock = { blob: 0, burn: 0 };
-
-  /* ---------- own props (same shape as engine/propart.js) ---------- */
+  const clamp = E.clamp, sgn = (v) => (v < 0 ? -1 : 1), INK = "#05070D", ICE = "#BFF2FF", RED = "#FF3D5A";
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c), box = (x, y, w, h, c) => { R(x - 1, y - 1, w + 2, h + 2, INK); R(x, y, w, h, c); };
+  const helper = (h) => E.hosts.helper(h), people = (W) => { const up = W.standing(), p = up.filter((h) => !helper(h)); return p.length ? p : up; };
+  const nearest = (list, x, y) => list.slice().sort((a, b) => Math.hypot(a.x - x, (a.y - y) * 2) - Math.hypot(b.x - x, (b.y - y) * 2))[0] || null;
+
+  /* ---------- numbers ---------- */
+  const HITS = 3, SHIELD = 6, SPOIL = 50, HEAT = [-2.6, 1.6, 2.8, 4.2];      // punches to take one back; seconds it stays safe; degrees per second by controllers lost
+  const LOGIN = [4.2, 3, 2.7];                                               // seconds a login takes, by section
+  const HP = 42, PER = 14;                                                 // the king: 14 per phase
+  const PH = { 1: { idle: 2.3, tell: 1.05, v: 140, run: 130, walk: 30, seq: "CCI" }, 2: { idle: 2.5, tell: 1, v: 155, run: 112, walk: 38, seq: "CIC" }, 3: { idle: 1.7, tell: 0.9, v: 172, run: 124, walk: 40, seq: "CCI" } };
+  const LEFT = 48, RIGHT = 262, SOCKETS = { 1: [LEFT], 2: [RIGHT], 3: [LEFT, RIGHT] };   // screen x of the live sockets
+
+  /* ---------- the controllers (engine props: state "idle" = can be hit, "safe" = cannot) ---------- */
+  const points = (W) => W.props.filter((p) => p.kind === "frzctl" && p.spec.sec === W.sIdx);
+  const lost = (W) => points(W).filter((p) => p.hacked);
+  const up = (p) => p.spec.up || 0;
+  function hack(W, p) { p.hacked = true; p.taps = 0; p.state = "idle"; p.log = 0; E.sfx("leak"); W.say("HACKED!", p.x, p.y - up(p) - 52, RED, 1.2); W.burst(p.x, p.y - up(p) - 28, 16, [RED, E.GOLD]); }
+  function takeBack(W, p) { p.hacked = false; p.state = "safe"; p.safe = SHIELD; E.sfx("revive"); W.say("TAKEN BACK", p.x, p.y - up(p) - 52, ICE, 1.2); W.burst(p.x, p.y - up(p) - 28, 26, [ICE, "#FFFFFF"]); W.stats.resets = (W.stats.resets || 0) + 1; }
   Object.assign(window.PROPS, {
-    frzctl: { name: "CONTROLLER", hp: 3, hw: 9, tall: 34, mat: "metal", bits: ["#C9D4FF", "#FF3D5A", "#35E6FF"], draw(x, f, s, t) {
-      R(x - 1, f - 16, 2, 16, "#8A94B0"); box(x - 9, f - 34, 18, 20, "#E9ECFF"); box(x - 7, f - 31, 14, 8, "#10132C");
-      E.ctext(Math.floor(t * 4) % 2 ? "50C" : "PWN", x, f - 29, "#FF3D5A"); for (let i = 0; i < 3; i++) R(x - 6 + i * 5, f - 20, 3, 3, (Math.floor(t * 6) + i) % 3 ? "#FF3D5A" : "#FFD166");
-      if (s > 0) R(x - 3, f - 34, 2, 14, INK);
-      E.ctext("RESET", x, f - 43 + Math.round(Math.sin(t * 5) * 1.5), "#FFD166"); } },
+    frzctl: { name: "CONTROLLER", hp: 1e9, hw: 10, tall: 36, mat: "metal", bits: ["#C9D4FF", RED, "#35E6FF"], draw(x, f, s, t, p) {
+      const z = up(p), bad = p.hacked, blink = Math.floor(t * 5) % 2, log = p.log || 0; f -= z;
+      const c = bad ? (blink ? RED : "#A01E38") : log ? (blink ? E.GOLD : "#C98A2E") : p.safe > 0 ? "#BFF2FF" : "#35C98A";
+      R(x - 2, f - 14, 4, 14, INK); R(x - 1, f - 14, 2, 14, "#8A94B0"); R(x - 6, f - 1, 12, 2, INK);
+      box(x - 11, f - 37, 22, 24, c); box(x - 9, f - 35, 18, 20, "#E9ECFF"); box(x - 8, f - 34, 16, 10, "#10132C");
+      E.ctext(bad ? "PWN" : log ? "1234".slice(0, 1 + Math.floor(log * 4)) : p.safe > 0 ? "OK" : "4C", x + 0.5, f - 31, bad ? RED : log ? E.GOLD : p.safe > 0 ? ICE : "#6FFFB0");
+      R(x - 3, f - 22, 7, 7, "#3A4068"); E.ctext(p.spec.id, x + 1, f - 21, "#FFFFFF"); for (let i = 0; i < 2; i++) R(x - 7 + i * 12, f - 20, 3, 3, bad ? (Math.floor(t * 7) + i) % 2 ? RED : INK : "#35C98A");
+      if (bad) for (let i = 0; i < 4; i++) { const u = (t * 0.8 + i / 4) % 1; R(x - 6 + i * 4 + Math.sin(t * 5 + i) * 2, f - 39 - u * 10, 2, 3, u < 0.5 ? "#FF9A52" : "#A8503A"); } } },
     frzgoods: { name: "FROZEN GOODS", hp: 2, hw: 11, tall: 20, mat: "card", heavy: true, bits: ["#6FE3FF", "#EAF6FF", "#FF6B8A"], draw(x, f, s) {
-      box(x - 11, f - 20, 22, 20, "#3A8AC8"); R(x - 11, f - 20, 22, 3, "#BFF2FF"); box(x - 7, f - 13, 14, 8, "#EAF6FF"); E.ctext("PEAS", x, f - 11, "#2A6A30"); if (s) R(x + 2, f - 20, 2, 9, INK); } },
-    frzice: { name: "ICE BAGS", hp: 2, hw: 11, tall: 20, mat: "glass", explode: "foam", bits: ["#EAF6FF", "#BFF2FF", "#6FE3FF"], draw(x, f, s, t) {
+      box(x - 11, f - 20, 22, 20, "#3A8AC8"); R(x - 11, f - 20, 22, 3, ICE); box(x - 7, f - 13, 14, 8, "#EAF6FF"); E.ctext("PEAS", x, f - 11, "#2A6A30"); if (s) R(x + 2, f - 20, 2, 9, INK); } },
+    frzice: { name: "ICE BAGS", hp: 2, hw: 11, tall: 20, mat: "glass", explode: "foam", bits: ["#EAF6FF", ICE, "#6FE3FF"], draw(x, f, s, t) {
       box(x - 10, f - 10, 20, 10, "#9FD8FF"); box(x - 7, f - 20, 16, 9, "#CFEFFF"); E.ctext("ICE", x, f - 8, "#14406A"); R(x - 4 + (Math.floor(t * 3) % 3) * 4, f - 18, 2, 2, "#FFFFFF"); } },
   });
 
-  /* ---------- the boss ---------- */
-  const set = (e, mode, dur) => { e.mem.mode = mode; e.mem.T = dur; e.mem.age = 0; e.threat = null; };
-  const drones = () => E.world.foes.filter((o) => o.type === "kingdrone" && !o.dead);
-  const plugOf = () => E.world.foes.find((o) => o.type === "kingplug" && !o.dead);
-  const open = (e, W, dur, line) => { set(e, "open", dur); e.mem.bonus = 0; W.shots = []; E.sfx("crack"); W.say(line || "DOOR STUCK! HIT THE COMPRESSOR", clamp(e.x, W.camX + 90, W.camX + 230), 72, E.GOLD, 1.8); };
-  function summon(e, W) {
-    const [top, bot] = W.floor;
-    [[40, top + 6], [280, bot - 6], [160, bot - 2]].forEach(([dx, y]) => E.foes.spawn("kingdrone", { x: W.camX + dx, y, minion: true }));
-    E.sfx("split");
+  /* one step of all controllers: logins, blows on lost ones, heat */
+  function hold(W, dt) {
+    const z = W.flags.fz, list = points(W), boss = W.section && W.section.boss;
+    for (const p of W.props) if (p.kind === "frzctl") {
+      if (p.taps == null) { p.taps = 0; p.safe = 0; p.log = 0; p.hacked = false; p.state = "safe"; }
+      if (p.hp < 1e9) {                                                     // something reached it this step: one blow counts once, whatever its weight
+        p.hp = 1e9;
+        if (p.hacked && W.standing().some((h) => !helper(h) && Math.abs(h.x - p.x) < 170)) { if (++p.taps >= HITS) takeBack(W, p); else { E.sfx("hit"); W.burst(p.x, p.y - up(p) - 28, 6, [E.GOLD, "#FFFFFF"]); } }
+      }
+      p.safe = Math.max(0, p.safe - dt); p.log = 0;
+    }
+    for (const e of W.foes) {
+      const m = e.mem; if (!e.def.hacker || e.dead) continue;
+      if (e.hurt > 0 || e.stun > 0 || e.thrown || m.angry > 0 || e.wind) m.log = 0;
+      m.angry = Math.max(0, (m.angry || 0) - dt); m.caught = Math.max(0, (m.caught || 0) - dt);
+      if (m.log > 0 && m.goal) m.goal.log = Math.max(m.goal.log, m.log);
+    }
+    if (boss || !W.locked) { if (!boss) W.temp = Math.max(4, W.temp - 9 * dt); return; }
+    const n = list.filter((p) => p.hacked).length, easy = W.sIdx === 0;
+    W.temp = clamp(W.temp + HEAT[n] * (easy ? 0.6 : 1) * E.diff.pace * dt, 4, easy ? 38 : SPOIL);
+    if (W.temp >= 38 && !easy) { if ((z.beep -= dt) <= 0) { z.beep = W.temp > 44 ? 0.5 : 1; E.sfx("warn"); } }
+    if (W.temp >= 26 && (z.blob += dt) > 9 && W.foes.length) { z.blob = 0; if (W.foes.filter((e) => e.type === "melt").length < 2) { E.foes.spawn("melt", { side: Math.random() < 0.5 ? "L" : "R", minion: true }); W.say("WARM FOOD IS TURNING ON YOU", 0, 0, "#B9D86A", 1.8); } }
+    if (W.temp >= SPOIL) { z.why = "THE FOOD SPOILED"; W.shake = 4; for (const h of W.hosts) { h.hp = 0; h.down = 8; h.clock = 0; h.act = null; h.plat = null; h.z = 0; } }
   }
+
+  /* ---------- hackers: walk to a controller, log in, turn on whoever hits them ---------- */
+  function pick(W, e, list) {
+    const crowd = (p) => W.foes.filter((o) => o !== e && !o.dead && o.mem.goal === p).length, who = people(W);
+    return list.map((p) => [crowd(p) * 90 + Math.abs(p.x - e.x) * 0.45 - Math.min(140, ...who.map((h) => Math.abs(h.x - p.x))) * 0.7 + p.safe * 12, p]).sort((a, b) => a[0] - b[0])[0][1];
+  }
+  const rival = (W, e, p, side, nearer) => W.foes.some((o) => o !== e && !o.dead && o.mem.goal === p && o.mem.side === side && (!nearer || Math.abs(o.x - p.x) < Math.abs(e.x - p.x) || (o.x === e.x && W.foes.indexOf(o) < W.foes.indexOf(e))));
+  function hacker(e, W, dt) {
+    const F = E.foes, m = e.mem, fly = e.def.flying, open = points(W).filter((p) => !p.hacked && (fly || !up(p)));
+    if (m.caught > 0) { e.anim = "hurt"; e.animFrame = Math.floor(e.clock * 8) % 2; return; }
+    e.anim = null;
+    if (m.angry > 0 || !open.length || !W.locked) { m.goal = null; e.z = fly ? 3 + Math.sin(e.clock * 5) * 2 : 0; return F.BRAINS[fly ? "ranged" : "melee"](e, W, dt); }
+    if (!m.goal || !open.includes(m.goal)) { m.goal = pick(W, e, open); m.side = sgn(e.x - m.goal.x); if (rival(W, e, m.goal, m.side) && !rival(W, e, m.goal, -m.side)) m.side = -m.side; }
+    const p = m.goal, first = !rival(W, e, p, m.side, true), x = p.x + m.side * (first ? 19 : 56), y = p.y + 5;   // one bug per side types; the next waits its turn behind it
+    if (fly) e.z += clamp(up(p) + 3 + Math.sin(e.clock * 5) * 2 - e.z, -40 * dt, 40 * dt);
+    e.face = -m.side;
+    if (Math.abs(e.x - x) > (m.log > 0 ? 14 : 8) || Math.abs(e.y - y) > 4) { m.log = 0; e.anim = null; e.face = sgn(x - e.x); return F.move(e, x, y, e.def.speed, dt); }
+    if (p.safe > 0 || !first) return;
+    const was = m.log || 0; m.log = was + dt / LOGIN[Math.min(2, W.sIdx)];
+    if (Math.floor(m.log * 4) !== Math.floor(was * 4)) E.sfx("card");
+    if (m.log >= 1) { m.log = 0; m.goal = null; m.angry = 1.2; hack(W, p); }
+  }
+  /* caught typing: it is locked out for a moment and takes double. Chased anywhere else it has its guard up and turns on you */
+  const CAUGHT = 1.7, GUARD = 0.4;
+  const struck = (e, h, move, dmg) => {
+    const m = e.mem, W = W0; let n = dmg;
+    if (m.log > 0 && !helper(h)) { m.caught = CAUGHT; W.say("CAUGHT!", e.x, e.y - e.def.tall - (e.z || 0) - 12, E.LIME, 0.8); }
+    if (m.caught > 0) n = dmg * 2;
+    else { m.angry = e.def.flying ? 1.6 : 2.4; if (W.sIdx > 0) { n = dmg * GUARD; W.burst(e.x, h.y - h.z - 36, 4, ["#AEB8E8", "#FFFFFF"]); if (!helper(h)) { const z = W.flags.fz; if (++z.chased === 4) W.say("GUARD UP. HIT THEM WHILE THEY LOG IN: X2", 0, 0, E.GOLD, 4); } } }
+    m.log = 0; return n;
+  };
+  const caughtOver = (e, g, x, y, W) => { if (e.dead || !(e.mem.caught > 0)) return; const t = y - e.def.tall - 4; for (let i = 0; i < 3; i++) { const a = W.t * 7 + i * 2.1; R(x + Math.cos(a) * 13, t + Math.sin(a) * 3, 3, 3, i % 2 ? "#FFFFFF" : E.GOLD); } };
+  const W0 = E.world;
+  /* the last "wave" of a section: nobody to fight, only controllers to win back */
+  const keeper = {
+    art: "v2-frozen-none", label: "", hp: 1, speed: 0, hw: 1, tall: 1, noSpecial: true, noThrow: true, noBar: true, spawn(e) { e.hidden = true; e.y = -200; e.x = W0.camX + 160; },
+    think(e, W, dt) {
+      if (!lost(W).length) { e.dead = e.total = 0.01; return; }
+      if ((e.mem.say = (e.mem.say || 0) - dt) <= 0) { e.mem.say = 6; W.say("PUNCH THE RED CONTROLLER TO TAKE IT BACK", 0, 0, E.GOLD, 4); }
+    },
+  };
+  (window.ENEMIES = window.ENEMIES || {})["v2-frozen-none"] = { anims: { idle: 1 }, draw() {} };
+
+  /* ---------- the Cold King ---------- */
+  const king = (W) => W.foes.find((e) => e.type === "coldking" && !e.dead), drones = () => W0.foes.filter((o) => o.type === "kingdrone" && !o.dead);
+  const set = (e, mode, dur) => { e.mem.mode = mode; e.mem.T = dur; e.mem.age = 0; e.threat = null; };
+  const cord = (m) => (m.ph === 1 ? 124 : m.ph === 2 ? 124 + 38 * Math.min(2, drones().length) : 138);
   const lanes = (W) => [W.floor[0] + 7, (W.floor[0] + W.floor[1]) / 2, W.floor[1] - 7];
+  const coach = (W, m, key, str, col = E.GOLD) => { if (W.t - (m.said[key] || -99) > 7) { m.said[key] = W.t; W.say(str, 0, 0, col, 3); } };
+  function summon(e, W) { while (drones().length < 2) { const i = drones().some((d) => d.mem.k === 0) ? 1 : 0; E.foes.spawn("kingdrone", { x: W.camX + (i ? 300 : 20), y: i ? W.floor[1] - 8 : W.floor[0] + 12, minion: true }).mem.k = i; } E.sfx("split"); }
   function ice(e, W) {
-    for (const i of e.mem.lanes) W.shoot({ x: e.x + e.face * 36, y: lanes(W)[i], h: 20, vx: e.face * (e.mem.ph === 3 ? 122 : 100), dmg: 10, draw(g, x, y) { box(x - 7, y + 4, 14, 14, "#9FE8FF"); R(x - 7, y + 4, 14, 3, "#FFFFFF"); R(x - 4, y + 9, 3, 6, "#FFFFFF"); R(x + 2, y + 13, 4, 2, "#4AA8D8"); } });
+    for (const i of e.mem.lanes) W.shoot({ x: e.x + e.face * 36, y: lanes(W)[i], h: 20, vx: e.face * (e.mem.ph === 3 ? 122 : 104), dmg: 10, draw(g, x, y) { box(x - 7, y + 4, 14, 14, "#9FE8FF"); R(x - 7, y + 4, 14, 3, "#FFFFFF"); R(x - 4, y + 9, 3, 6, "#FFFFFF"); R(x + 2, y + 13, 4, 2, "#4AA8D8"); } });
     E.sfx("packet");
   }
+  const volley = (e, W, n) => { set(e, "ice_tell", 0.95); const skip = (Math.random() * 3) | 0; e.mem.lanes = [0, 1, 2].filter((i) => i !== skip); e.mem.volley = n; E.sfx("warn"); };
+  /* what the charge would do from here: away from the socket and far enough to reach the end of the cord? */
+  const out = (m) => (m.sock < 160 ? 1 : -1), away = (e, W, dir) => out(e.mem) === dir;   // the socket hangs at one end of the room; away is towards the other
+  const pops = (e, W, dir) => away(e, W, dir) && Math.abs(e.x + dir * PH[e.mem.ph].run - W.camX - e.mem.sock) > cord(e.mem);
+  function phase(e, W, ph) { const m = e.mem; m.ph = ph; W.flags.kingPhase = ph; m.n = 0; m.sock = SOCKETS[ph][ph === 3 && e.x > W.camX + 155 ? 1 : 0]; }
   function think(e, W, dt) {
-    const F = E.foes, m = e.mem; let t = F.target(e); if (!t) return;
-    const lo = PER * (3 - m.ph);                                 // hp floor of this phase
+    const F = E.foes, m = e.mem, mob = people(W); if (!mob.length) return;
+    if (!m.ph) { phase(e, W, e.hp <= PER ? 3 : e.hp <= PER * 2 ? 2 : 1); set(e, "transform", 1.5); if (m.ph === 2) summon(e, W); }
+    const P = PH[m.ph], lo = PER * (3 - m.ph), t = nearest(mob, e.x, e.y);
     m.age += dt; m.T -= dt; e.need = null; e.cool = 1;
     if (m.ph < 3 && e.hp <= lo && m.mode !== "transform") {
-      e.hp = lo; m.ph++; W.flags.kingPhase = m.ph; set(e, "transform", 2); W.shots = [];
-      for (const o of [...drones()]) F.kill(o);
-      W.pickups.push({ type: "coffee", x: clamp(e.x - e.face * 60, W.camX + 24, W.camX + 296), y: W.floor[1] - 8, z: 0, taken: false, loot: true });
-      W.say(m.ph === 2 ? "PHASE 2: BOTNET. BREAK THE DRONES" : "PHASE 3: MELTDOWN. PULL ITS PLUG", W.camX + 160, 56, E.PINK, 2.4); E.sfx("boss");
+      e.hp = lo; for (const o of [...drones()]) F.kill(o); W.shots = []; phase(e, W, m.ph + 1); set(e, "transform", 2.2);
+      W.pickups.push({ type: "coffee", x: W.camX + 160, y: W.floor[1] - 8, z: 0, taken: false, loot: true }); E.sfx("boss");
+      if (m.ph === 2) summon(e, W);
+      W.say(m.ph === 2 ? "LONGER CORD: LURE IT TO THE FAR WALL" : "TWO SOCKETS: SEE WHICH ONE IT USES", 0, 0, E.PINK, 4); m.said = {};
     }
-    e.x = clamp(e.x, W.camX + 48, W.camX + 272); e.y = clamp(e.y, W.floor[0] + 20, W.floor[1] - 6);
-    const face = () => (e.face = t.x < e.x ? -1 : 1);
-    const inDoor = (h, reach) => { const d = (h.x - e.x) * e.face; return d > -10 && d < reach && Math.abs(h.y - e.y) < 17 && h.z < 30; };
-    const pose = (a, f) => { e.anim = a; e.animFrame = f; };
+    const L = cord(m), S = W.camX + m.sock;
+    e.x = clamp(e.x, W.camX + 48, W.camX + 272); e.y = clamp(e.y, W.floor[0] + 18, W.floor[1] - 6);
+    const pose = (a, f) => { e.anim = a; e.animFrame = f; }, home = S + (m.sock < 160 ? 1 : -1) * 52;
 
     switch (m.mode) {
-      case "transform": pose("summon", Math.floor(m.age * 9) % 6); if (m.T <= 0) { if (m.ph === 2) summon(e, W); set(e, "idle", 1); } break;
+      case "transform": case "replug":                                       // rolls back to a socket and plugs in
+        e.face = sgn(home - e.x); pose("roll", Math.floor(m.age * 10) % 4); m.plugged = false;
+        F.move(e, home, (W.floor[0] + W.floor[1]) / 2, m.mode === "replug" ? 92 : 105, dt);
+        if (Math.abs(e.x - home) < 5 && m.T <= 0) { m.plugged = true; E.sfx("land"); E.sfx("ready"); W.burst(S, 106, 14, [E.GOLD, "#FFFFFF"]); if (m.ph === 2) summon(e, W); set(e, "idle", P.idle); if (m.ph === 1) coach(W, m, "lure", "LURE ITS CHARGE AWAY FROM THE SOCKET"); }
+        break;
       case "idle": {
-        face(); pose(Math.abs(t.y - e.y) > 3 ? "roll" : "idle", Math.floor(e.clock * 6) % 4);
-        F.move(e, clamp(W.camX + (t.x - W.camX < 160 ? 235 : 85), W.camX + 50, W.camX + 270), t.y, m.ph === 3 ? 34 : 22, dt);
-        if (m.ph === 2 && !drones().length) { open(e, W, 4.5, "BOTNET DOWN! SYSTEM REBOOT"); break; }
+        // it follows you as far as the cord lets it; where you stand decides where it stands and which way it charges
+        e.face = sgn(t.x - e.x); const reach = L * 0.72, want = t.x - sgn(t.x - e.x) * 66, x = m.sock < 160 ? clamp(want, W.camX + 50, S + reach) : clamp(want, S - reach, W.camX + 270);
+        const go = Math.abs(want - e.x) > 5 || Math.abs(t.y - e.y) > 3; pose(go ? "roll" : "idle", Math.floor(e.clock * 6) % 4);
+        F.move(e, x, t.y, P.walk, dt);
         if (m.T > 0) break;
-        m.n++;
-        if (m.ph === 3 && m.n % 2) { set(e, "charge_tell", 1); m.dir = e.x < W.camX + 160 ? 1 : -1; e.face = m.dir; e.threat = { x0: W.camX, x1: W.camX + 320, y: e.y, d: 16, t: 1 }; E.sfx("warn"); }
-        else if (m.n % 2 && Math.abs(t.x - e.x) < 130) { set(e, "slam_tell", 0.85); face(); e.threat = Object.assign(F.ahead(e, 78), { d: 16, t: 0.85 }); E.sfx("warn"); }
-        else { set(e, "ice_tell", 0.9); face(); const skip = (Math.random() * 3) | 0; m.lanes = [0, 1, 2].filter((i) => i !== skip); m.volley = m.ph === 1 ? 1 : 2; E.sfx("warn"); }
+        const close = W.standing().some((h) => { const d = (h.x - e.x) * e.face; return d > -20 && d < 58 && Math.abs(h.y - e.y) < 15; });
+        if (close && !m.slammed) { m.slammed = true; set(e, "slam_tell", 0.8); e.threat = Object.assign(F.ahead(e, 78), { d: 16, t: 0.8 }); E.sfx("warn"); break; }
+        m.slammed = false;
+        if (P.seq[m.n++ % 3] === "I") { volley(e, W, m.ph === 3 ? 2 : 1); break; }
+        m.dir = e.face; m.foe = t; set(e, "charge_tell", P.tell); E.sfx("warn");
+        e.threat = { x0: m.dir > 0 ? e.x - 20 : W.camX, x1: m.dir > 0 ? W.camX + 320 : e.x + 20, y: e.y, d: 16, t: 1 };
         break;
       }
-      case "slam_tell": pose("slam", Math.min(2, Math.floor((m.age / 0.85) * 3))); if (e.threat) e.threat.t = m.T;
-        if (m.T <= 0) { E.sfx("slam"); F.strike(e, 78, 14, 16); W.burst(e.x + e.face * 50, e.y - 4, 24, ["#BFF2FF", "#FFFFFF"]); if (m.ph === 1) open(e, W, 4); else set(e, "slam", 0.4); } break;
-      case "slam": pose("slam", 4); if (m.T <= 0) set(e, "idle", 1.4); break;
+      case "slam_tell": pose("slam", Math.min(2, Math.floor((m.age / 0.8) * 3))); if (e.threat) e.threat.t = m.T;
+        if (m.T <= 0) { E.sfx("slam"); F.strike(e, 78, 14, 16); W.burst(e.x + e.face * 50, e.y - 4, 24, [ICE, "#FFFFFF"]); set(e, "slam", 0.4); } break;
+      case "slam": pose("slam", 0); if (m.T <= 0) set(e, "idle", 0.7); break;
       case "ice_tell": pose("spit", Math.floor(m.age * 8) % 4);
-        if (m.T <= 0) { ice(e, W); if (--m.volley > 0) { const skip = (Math.random() * 3) | 0; m.lanes = [0, 1, 2].filter((i) => i !== skip); m.T = 0.9; } else set(e, "idle", m.ph === 1 ? 1.1 : 1.6); } break;
+        if (m.T <= 0) { ice(e, W); if (--m.volley > 0) { const n = m.volley; volley(e, W, n); m.T = 0.85; } else set(e, "idle", P.idle * 0.7); } break;
+      case "charge_tell": pose("charge", Math.floor(m.age * 12) % 2); e.face = m.dir; if (e.threat) e.threat.t = m.T;
+        if (m.T <= 0) { m.away = away(e, W, m.dir); m.from = e.x; m.skid = 0; m.hit = new Set(); m.smashed = new Set(); set(e, "charge", 3); E.sfx("dash"); } break;
+      case "charge": {
+        pose("charge", Math.floor(e.clock * 14) % 4); e.face = m.dir; e.x += m.dir * P.v * dt;
+        for (const h of W.standing()) if (!m.hit.has(h) && Math.abs(h.x - e.x) < 36 && Math.abs(h.y - e.y) < 13 && h.z < 36) {
+          m.hit.add(h); const got = !(h.inv > 0); E.hosts.damage(h, helper(h) ? 10 : 14, m.dir);
+          if (got && !helper(h) && !m.skid) { set(e, "brake", 0.8); E.sfx("slam"); e.hp = Math.min(lo + PER, e.hp + 2); W.say("+2", e.x, e.y - 118, ICE, 1); coach(W, m, "lane", "IT STOPPED ON YOU. LEAVE ITS LANE"); }   // running somebody over ends the charge: dodging is part of the lure
+        }
+        if (m.mode !== "charge") break;
+        E.props.smash(e.x, e.y, 36, m.smashed, m.dir);
+        if (Math.random() < dt * 30) W.burst(e.x - m.dir * 40, e.y - 2, 3, ["#7FE7FF", "#FFFFFF"]);
+        const wall = m.dir > 0 ? e.x >= W.camX + 270 : e.x <= W.camX + 50;
+        if (m.away && !m.skid && Math.abs(e.x - S) > L) {                     // the cord snaps out; it skids on a little, still dangerous
+          m.skid = e.x + m.dir * 38; m.plugged = false; W.shots = [];
+          E.sfx("zap"); W.impact(0.12, 5); W.burst(S, 106, 40, ["#FFF6B0", "#35E6FF", "#FFFFFF"]);
+        } else if (m.skid && (wall || (e.x - m.skid) * m.dir >= 0)) {
+          m.skid = 0; set(e, "open", 4.4); E.sfx("crack"); W.say("UNPLUGGED! HIT IT", 0, 0, E.LIME, 2.2); W.stats.pops = (W.stats.pops || 0) + 1;
+        } else if (!m.away && (wall || (e.x - S) * m.dir > -14)) {   // into its own socket wall
+          set(e, "refreeze", 1.3); E.sfx("slam"); W.impact(0.06, 3); e.hp = Math.min(lo + PER, e.hp + 2); W.flags.fz.ice.push({ y: e.y, t: 9 }); if (W.flags.fz.ice.length > 2) W.flags.fz.ice.shift();
+          W.say("+2", e.x, e.y - 118, ICE, 1); coach(W, m, "wrong", "WRONG WAY: IT REFROZE. USE ITS OTHER SIDE", ICE); W.stats.wrong = (W.stats.wrong || 0) + 1;
+        } else if (!m.skid && (wall || Math.abs(e.x - m.from) > P.run)) {
+          set(e, "brake", 0.8); E.sfx("land"); if (m.away) coach(W, m, "short", m.ph === 2 ? "TOO SHORT. STAND NEARER THE FAR WALL" : "TOO SHORT. LURE IT PAST THE YELLOW LINE");
+        }
+        break;
+      }
+      case "brake": pose("idle", 0); if (m.T <= 0) set(e, "idle", P.idle * 0.7); break;
+      case "refreeze": pose("summon", Math.floor(m.age * 9) % 6); if (m.T <= 0) set(e, "idle", P.idle * 0.7); break;
       case "open": {
         pose("stuck", Math.floor(e.clock * 6) % 2);
-        const closing = m.T < 0.7;
-        if (closing && !e.threat) { e.threat = Object.assign(F.ahead(e, 62), { d: 17, t: m.T }); E.sfx("warn"); }
+        if (m.T < 0.75 && !e.threat) { e.threat = Object.assign(F.ahead(e, 62), { d: 17, t: m.T }); E.sfx("warn"); }
         if (e.threat) e.threat.t = m.T;
         if (m.T <= 0) {
           E.sfx("slam"); e.threat = null;
-          for (const h of W.standing()) if (inDoor(h, 58) && !h.inv) { E.hosts.damage(h, 8, e.face); h.frozen = 1.5; W.say("FROZEN!", h.x, h.y - 78, "#BFF2FF"); }
-          if (m.ph === 2) summon(e, W);
-          set(e, "idle", 1.2);
+          for (const h of W.standing()) { const d = (h.x - e.x) * e.face; if (d > -10 && d < 58 && Math.abs(h.y - e.y) < 17 && h.z < 30 && !h.inv) { E.hosts.damage(h, 8, e.face); h.frozen = 1.2; W.say("FROZEN!", h.x, h.y - 78, ICE); } }
+          if (m.ph === 3) m.sock = e.x < W.camX + 155 ? LEFT : RIGHT;          // the nearer of the two
+          set(e, "replug", 0.6);
         }
-        break;
       }
-      case "charge_tell": pose("charge", Math.floor(m.age * 12) % 2); e.face = m.dir; if (e.threat) e.threat.t = m.T; if (m.T <= 0) { set(e, "charge", 3); E.sfx("dash"); m.hit = new Set(); } break;
-      case "charge": {
-        pose("charge", Math.floor(e.clock * 14) % 4); e.face = m.dir; e.x += m.dir * 165 * dt;
-        for (const h of W.standing()) if (!m.hit.has(h) && Math.abs(h.x - e.x) < 38 && Math.abs(h.y - e.y) < 13 && h.z < 36) { m.hit.add(h); E.hosts.damage(h, 14, m.dir); }
-        E.props.smash(e.x, e.y, 36, m.hit, m.dir);
-        if (Math.random() < dt * 30) W.burst(e.x - m.dir * 40, e.y - 2, 3, ["#7FE7FF", "#FFFFFF"]);
-        if ((m.dir > 0 && e.x >= W.camX + 236) || (m.dir < 0 && e.x <= W.camX + 84) || m.T <= 0) {
-          set(e, "stuck", 3.4); E.sfx("slam");
-          F.spawn("kingplug", { x: clamp(e.x - m.dir * 62, W.camX + 22, W.camX + 298), y: e.y, minion: true });
-          W.say("THE PLUG! HIT IT", clamp(e.x - m.dir * 62, W.camX + 60, W.camX + 260), 60, E.GOLD, 1.6);
-        }
-        break;
-      }
-      case "stuck": pose("idle", 0); if (m.T <= 0) { const p = plugOf(); if (p) p.dead = p.total = 0.01; set(e, "ice_tell", 0.9); face(); m.lanes = [0, 2]; m.volley = 1; } break;
     }
   }
   function kingHit(e, h, move, dmg, W) {
-    const m = e.mem, lo = PER * (3 - m.ph);
+    const m = e.mem, lo = PER * (3 - (m.ph || 1));
     if (m.mode !== "open") {
+      const chip = helper(h) || m.mode === "transform" ? 0 : E.diff.by(0.2, 0.12, 0, 0);      // slow going, but it counts; pulling the plug is the quick way
+      if (chip) { coach(W, m, "clink", "ICE TAKES LITTLE DAMAGE. LURE IT AWAY TO UNPLUG IT"); return Math.max(0, Math.min(dmg * chip, e.hp - lo)); }
       E.sfx("block"); W.burst(e.x - h.face * 34, h.y - h.z - 34, 6, ["#FFFFFF", "#AEB8E8"]);
-      if (!(W.t - (m.clink || -9) < 2.2)) { m.clink = W.t; W.say(m.ph === 2 && drones().length ? "SHIELDED BY ITS BOTNET" : m.ph === 3 ? "WAIT FOR THE CHARGE, THEN THE PLUG" : "WAIT FOR THE DOOR TO OPEN", clamp(e.x, W.camX + 80, W.camX + 240), 56, E.WHITE, 1); }
+      if (!helper(h)) coach(W, m, "clink", "FROZEN SHUT WHILE PLUGGED IN. LURE IT AWAY");
       return false;
     }
-    if (move === "punch" && m.bonus < 1.5 && W.standing().some((o) => o !== h && Math.abs(o.x - e.x) < 80 && Math.abs(o.y - e.y) < 18)) { m.bonus += 0.25; m.T += 0.25; }   // the partner holds the door
-    return Math.min(dmg, e.hp - lo);
+    return Math.max(0, Math.min(dmg, e.hp - lo - (helper(h) ? 1 : 0)));                 // the computer partner never lands the blow that ends a phase
   }
+  /* the cord from socket to king, its end line on the floor, and what the next charge will do */
   function kingUnder(e, g, x, y, W) {
-    if (e.dead) return;
-    if (e.mem.mode === "ice_tell" && Math.floor(W.t * 10) % 2) for (const i of e.mem.lanes) { const ly = lanes(W)[i]; for (let k = 40; k < 300; k += 18) { const px = x + e.face * k; R(px - 4, ly, 9, 2, "#7FE7FF"); R(px + e.face * 3, ly - 1, 2, 4, "#FFFFFF"); } }
-    if ((e.mem.mode === "slam_tell" || (e.mem.mode === "open" && e.mem.T < 0.7)) && Math.floor(W.t * 12) % 2) R(e.face > 0 ? x : x - 70, y - 5, 70, 9, "rgba(255,61,90,.45)");
-    if (e.mem.mode === "charge_tell" && Math.floor(W.t * 12) % 2) R(0, y - 6, 320, 11, "rgba(255,61,90,.35)");
+    const m = e.mem; if (e.dead || !m.ph) return;
+    const cam = W.camX, L = cord(m), s = m.sock, d = Math.abs(x - s), tell = m.mode === "charge_tell" || m.mode === "charge", snap = tell && pops({ x: m.mode === "charge" ? m.from : e.x, mem: m }, W, m.dir), blink = Math.floor(W.t * 12) % 2;
+    if (m.plugged) {
+      const c = snap || d > L * 0.92 ? (blink ? RED : "#FFFFFF") : d > L * 0.55 ? E.GOLD : "#8A94B0", ax = x - sgn(x - s) * 38, ay = y - 12, ds = m.ph === 2 ? drones().filter((q) => Math.abs(q.x - cam - s) < 400) : [];
+      const sag = Math.max(0, 1 - d / L) * 26, pts = [[s, 108]];
+      if (ds.length) for (const q of ds.sort((a, b) => Math.abs(a.x - cam - s) - Math.abs(b.x - cam - s))) pts.push([Math.round(q.x - cam), Math.round(q.y - q.z - 20)]);
+      pts.push([ax, ay]);
+      for (let i = 1; i < pts.length; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], n = Math.max(6, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / 2)), sg = pts.length > 2 ? 6 : sag; for (let k = 0; k <= n; k++) { const u = k / n, px = x0 + (x1 - x0) * u, py = Math.min(176, y0 + (y1 - y0) * u + Math.sin(u * Math.PI) * sg); R(px - 2, py - 2, 5, 5, INK); } for (let k = 0; k <= n; k++) { const u = k / n; R(x0 + (x1 - x0) * u - 1, Math.min(176, y0 + (y1 - y0) * u + Math.sin(u * Math.PI) * sg) - 1, 3, 3, c); } }
+      const ex = s + (s < 160 ? L : -L); for (let k = 128; k < 176; k += 8) R(ex, k, 2, 5, snap && blink ? RED : E.GOLD);         // where the cord ends
+      if (!tell && m.ph !== 2) E.ctext("CORD ENDS", clamp(ex, 22, 298), 119, E.GOLD);
+    }
+    if (m.mode === "charge_tell") {                                          // its lane; green when it will pull the plug
+      const c = snap ? "#C6FF3D" : RED, far = away(e, W, m.dir) ? PH[m.ph].run : 320; g.globalAlpha = blink ? 0.4 : 0.25; const x1 = clamp(x + m.dir * far, 0, 320); R(Math.min(x, x1), y - 7, Math.abs(x1 - x), 14, c); g.globalAlpha = 1;
+      for (let k = 46; k < Math.abs(x1 - x) - 4; k += 20) for (let j = 0; j < 4; j++) { const px = x + m.dir * (k + j * 2 + (W.t * 40) % 12); R(px, y - 4 + j, 2, 1, c); R(px, y + 3 - j, 2, 1, c); }
+    }
+    if (m.mode === "ice_tell" && Math.floor(W.t * 10) % 2) for (const i of m.lanes) { const ly = lanes(W)[i]; for (let k = 40; k < 300; k += 18) { const px = x + e.face * k; R(px - 4, ly, 9, 2, "#7FE7FF"); R(px + e.face * 3, ly - 1, 2, 4, "#FFFFFF"); } }
+    if ((m.mode === "slam_tell" || (m.mode === "open" && m.T < 0.75)) && blink) R(e.face > 0 ? x : x - 74, y - 6, 74, 12, "rgba(255,61,90,.45)");
   }
   function kingOver(e, g, x, y, W) {
-    if (e.dead) return;
-    for (const d of drones()) {                                       // botnet beams into the crown
-      const x0 = d.x - W.camX, y0 = d.y - d.z - 46, x1 = x - e.face * 2, y1 = y - 112;
-      for (let i = 0; i <= 30; i++) { const u = i / 30; R(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u - Math.sin(u * Math.PI) * 10, 2, 2, (i + Math.floor(W.t * 20)) % 6 < 3 ? "#35E6FF" : "#FF3DCB"); }
-    }
-    if (drones().length) for (let a = 0; a < 40; a++) { const q = a / 40 * 6.283 + W.t; R(x + Math.cos(q) * 52, y - 56 + Math.sin(q) * 60, 1, 2, "rgba(127,231,255,.7)"); }
-    if (e.mem.mode === "open") {                                       // weak spot marker and time left
-      const wx = x - e.face * 11, p = Math.floor(W.t * 8) % 2 ? 2 : 0;
-      for (const [cx, cy, sx, sy] of [[-15, -45, 1, 1], [15, -45, -1, 1], [-15, -18, 1, -1], [15, -18, -1, -1]]) { R(wx + cx - p * sx - (sx < 0 ? 5 : 0), y + cy - p * sy, 6, 2, E.GOLD); R(wx + cx - p * sx, y + cy - p * sy - (sy < 0 ? 5 : 0), 2, 6, E.GOLD); }
-      R(x - 30, y + 3, 60, 3, INK); R(x - 29, y + 4, 58 * clamp(e.mem.T / 4.5, 0, 1), 1, E.GOLD);
-    }
+    if (e.dead || e.mem.mode !== "open") return;                             // weak spot marker and time left
+    const wx = x - e.face * 11, p = Math.floor(W.t * 8) % 2 ? 2 : 0;
+    for (const [cx, cy, sx, sy] of [[-15, -45, 1, 1], [15, -45, -1, 1], [-15, -18, 1, -1], [15, -18, -1, -1]]) { R(wx + cx - p * sx - (sx < 0 ? 5 : 0), y + cy - p * sy, 6, 2, E.GOLD); R(wx + cx - p * sx, y + cy - p * sy - (sy < 0 ? 5 : 0), 2, 6, E.GOLD); }
+    R(x - 30, y + 3, 60, 4, INK); R(x - 29, y + 4, 58 * clamp(e.mem.T / 4.4, 0, 1), 2, E.GOLD);
   }
-
+  /* drones hold the cord up, so it reaches farther; between pings they can be knocked down */
   const droneThink = (e, W, dt) => {
-    const F = E.foes, t = F.target(e); if (!t) return;
-    e.z = 3 + Math.sin(e.clock * 5) * 3; e.face = t.x < e.x ? -1 : 1;
-    const dx = t.x - e.x, dy = t.y - e.y;
-    if (e.cool <= 0 && Math.abs(dy) < 7 && Math.abs(dx) > 30 && Math.abs(dx) < 150) return F.windup(e, 0.8, () => { e.cool = 4.5; E.sfx("packet"); W.shoot({ x: e.x + e.face * 16, y: e.y, h: 30, vx: e.face * 84, dmg: 6, text: "PING" }); });
-    F.move(e, clamp(t.x - e.face * 62, W.camX + 24, W.camX + 296), t.y, 18, dt);
+    const F = E.foes, k = king(W), t = nearest(people(W), e.x, e.y); if (!t || !k) return;
+    e.z = 3 + Math.sin(e.clock * 5) * 2; e.face = sgn(t.x - e.x);
+    const s = W.camX + k.mem.sock, x = s + (k.x - s) * (e.mem.k ? 0.7 : 0.34), y = e.mem.k ? W.floor[1] - 7 : W.floor[0] + 9;
+    if (e.cool <= 0 && k.mem.mode === "idle" && Math.abs(t.y - e.y) < 9 && Math.abs(t.x - e.x) > 26) return F.windup(e, 0.8, () => { e.cool = 4.5; E.sfx("packet"); W.shoot({ x: e.x + e.face * 16, y: e.y, h: 30, vx: e.face * 84, dmg: 6, text: "PING" }); });
+    F.move(e, x, y, 46, dt);
   };
-  function plugHit(e, h, move, dmg, W) {
-    const king = W.foes.find((o) => o.type === "coldking" && !o.dead);
-    if (king && king.mem.mode === "stuck") { open(king, W, 4.5, "UNPLUGGED! HIT THE COMPRESSOR"); E.sfx("zap"); W.burst(e.x, e.y - 10, 30, ["#FFF6B0", "#35E6FF"]); }
-    e.dead = e.total = 0.2;
-    return false;
+
+  /* ---------- the computer hosts ---------- */
+  const at = (W, h, e, wait) => { const s = e.x < W.camX + 40 ? 1 : e.x > W.camX + 280 ? -1 : h.x < e.x ? -1 : 1; return { x: e.x + s * (e.def.hw + 14), y: e.y, tol: 5, face: -s, act: "punch", wait }; };
+  function guide(h, W, partner) {
+    if (!W.locked) return null;
+    const k = king(W), m = k && k.mem, mid = (W.floor[0] + W.floor[1]) / 2, help = helper(h);
+    if (k) {
+      if (m.mode === "open" && m.T > 0.8) return null;
+      const lead = help ? partner : h;
+      if (m.mode === "charge_tell" || m.mode === "charge") { if (m.plan !== m.n) { m.plan = m.n; m.slow = [Math.random() < 0.15, Math.random() < 0.15]; } if (!m.slow[h.i]) return { x: h.x, y: k.y > mid ? W.floor[0] + 3 : W.floor[1] - 3, tol: 3 }; return { x: h.x, y: h.y }; }
+      if (help) return partner.down ? null : { x: clamp(lead.x + sgn(lead.x - k.x) * 26, W.camX + 18, W.camX + 302), y: lead.y > mid ? W.floor[0] + 5 : W.floor[1] - 5, tol: 6, face: sgn(k.x - h.x) };
+      const x = m.ph === 2 ? W.camX + 26 + h.i * 24 : k.x + out(m) * (92 + h.i * 22); return { x: clamp(x, W.camX + 18, W.camX + 302), y: mid + (h.i ? 14 : -12), tol: 6, face: sgn(k.x - h.x) };
+    }
+    const foes = W.foes.filter((e) => !e.dead && !e.hidden && !(e.downT > 0.3) && e.x > W.camX + 4 && e.x < W.camX + 316), list = points(W);
+    if (help) {
+      // Joao takes the floor controller farthest from the player, and does not always notice what happens there
+      const g = h.ai; if (partner.down) return null;
+      if (!g.post || g.post.spec.sec !== W.sIdx || !W.props.includes(g.post) || W.t > (g.postT || 0)) { g.postT = W.t + 2.5; g.post = list.filter((p) => !up(p)).sort((a, b) => Math.abs(b.x - partner.x) - Math.abs(a.x - partner.x))[0]; }
+      const p = g.post; if (!p) return null;
+      const e = foes.filter((e) => (e.mem.goal === p && Math.abs(e.x - p.x) < 60) || (Math.abs(e.x - h.x) < 46 && Math.abs(e.y - h.y) < 20 && !up(e.mem.goal || p))).sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x))[0];
+      if (e) { if (e.mem.slip == null) e.mem.slip = Math.random() < 0.5; if (e.mem.log > 0 && e.mem.slip) return { x: p.x - 34, y: p.y + 20, tol: 8, face: -1 }; return at(W, h, e, 0.95); }
+      return { x: p.x + (Math.floor(W.t / 1.6) % 2 ? 26 : -26), y: p.y + 14, tol: 6 };
+    }
+    if (!partner.cpu) return null;
+    // nobody plays: both computers stop logins first, then win controllers back
+    const busy = foes.filter((e) => e.mem.log > 0 || (e.mem.goal && Math.abs(e.x - e.mem.goal.x) < 40)).sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x)), e = busy[h.i && busy.length > 1 ? 1 : 0];
+    if (e && e.z > 20) return { x: e.x + (h.x < e.x ? -1 : 1) * 30, y: W.floor[0] + 6, tol: 5, face: sgn(e.x - h.x), act: "jump", wait: 1 };
+    if (e) return at(W, h, e, 0.4);
+    const bad = lost(W).sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x)), p = bad[h.i && bad.length > 1 ? 1 : 0];
+    if (p) { const s = h.x < p.x ? -1 : 1; return { x: p.x + s * 24, y: p.y + 4, tol: 5, face: -s, act: "punch", wait: 0.35 }; }
+    return null;
   }
 
-  const controller = (x, y, drop) => ({ kind: "frzctl", x, y, drop });
+  /* ---------- the stage ---------- */
+  const reset = (W) => { W.temp = 4; W.flags.fz = { ice: [], beep: 0, blob: 0, chased: 0, why: null }; for (const h of W.hosts) { h.frozen = 0; h.ai.post = null; } };
+  const ctl = (sec, id, x, y, lift) => ({ kind: "frzctl", sec, id, x, y, up: lift });
+  const T = (side, delay = 0.3) => ({ type: "toaster", side, delay, hp: 8 }), C = (side, delay = 0.3) => ({ type: "spycam", side, delay });
   STAGE("v2-frozen", {
     level: "v2-frozen",
     title: "1 FROZEN AISLE",
     subtitle: "HACKED FRIDGE CONTROLLERS, 2026",
+    knocks: (W) => W.bossFight() ? 4 : 3,                                 // the first boss forgives one more knockdown
     types: {
-      toaster: { art: "v2-frozen-toaster", label: "TOASTER BOT", cve: "DEFAULT PW", col: "#FFB43D", hp: 6, brain: "melee", speed: 27, hw: 14, tall: 44, reach: 36, dmg: 8, windup: 0.6, cool: 2, sound: "slam", spray: ["#FFB43D", "#E8A552"] },
-      spycam: { art: "v2-frozen-cam", label: "SPY CAM", cve: "DEFAULT PW", col: E.CY, hp: 5, brain: "ranged", speed: 30, hw: 13, tall: 54, dmg: 8, windup: 0.7, cool: 2.8, shotText: "PING" },
-      cart: { art: "v2-frozen-cart", label: "SMART CART", cve: "DEFAULT PW", col: "#FF6B8A", hp: 9, brain: "charger", speed: 24, hw: 19, tall: 42, dmg: 11, windup: 0.75, cool: 2.4, dashSpeed: 135 },
-      melt: { art: "v2-frozen-melt", label: "SPOILED", cve: "TOO WARM", col: "#B9D86A", hp: 4, brain: "melee", speed: 18, hw: 14, tall: 32, reach: 32, dmg: 7, windup: 0.7, cool: 2.2, sound: "splash" },
-      kingdrone: { art: "v2-frozen-cam", label: "DRONE", cve: "BOTNET", col: E.PINK, hp: 4, hw: 13, tall: 54, think: droneThink },
-      kingplug: { art: "v2-frozen-plug", label: "PLUG", cve: "PULL IT", col: E.GOLD, hp: 99, hw: 16, tall: 22, depth: 16, noThrow: true, noSpecial: true, think: () => {}, onHit: plugHit },
-      coldking: { art: "v2-frozen-coldking", label: "THE COLD KING", cve: "FRIDGE BOTNET", col: "#7FE7FF", hp: HP, hw: 40, tall: 118, depth: 18, boss: true, think, onHit: kingHit, under: kingUnder, over: kingOver,
-        spawn(e, W) {
-          const ph = W.flags.kingPhase || 1; W.flags.kingPhase = ph;
-          e.max = HP; e.hp = PER * (4 - ph); e.mem.ph = ph; e.mem.n = 0; e.anim = "roll"; e.animFrame = 0;
-          set(e, "transform", 1.6); if (ph === 3) W.pickups.push({ type: "coffee", x: W.camX + 60, y: W.floor[1] - 8, z: 0, taken: false, loot: true });
-        },
-        death(e, W) { W.shots = []; for (const o of W.foes) if (o !== e && !o.dead) E.foes.kill(o); W.temp = 4; E.sfx("won"); W.say("FRIDGES BACK TO 4C", W.camX + 160, 60, E.LIME, 3); } },
+      v2keep: keeper,
+      toaster: { art: "v2-frozen-toaster", label: "TOASTER BOT", cve: "", col: "#FFB43D", hp: 6, brain: "melee", think: hacker, onHit: struck, over: caughtOver, hacker: true, speed: 34, hw: 14, tall: 44, reach: 36, dmg: 8, windup: 0.6, cool: 2, sound: "slam", spray: ["#FFB43D", "#E8A552"] },
+      spycam: { art: "v2-frozen-cam", label: "SPY CAM", cve: "", col: E.CY, hp: 5, think: hacker, onHit: struck, over: caughtOver, hacker: true, flying: true, speed: 36, hw: 13, tall: 54, dmg: 8, windup: 0.7, cool: 2.8, shotText: "PING" },
+      cart: { art: "v2-frozen-cart", label: "SMART CART", cve: "", col: "#FF6B8A", hp: 9, brain: "charger", speed: 24, hw: 19, tall: 42, dmg: 11, windup: 0.75, cool: 2.4, dashSpeed: 135 },
+      melt: { art: "v2-frozen-melt", label: "SPOILED", cve: "", col: "#B9D86A", hp: 4, brain: "melee", speed: 18, hw: 14, tall: 32, reach: 32, dmg: 7, windup: 0.7, cool: 2.2, sound: "splash" },
+      kingdrone: { art: "v2-frozen-cam", label: "DRONE", cve: "HOLDS CORD", col: E.PINK, hp: 4, hw: 13, tall: 54, flying: true, leave: true, think: droneThink },
+      coldking: { art: "v2-frozen-coldking", label: "THE COLD KING", cve: "FRIDGE BOTNET", col: "#7FE7FF", hp: HP, checkpoints: [PER * 2, PER], hw: 40, tall: 118, depth: 18, boss: true, think, onHit: kingHit, under: kingUnder, over: kingOver,
+        spawn(e, W) { Object.assign(e.mem, { ph: 0, n: 0, sock: LEFT, said: {}, mode: "transform", T: 1.5, age: 0 }); e.anim = "roll"; e.animFrame = 0; W.flags.fz.ice = []; },
+        death(e, W) { W.shots = []; for (const o of W.foes) if (o !== e && !o.dead) E.foes.kill(o); W.temp = 4; W.flags.fz.ice = []; E.sfx("won"); W.say("FRIDGES BACK TO 4C", W.camX + 160, 60, E.LIME, 3); } },
     },
     sections: [
-      { at: 90, text: "THE AISLES ARE HEATING UP", waves: [["toaster"], ["toaster", "toaster"]] },
-      { at: 460, text: "SMASH A CONTROLLER TO RESET THE COLD", waves: [["spycam", "toaster"], ["cart", "toaster"], ["spycam", "toaster", "toaster"]] },
-      { at: 860, text: "DEFAULT PASSWORDS OPEN EVERY DOOR", waves: [["cart", "melt"], ["toaster", "toaster", "spycam"], ["cart", "cart", "melt"]] },
+      { at: 90, waves: [["v2keep"], [{ type: "toaster", side: "R", delay: 0.6 }], [{ type: "toaster", side: "L" }, { type: "toaster", side: "R", delay: 1.5 }], ["toaster", "toaster", { type: "toaster", side: "R", delay: 5 }], ["v2keep"]],
+        enter(W) { hack(W, points(W)[1]); } },
+      { at: 460, waves: [[T("L"), T("R"), T("R", 2), T("L", 4)], [T("R"), T("L"), T("R", 1), { type: "cart", side: "L", delay: 3 }, T("L", 5), T("R", 6)], ["v2keep"]],
+        enter(W) { W.say("KEEP THEM ALL GREEN. AT 50C THE FOOD SPOILS", 0, 0, E.GOLD, 4); } },
+      { at: 860, waves: [[C("R"), T("L"), T("R"), T("L", 5), C("L", 5)], [C("L"), T("R"), T("L"), { type: "cart", side: "R", delay: 2 }, C("R", 5), T("R", 5), T("L", 5.5), T("R", 9)], ["v2keep"]],
+        enter(W) { W.say("CAMS LOG IN ON TOP: JUMP UP AND HIT THEM", 0, 0, E.GOLD, 4); } },
       { at: 1280, boss: "coldking", text: "IT RUNS EVERY FRIDGE IN THE SHOP" },
     ],
-    hazards: [
-      { type: "vent", style: "steam", x: 640, y: 162, w: 26, d: 9, period: 4, dmg: 9 },
-      { type: "vent", style: "steam", x: 1090, y: 140, w: 26, d: 9, period: 3.8, dmg: 9 },
-      { type: "vent", style: "steam", x: 1160, y: 164, w: 26, d: 9, period: 3.8, phase: 1.9, dmg: 9 },
-    ],
+    hazards: [{ type: "vent", style: "steam", x: 668, y: 150, w: 26, d: 9, period: 4.6, dmg: 9 }],
     props: [
-      { kind: "frzgoods", x: 170, y: 140, drop: "coffee" }, { kind: "crate", x: 236, y: 166 }, { kind: "extinguisher", x: 330, y: 134 }, { kind: "crowbar", x: 372, y: 164 },
-      controller(430, 133, "coffee"), { kind: "vending", x: 540, y: 134 }, { kind: "frzice", x: 596, y: 164 }, controller(720, 134, "patch"), { kind: "parcel", x: 700, y: 168, drop: "coffee" },
-      { kind: "powerbox", x: 830, y: 134 }, controller(880, 133, "coffee"), { kind: "frzgoods", x: 950, y: 168, drop: "firewall" }, { kind: "rail", x: 1020, y: 160 }, controller(1125, 133, "health"), { kind: "frzice", x: 1190, y: 150 },
-      { kind: "frzgoods", x: 1330, y: 168, drop: "coffee" }, { kind: "monitor", x: 1362, y: 133, drop: "firewall" }, { kind: "antenna", x: 1400, y: 168 }, { kind: "frzgoods", x: 1548, y: 134, drop: "health" },
+      ctl(0, "A", 144, 131), ctl(0, "B", 245, 131), ctl(0, "C", 346, 131),
+      ctl(1, "A", 516, 131), ctl(1, "B", 616, 168), ctl(1, "C", 716, 131),
+      ctl(2, "A", 916, 166), ctl(2, "B", 1010, 131, 26), ctl(2, "C", 1112, 131),
+      { kind: "frzgoods", x: 196, y: 168, drop: "coffee" }, { kind: "extinguisher", x: 296, y: 168 }, { kind: "crowbar", x: 425, y: 160 },
+      { kind: "frzgoods", x: 556, y: 140, drop: "coffee" }, { kind: "frzice", x: 672, y: 170 }, { kind: "vending", x: 812, y: 133 }, { kind: "parcel", x: 838, y: 166, drop: "coffee" },
+      { kind: "frzgoods", x: 960, y: 170, drop: "coffee" }, { kind: "frzice", x: 1062, y: 168 }, { kind: "rail", x: 1220, y: 160 },
+      { kind: "frzgoods", x: 1330, y: 170, drop: "coffee" }, { kind: "frzgoods", x: 1560, y: 168, drop: "health" },
     ],
-    pickups: [{ type: "coffee", x: 512, on: true }, { type: "patch", x: 978, on: true }, { type: "backup", x: 1302, y: 150 }],
-    start: (W) => { W.temp = 4; seen = new Set(); clock = { blob: 0, burn: 0 }; },
-    retry: (W) => { W.temp = 8; seen = new Set(); },
+    pickups: [{ type: "patch", x: 1044, on: true }, { type: "backup", x: 1262, y: 150 }],
+    guide, start: reset, retry: reset,
+    lostTitle: (W) => W.flags.fz.why,
     update: (W, dt) => {
-      const boss = W.flags.boss && W.locked;
-      W.temp = clamp((W.temp == null ? 4 : W.temp) + (boss ? 0.25 : W.locked ? 1.1 : 0.35) * dt, 4, 50);
-      // a controller that has gone since last step was smashed: the cold comes back
-      const now = new Set(W.props.filter((p) => p.kind === "frzctl"));
-      for (const p of seen) if (!now.has(p)) { W.temp = Math.max(4, W.temp - 20); E.sfx("revive"); W.say("COOLING RESTORED", p.x, p.y - 50, "#BFF2FF", 1.4); W.burst(p.x, p.y - 30, 30, ["#BFF2FF", "#FFFFFF"]); W.stats.resets = (W.stats.resets || 0) + 1; }
-      seen = now;
-      if (W.temp >= 28 && W.locked && !boss && (clock.blob += dt) > 11) { clock.blob = 0; if (W.foes.filter((e) => e.type === "melt").length < 2) { E.foes.spawn("melt", { side: "L", minion: true }); W.say("THE FOOD IS TURNING", W.camX + 160, 52, "#B9D86A", 1.4); } }
-      if (W.temp >= 40 && !boss && (clock.burn += dt) > 2) { clock.burn = 0; for (const h of W.standing()) if (h.hp > 20) { h.hp -= 2; W.say("HOT -2", h.x, h.y - 78, "#FF9A52", 0.6); } }
-      for (const h of W.hosts) if (h.frozen > 0) {
-        const o = W.hosts[1 - h.i], near = !o.down && !(o.frozen > 0) && Math.abs(o.x - h.x) < 26 && Math.abs(o.y - h.y) < 14;
-        h.frozen = h.down ? 0 : h.frozen - dt * (near ? 4 : 1); h.hurt = Math.max(h.hurt, 0.2);
+      const z = W.flags.fz, k = king(W);
+      hold(W, dt);
+      if (k) W.temp = clamp(W.temp + (([0, 8, 16, 30][k.mem.ph || 1]) - W.temp) * dt * 0.4, 4, 40);      // scenery only: the room warms with each phase
+      for (const h of W.hosts) if (h.cpu && !helper(h) && h.z > 6 && !h.act && W.foes.some((e) => !e.dead && e.z > 20 && Math.abs(e.x - h.x) < 44)) { h.face = sgn(W.foes.find((e) => !e.dead && e.z > 20).x - h.x); E.hosts.attack(h, "kick"); }
+      z.ice = z.ice.filter((i) => (i.t -= dt) > 0);
+      for (const h of W.hosts) {
+        h.slow = z.ice.some((i) => Math.abs(i.y - h.y) < 9) && h.z <= 0 ? 0.55 : 1;
+        if (h.frozen > 0) { const o = W.hosts[1 - h.i], near = !o.down && !(o.frozen > 0) && Math.abs(o.x - h.x) < 26 && Math.abs(o.y - h.y) < 14; h.frozen = h.down ? 0 : h.frozen - dt * (near ? 4 : 1); h.hurt = Math.max(h.hurt, 0.2); }
+      }
+      if (W.locked && W.sIdx === 0 && W.wIdx === 1 && !z.taught && W.foes.some((e) => e.mem.goal && Math.abs(e.x - e.mem.goal.x) < 60)) { z.taught = true; W.say("IT KNOWS THE DEFAULT PASSWORD. HIT IT", 0, 0, E.GOLD, 4); }
+    },
+    draw: (W, g, cam, t) => {
+      for (const i of W.flags.fz.ice) { g.globalAlpha = Math.min(0.55, i.t * 0.4); R(0, i.y - 7, 320, 14, "#9FE8FF"); g.globalAlpha = 1; for (let k = 0; k < 12; k++) R((k * 29 + 7) % 320, i.y - 5 + (k * 5) % 9, 9, 1, "#FFFFFF"); }
+      if (cam < 1100) return;
+      const k = king(W), live = k && k.mem.ph ? SOCKETS[k.mem.ph] : [];
+      for (const s of [LEFT, RIGHT]) {
+        const x = 1280 + s - cam, on = live.includes(s), used = k && k.mem.plugged && k.mem.sock === s;
+        box(x - 11, 97, 22, 21, on ? E.GOLD : "#3A4068"); box(x - 9, 99, 18, 17, on ? "#EAF0FF" : "#6A74A0"); R(x - 5, 105, 3, 5, INK); R(x + 3, 105, 3, 5, INK);
+        if (used) box(x - 6, 103, 12, 9, "#262E4E"); if (on) { R(x + 5, 100, 3, 2, Math.floor(t * 4) % 2 ? "#C6FF3D" : "#4A8A20"); if (!k || k.mem.ph !== 2) E.ctext("SOCKET", x, 89, E.GOLD); }
       }
     },
     drawTop: (W, g, cam, t) => {
       for (const h of W.hosts) if (h.frozen > 0) { const x = Math.round(h.x - cam), y = Math.round(h.y - h.z); g.globalAlpha = 0.5; R(x - 15, y - 70, 30, 70, "#9FE8FF"); g.globalAlpha = 1; R(x - 15, y - 70, 30, 2, "#FFFFFF"); R(x - 15, y - 70, 2, 70, "#FFFFFF"); R(x + 8, y - 62, 3, 18, "#FFFFFF"); }
-      // thermometer between the two host panels
-      const v = Math.round(W.temp || 4), col = v >= 40 ? (Math.floor(t * 6) % 2 ? "#FF3D5A" : "#FFD166") : v >= 25 ? "#FF9A52" : "#7FE7FF";
-      R(100, 22, 120, 11, INK); E.text("AISLE " + v + "C", 104, 25, col); R(150, 26, 66, 3, "#1C2940"); R(150, 26, 66 * clamp(v / 50, 0, 1), 3, col); R(150 + 66 * 0.8, 24, 1, 7, "#FF3D5A");
+      if (!W.section || W.section.boss) return;
+      const list = points(W), blink = Math.floor(t * 6) % 2;
+      for (const p of list) {                                                // what each controller needs, over everybody's head
+        const x = Math.round(p.x - cam), y = Math.round(p.y - up(p) - 52); if (x < -20 || x > 340) continue;
+        if (p.hacked) { const b = Math.round(Math.sin(t * 6) * 2); for (let i = 0; i < 5; i++) R(x - 4 + i, y + i + b, 9 - i * 2, 1, blink ? RED : E.GOLD); for (let i = 0; i < HITS; i++) { R(x - 11 + i * 8, y + 8, 6, 3, INK); R(x - 10 + i * 8, y + 9, 4, 1, i < p.taps ? "#6FFFB0" : RED); } }
+        else if (p.log > 0) { E.ctext("LOGIN", x, y - 1, blink ? E.GOLD : "#FFFFFF"); R(x - 16, y + 6, 32, 5, INK); R(x - 15, y + 7, 30 * p.log, 3, p.log > 0.66 ? RED : E.GOLD); }
+        else if (p.safe > 0) { R(x - 11, y + 8, 22, 3, INK); R(x - 10, y + 9, 20 * p.safe / SHIELD, 1, ICE); }
+      }
+      // thermometer and the three controllers, between the two host panels
+      const v = Math.round(W.temp), n = lost(W).length, hot = v >= 38, col = hot ? (blink ? RED : E.GOLD) : v >= 22 ? "#FF9A52" : "#7FE7FF";
+      R(99, 22, 122, 25, INK); R(100, 23, 120, 23, "#0A0F1C"); E.text(v + "C", 104, 26, col); R(122, 26, 70, 5, "#1C2940"); R(122, 26, 70 * clamp(v / SPOIL, 0, 1), 5, col); R(192, 24, 1, 9, RED); E.text("SPOIL", 196, 26, RED);
+      list.forEach((p, i) => { const x = 104 + i * 22; R(x, 35, 18, 9, p.hacked ? (blink ? RED : "#7A1830") : p.log > 0 ? (blink ? E.GOLD : "#7A5A20") : "#1F7A55"); E.ctext(p.spec.id, x + 9.5, 37, "#FFFFFF"); });
+      E.text(n ? "HEAT +" + n : "COOLING", 174, 37, n ? "#FF9A52" : "#7FE7FF");
     },
   });
 })();
 
 ;
 /* enemies/v2-living-cast.js */
-/* Living Room cast: TV-head goon, hijacked TV box, rogue robot vacuum, power strip, and the Prime Time boss. */
+/* Living Room cast: TV-head goon, walking flat screen (whole and broken), hijacked TV box, rogue robot vacuum, power strip, and the Prime Time boss. */
 (function () {
   const INK = EKit.INK;
   const CASE = ["#2A1430", "#4A2448", "#6E3A62", "#9A5A84"], STEEL = ["#1A2038", "#343E62", "#5A6896", "#98A8D8"], WOOD = ["#2E1A12", "#5A3420", "#8A5A34", "#C98A55"],
@@ -9635,6 +10599,30 @@ window.EKit || (window.EKit = (function () {
     S.tube([[6 + lean, -31 + bob, 2.4], [(6 + r[0]) / 2, -24 + bob, 1.6], [r[0], r[1], 1.4]], SKIN);
     S.box(r[0] - 2, r[1] - 3, 9, 5, STEEL); S.px(r[0] + 5, r[1] - 2, "#FF4A55");                          // remote used as a cosh
     if (anim === "attack" && f === 3) for (let i = 0; i < 4; i++) S.gline(34 + i * 2, -38 + i * 6, 40 + i * 2, -39 + i * 6, "#EAF6FF");
+    return { flash: anim === "hurt" && f === 0 };
+  });
+
+  /* flat screen: a big pane on stubby legs, shoving with its frame. The broken one has a hole where the face was */
+  for (const broken of [false, true]) EKit.define(broken ? "v2-living-screen-broken" : "v2-living-screen", { rim: "#35E6FF", bits: BITS, shadow: 17, anims: { idle: 4, walk: 6, attack: 6, hurt: 2, die: 6 } }, (S, anim, f) => {
+    if (anim === "die") return die(S, f, 7, STEEL);
+    const p = anim === "walk" ? f / 6 * Math.PI * 2 : 0, step = anim === "walk" ? Math.sin(p) * 4 : 0, bob = anim === "walk" ? -Math.round(Math.abs(Math.cos(p)) * 2) : f === 2 && anim === "idle" ? -1 : 0;
+    const lean = anim === "attack" ? [-2, -4, -5, 9, 7, 2][f] : anim === "hurt" ? -3 : 0;
+    for (const s of [-1, 1]) { S.tube([[s * 7, -17, 2.4], [s * 8 + s * step, -8, 2], [s * 8 + s * step, -2, 1.8]], PANTS); S.box(s * 8 + s * step - 4, -3, 9, 3, STEEL); }
+    const x = lean, y = -60 + bob;
+    S.box(x - 18, y, 36, 45, STEEL, { bevel: 2 }); S.rect(x - 15, y + 3, 30, 37, INK);
+    if (!broken) {
+      S.rect(x - 14, y + 4, 28, 35, "#0E4A66"); S.rect(x - 14, y + 4, 28, 12, "#1A7A9A"); S.rect(x - 14, y + 4, 28, 2, "#8AF0FF");
+      for (let i = 0; i < 16; i++) { S.rect(x - 12 + i, y + 24 - i, 3, 1, "#C8F8FF"); S.rect(x - 3 + i, y + 36 - i, 1, 1, "#8AF0FF"); }          // the shine that says: solid glass
+      const c = anim === "attack" ? "#FF4A55" : "#EAF6FF"; S.rect(x - 9, y + 13, 6, 5, INK); S.rect(x + 4, y + 13, 6, 5, INK); S.rect(x - 8, y + 14, 4, 3, c); S.rect(x + 5, y + 14, 4, 3, c); S.rect(x - 7, y + 27, 15, 3, INK); S.rect(x - 6, y + 28, 13, 1, c);
+    } else {
+      S.rect(x - 14, y + 4, 28, 35, "#1A1020");
+      for (let i = 0; i < 9; i++) { const a = i * 0.7 + 0.3, r = 9 + (i % 3) * 3; S.line(x, y + 20, x + Math.cos(a) * r, y + 20 + Math.sin(a) * (r + 4), i % 2 ? "#EAF6FF" : "#5A6896"); }
+      for (const [dx, dy, w, h] of [[-14, 4, 8, 6], [7, 4, 7, 9], [-14, 31, 6, 8], [6, 33, 8, 6]]) { S.rect(x + dx, y + dy, w, h, "#1A7A9A"); S.rect(x + dx, y + dy, w, 1, "#8AF0FF"); }
+      S.box(x - 5, y + 14, 11, 11, CASE); S.rect(x - 3, y + 17, 2, 3, "#FF4A55"); S.rect(x + 3, y + 17, 2, 3, "#FF4A55"); if (f % 2) { S.spark(x - 9, y + 26, "#FFD166"); S.spark(x + 10, y + 16, "#35E6FF"); }
+    }
+    S.rect(x + 12, y + 42, 3, 1, broken ? "#5A1018" : "#FF4A55");
+    for (const s of [-1, 1]) S.tube([[x + s * 18, y + 22, 2.2], [x + s * 22, y + 31, 1.8], [x + s * 18 + (anim === "attack" && f > 2 ? 6 : 0), y + 38, 1.8]], CASE);
+    if (!broken) S.halo(x, y + 21, 22, "#35E6FF", 0.07);
     return { flash: anim === "hurt" && f === 0 };
   });
 
@@ -9718,8 +10706,12 @@ window.EKit || (window.EKit = (function () {
       const mo = angry ? 10 : 6 + (Math.floor(t * 6) % 2) * 2; R(sx + 8, sy + 26, 34, mo, INK); for (let i = 0; i < 8; i++) { R(sx + 9 + i * 4, sy + 26, 3, 3, "#EAF6FF"); R(sx + 11 + i * 4, sy + 26 + mo - 2, 3, 2, "#EAF6FF"); }
     }
     if (anim !== "off") R(sx, sy + Math.floor(t * 30) % 42, 50, 1, "rgba(234,246,255,.3)");
-    const rage = E.world.foes.find((e) => e.type === "primetime" && e.hp < e.max * 0.34);
-    if (rage || die) for (let i = 0; i < 22; i++) { R(sx + 12 + [0, 1, 2, 4, 5, 5, 7, 8][i % 8] + (i / 8 | 0) * 9, sy + i, 1, 2, "#EAF6FF"); R(sx + 40 - (i % 5), sy + 40 - i, 1, 2, "#EAF6FF"); }
+    /* every ram leaves its mark: a star of cracks, one more each time */
+    const self = E.world.foes.find((e) => e.type === "primetime"), hits = die ? 7 : self ? self.mem.cracks || 0 : 0;
+    for (let k = 0; k < Math.min(5, hits); k++) {
+      const cx = sx + [38, 12, 30, 8, 44, 24, 20][k], cy = sy + [12, 28, 34, 10, 30, 20, 38][k];
+      for (let a = 0; a < 6; a++) for (let r = 0; r < 5 + ((a * 7 + k * 3) % 5); r++) { const q = a * 1.05 + k + (r > 4 ? 0.35 : 0), px = cx + Math.cos(q) * r * 1.3, py = cy + Math.sin(q) * r * 1.3; if (px > sx && px < sx + 49 && py > sy && py < sy + 41) R(px, py, 1, 1, r < 2 ? INK : r < 4 ? "#EAF6FF" : "#7A92B8"); }
+    }
     if (die) for (let i = 0; i < 40; i++) R(x - 40 + Math.random() * 80, top - 10 + Math.random() * 80, 3, 3, BITS[i % 4]);
   }
   (window.ENEMIES = window.ENEMIES || {})["v2-living-primetime"] = { draw, anims: { idle: 4, walk: 4, raise: 2, slam: 2, beam: 2, open: 2, off: 2, hurt: 2, die: 12 } };
@@ -9832,11 +10824,13 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* stages/v2-living.js */
-/* Living Room: hijacked TV boxes and rogue robot vacuums. Mechanic: rideable vacuum. Boss: Prime Time. */
+/* Living Room: steer the fleet. Jump onto a robot vacuum to ride it; every parked one on screen copies the move.
+   Fists bounce off glass, only a vacuum at full speed (green ring) cracks it. Boss: Prime Time. */
 (function () {
   const INK = "#05070D";
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
   const box = (x, y, w, h, c) => { R(x - 1, y - 1, w + 2, h + 2, INK); R(x, y, w, h, c); };
+  const { clamp } = E;
 
   /* two living-room props of its own: an old telly (zaps when it dies) and a stack of no-name boxes */
   Object.assign(window.PROPS, {
@@ -9848,40 +10842,287 @@ window.EKit || (window.EKit = (function () {
       for (let k = 0; k < 3 - (s > 1); k++) { const o = s && k % 2 ? 3 : k === 1 ? -1 : 0; box(x - 12 + o, f - 7 - k * 8, 24, 6, k % 2 ? "#4A2448" : "#343E62"); R(x - 12 + o, f - 7 - k * 8, 24, 1, "#98A8D8"); R(x + 6 + o, f - 4 - k * 8, 2, 1, Math.sin(t * 6 + k * 2 + x) > 0 ? "#C6FF3D" : "#FF3DCB"); R(x - 9 + o, f - 4 - k * 8, 9, 1, INK); } } },
   });
 
-  /* ---------- the rideable vacuum ---------- */
-  const SPOTS = [{ x: 500, y: 158 }, { x: 880, y: 150 }, { x: 1330, y: 164 }], RIDE = 10;
-  const rides = () => SPOTS.map((s) => ({ x: s.x, y: s.y, state: "parked", t: 0, rider: null, hit: new Map(), smashed: new Set() }));
-  function updateRides(W, dt) {
-    for (const v of W.flags.rides) {
-      if (v.state === "parked") {
-        const h = W.hosts.find((h) => !h.down && !h.fall && !h.hold && !h.plat && h.z <= 0 && h.hurt <= 0 && !W.flags.rides.some((o) => o.rider === h) && Math.abs(h.x - v.x) < 13 && Math.abs(h.y - v.y) < 9);
-        if (h) { v.state = "ridden"; v.rider = h; v.t = RIDE; v.x = h.x; W.stats.rides = (W.stats.rides || 0) + 1; v.px = h.x; v.py = h.y; E.sfx("dash"); W.say("VACUUM HIJACKED BACK!", h.x, h.y - 78, E.LIME, 1.4); }
+  /* ---------- the fleet ----------
+     state: asleep (its section has not begun) | parked | ridden | arrive (driving in from the edge) | flat (recharging) | spent (used up on the glass, rolls away) */
+  const YELLOW = 85, GREEN = 145, TOP = 180, PUSH = 112, BRAKE = 430, COAST = 150, RIDE = 14, RECHARGE = 4;
+  const HOMES = [[165, 152, 0], [432, 134, 1], [432, 151, 1], [432, 168, 1], [800, 138, 2], [900, 166, 2]];   // x, y, section
+  const make = (x, y, o) => Object.assign({ x, y, vx: 0, state: "parked", t: RIDE, rider: null, hit: new Map(), smashed: new Set(), copy: false, flash: 0 }, o);
+  const fresh = (W) => { W.flags.fleet = HOMES.map(([x, y, sec]) => make(x, y, { sec, state: sec <= W.sIdx ? "parked" : "asleep" })); if (pair(W) && !W.sIdx) W.flags.fleet.push(make(140, 168, { sec: 0 })); W.flags.air = [null, null]; W.flags.lack = 0; W.flags.coach = {}; W.flags.drive = {}; };
+  const fleet = (W) => W.flags.fleet || [];
+  const mount = (W, h) => fleet(W).find((v) => v.rider === h) || null;
+  const seen = (W, v, m = 6) => v.x > W.camX + m && v.x < W.camX + 320 - m;
+  const ready = (W, v) => (v.state === "parked" || v.state === "arrive") && seen(W, v, 2);
+  const played = (W) => W.hosts.some((h) => !h.cpu);
+  const pair = (W) => W.hosts.every((h) => !h.cpu);           // two people: one vacuum each, and no harm from each other's
+  const level = (v) => { const s = Math.abs(v.vx); return s >= GREEN ? 2 : s >= YELLOW ? 1 : 0; };
+  const RING = ["#98A8D8", "#FFD166", "#C6FF3D"];
+  /* one instruction at a time on the bottom strip, and not the same one again for a while */
+  function coach(W, text, every = 7, col = E.GOLD) {
+    const c = W.flags.coach; if (!played(W) || W.hint || W.t - (c[text] == null ? -99 : c[text]) < every) return;
+    c[text] = W.t; W.say(text, W.camX + 160, 52, col, 2.6);
+  }
+  const jumpKey = (h) => (E.touch ? "" : (h.i ? "; " : "H "));
+
+  function getOn(W, h, v) {
+    E.props.drop(h); h.plat = null; v.state = "ridden";   // the sofa ledge never steals a jump meant for the vacuum
+    v.rider = h; v.vx = 0; v.py = v.y = h.y = clamp(v.y, W.floor[0], W.floor[1]); h.x = v.x; h.z = 0; h.vz = 0; h.act = null; h.queued = false;
+    v.lastHurt = h.hurt; W.stats.rides = (W.stats.rides || 0) + 1; E.sfx("lift"); W.burst(h.x, h.y - 4, 10, [E.LIME, E.WHITE]);
+  }
+  /* why: jump | knock | flat | crack */
+  function getOff(W, v, why) {
+    const h = v.rider; if (!h) return; v.rider = null; v.freed = { h, t: W.t };
+    if (why === "crack") { v.state = "spent"; v.vx = -v.dir * 230; return; }
+    if (why === "flat") { v.state = "flat"; v.t = RECHARGE; v.vx = 0; W.say("BATTERY FLAT", h.x, h.y - 78, E.DIM); E.sfx("miss"); return; }
+    v.state = "parked"; if (why === "knock") { v.vx *= 0.2; W.burst(h.x, h.y - 6, 14, [E.WHITE, E.PINK]); }
+  }
+  /* a host coming down on a parked vacuum, or on a rogue one, takes it over. A computer partner beside a human never does */
+  function boarding(W) {
+    W.hosts.forEach((h, i) => {
+      const air = W.flags.air, up = h.z > 0 && !h.plat;
+      if (up && !air[i]) air[i] = { off: !!W.flags.leaving && W.flags.leaving === h, kick: false };
+      const a = air[i]; if (!a) return;
+      if (h.act === "jumpkick") a.kick = true;
+      const allowed = !a.off && !a.kick && !h.down && !h.fall && !E.hosts.helper(h) && !mount(W, h) && (!h.cpu || W.flags.drive.host === h);
+      if (allowed && (!up || (h.vz < 0 && h.z < 35))) {
+        const near = (o, dx, dy) => Math.abs(o.x - h.x) < dx && Math.abs(o.y - h.y) < dy;
+        const rogue = W.foes.find((e) => e.type === "vac" && !e.dead && near(e, 25, 14));
+        const v = !up && fleet(W).filter((v) => ready(W, v) && near(v, 24, 13)).sort((p, q) => Math.hypot(p.x - h.x, p.y - h.y) - Math.hypot(q.x - h.x, q.y - h.y))[0];
+        if (rogue) {
+          W.foes = W.foes.filter((e) => e !== rogue); const n = make(rogue.x, rogue.y, { stolen: true }); fleet(W).push(n); getOn(W, h, n);
+          W.stats.stolen = (W.stats.stolen || 0) + 1; W.say("STOLEN!", h.x, h.y - 78, E.LIME, 1); E.power.gain(h, 6); air[i] = null; return;
+        }
+        if (v) { getOn(W, h, v); air[i] = null; return; }
+      }
+      if (!up) air[i] = null;
+    });
+    W.flags.leaving = null;
+  }
+  /* each section starts with its own vacuums, where they were parked; the last ones stay behind. A ride in progress goes on */
+  function wake(W) { W.flags.fleet = fleet(W).filter((v) => v.state === "ridden" || v.sec >= W.sIdx); for (const v of fleet(W)) if (v.state === "asleep" && v.sec === W.sIdx) { v.state = "parked"; v.flash = 0.6; } }
+  const crash = (W, h, dmg, dir) => { E.hosts.damage(h, dmg, dir); };
+
+  function updateFleet(W, dt) {
+    const F = W.flags; F.lead = null;
+    for (const e of W.foes) if (e.def.noThrow) { e.wobble = 0; e.stun = 0; }   // glass and vacuums are not for throwing
+    for (const v of fleet(W)) {
+      v.flash = Math.max(0, v.flash - dt); v.copy = false;
+      if (v.state === "ridden") {
+        const h = v.rider; v.t -= dt;
+        if (h.down || h.fall || h.getup > 0) { getOff(W, v, "knock"); continue; }
+        if (h.z > 0 || h.plat) { F.leaving = h; getOff(W, v, "jump"); continue; }
+        if (v.t <= 0) { getOff(W, v, "flat"); continue; }
+        // the step the host just took is the steering; the vacuum answers with its own speed
+        const step = h.x - v.x; let dir = h.hurt > 0.1 || Math.abs(step) < 0.02 || Math.abs(step) > 5 ? 0 : Math.sign(step); const was = level(v);
+        if (!dir && h.cpu && h.hurt <= 0.1 && F.drive.go && W.t - F.drive.goT < 1.5) dir = F.drive.go;   // a computer driver that dodges sideways holds its speed
+        if (h.hurt > v.lastHurt + 0.1) { v.vx *= 0.25; } v.lastHurt = h.hurt;
+        if (!dir) v.vx = Math.sign(v.vx) * Math.max(0, Math.abs(v.vx) - COAST * dt);
+        else if (v.vx * dir < 0) v.vx += dir * BRAKE * dt; else v.vx = dir * Math.min(TOP, Math.abs(v.vx) + PUSH * dt);
+        const x0 = W.camX + 14, x1 = Math.min(W.camX + 306, W.width - 14);
+        v.x += v.vx * dt; if (v.x < x0 || v.x > x1) { v.x = clamp(v.x, x0, x1); v.vx = 0; }
+        let lo = W.floor[0], hi = W.floor[1];                  // the fleet keeps its lanes: the leader stops where the outermost copy meets the edge
+        if (W.locked) for (const c of fleet(W)) if (c !== v && c.state === "parked" && seen(W, c, 0)) { lo = Math.max(lo, W.floor[0] + v.py - c.y); hi = Math.min(hi, W.floor[1] + v.py - c.y); }
+        v.y = clamp(h.y + (h.y - v.py) * 0.6, Math.min(lo, v.py), Math.max(hi, v.py)); v.dy = v.y - v.py; v.py = v.y;
+        h.x = v.x; h.y = v.y; h.moving = false; if (v.vx) h.face = Math.sign(v.vx);
+        const now = level(v); if (now > was) { E.sfx(now === 2 ? "v2motor2" : "v2motor1"); v.flash = 0.25; }
+        F.lead = F.lead || v;
+      } else if (v.state === "arrive") {
+        const d = v.to - v.x; v.x += Math.sign(d) * Math.min(Math.abs(d), 130 * dt); if (Math.abs(d) < 1) { v.state = "parked"; v.t = RIDE; }
+      } else if (v.state === "flat") { v.t -= dt; if (v.stolen && v.t <= RECHARGE - 1) v.state = "gone"; else if (v.t <= 0) { v.state = "parked"; v.t = RIDE; } }
+      else if (v.state === "spent") { v.x += v.vx * dt; if (!seen(W, v, -30)) v.state = "gone"; }
+      else if (Math.abs(v.vx) > 1) {                          // parked, still rolling after its rider left
+        v.vx = Math.sign(v.vx) * Math.max(0, Math.abs(v.vx) - COAST * dt); v.x = clamp(v.x + v.vx * dt, W.camX + 14, W.camX + 306);
+      }
+    }
+    // every parked vacuum on screen copies the leader
+    const L = F.lead;
+    if (L) for (const v of fleet(W)) {
+      if (v.state !== "parked" || !W.locked || !seen(W, v, 0)) continue;
+      v.copy = true; v.vx = L.vx; v.x += v.vx * dt; v.y = clamp(v.y + (L.dy || 0), W.floor[0], W.floor[1]);
+      const x0 = W.camX + 14, x1 = Math.min(W.camX + 306, W.width - 14); if (v.x < x0 || v.x > x1) { v.x = clamp(v.x, x0, x1); v.vx = 0; }
+    }
+    /* left alone they shuffle apart into their own lanes and off the walls, so the next ride always has a line and room */
+    if (!L) for (const v of fleet(W)) {
+      if (v.state !== "parked" || Math.abs(v.vx) > 1 || !W.locked) continue;
+      const lo = W.camX + 30, hi = W.camX + 290; if (v.x < lo) v.x += 22 * dt; if (v.x > hi) v.x -= 22 * dt;
+      for (const o of fleet(W)) if (o !== v && o.state === "parked" && Math.abs(o.y - v.y) < 14) v.y = clamp(v.y + (v.y > o.y || (v.y === o.y && v.x > o.x) ? 9 : -9) * dt, W.floor[0] + 4, W.floor[1] - 4);
+    }
+    else for (const v of fleet(W)) if (v.copy) for (const o of fleet(W)) if (o !== v && (o.copy || o === L) && Math.abs(o.y - v.y) < 13) v.y = clamp(v.y + (v.y > o.y || (v.y === o.y && v.x > o.x) ? 24 : -24) * dt, W.floor[0], W.floor[1]);   // one that joins late finds its own lane
+    F.fleet = fleet(W).filter((v) => v.state !== "gone" && v.x > W.camX - 60);
+    // two vacuums never share a spot: the rider bumps off, the others nudge apart
+    for (const a of F.fleet) for (const b of F.fleet) {
+      if (a === b || b.state === "spent" || a.state === "spent" || b.state === "ridden") continue;
+      const dx = b.x - a.x; if (Math.abs(dx) >= 34 || Math.abs(b.y - a.y) >= 9) continue;
+      const s = dx < 0 ? -1 : 1;
+      if (a.state === "ridden" && a.vx * s - b.vx * s > 60) { a.vx = -s * 40; E.sfx("block"); W.burst(a.x + s * 16, a.y - 4, 8, [E.WHITE, E.GOLD]); crash(W, a.rider, 6, -s); }
+      b.x = clamp(b.x + s * 60 * dt, W.camX + 14, W.camX + 306);
+    }
+    for (const v of F.fleet) if (v.state === "ridden" || (v.state === "parked" && Math.abs(v.vx) > 50)) ram(W, v);
+    boarding(W);
+  }
+
+  /* whatever a moving vacuum runs into */
+  function ram(W, v) {
+    const s = Math.abs(v.vx), dir = Math.sign(v.vx) || 1, lv = level(v), rider = v.rider;
+    const recent = (k, t = 0.8) => W.t - (v.hit.has(k) ? v.hit.get(k) : -9) < t;
+    if (s > 60) for (const h of W.standing()) {              // it does not care who is standing there
+      if (h === rider || mount(W, h) || h.z > 9 || h.plat || recent(h, 1) || (v.freed && v.freed.h === h && W.t - v.freed.t < 1) || Math.abs(h.x - v.x) > 20 || Math.abs(h.y - v.y) > 8) continue;
+      if (pair(W)) { h.x = clamp(h.x + dir * 6, W.camX + 14, W.camX + 306); h.y = clamp(h.y + (h.y < v.y ? -14 : 14), W.floor[0], W.floor[1]); if (!recent(h, 4)) { v.hit.set(h, W.t); W.say("OUCH!", h.x, h.y - 72, h.col, 0.7); } continue; }   // nudged out of the lane
+      v.hit.set(h, W.t); E.hosts.damage(h, 8, dir); W.say("OUCH!", h.x, h.y - 72, h.col, 0.7);
+    }
+    for (const e of [...W.foes]) {
+      const wide = e.def.boss ? (e.mem.phase === 3 ? 11 : 20) : e.type === "plug" ? 15 : 13, gap = Math.abs(e.x - v.x) - e.def.hw - 15;
+      if (e.dead || e.hidden || e.thrown || gap > 0 || Math.abs(e.y - v.y) > wide) continue;
+      if (e.type === "plug") {                                // a fast vacuum breaks a strip at once, a slower one dents it
+        if (recent(e) || s < 45 || (e.x - v.x) * dir < 0) continue;
+        v.hit.set(e, W.t); v.vx = -dir * 55; E.sfx(lv ? "slam" : "block"); if (dark(W) || !lv) continue;
+        if (rider) { if (lv === 2) getOff(W, v, "jump"); E.power.gain(rider, lv === 2 ? 8 : 4); }
+        E.foes.hurt(e, lv === 2 ? e.hp : 5, dir); continue;
+      }
+      const glass = e.def.glass && !e.mem.cracked;
+      if (glass && (e.x - v.x) * dir < 0) continue;          // moving away from it
+      if (e.def.boss && (e.mem.mode === "open" || e.mem.mode === "off")) {   // already down: a fast vacuum still hurts it, a slow one just stops
+        if (recent(e, 1)) continue; v.hit.set(e, W.t); v.vx = -dir * 50; if (!lv) continue;
+        E.sfx("slam"); W.impact(0.05, 3); W.burst(e.x - dir * 24, e.y - 20, 16, ["#FFF6B0", E.PINK]); E.foes.hurt(e, (lv === 2 ? 12 : 6) * (e.mem.mode === "off" ? 2 : 1), dir); W.say("CRUSH!", e.x, e.y - 86, E.GOLD, 0.6); continue;
+      }
+      if (glass) {
+        if (recent(e, 0.5)) continue;
+        if (s < (e.def.boss ? 45 : YELLOW) || (v.slip === e && W.t - v.slipT < 0.1)) { v.slip = e; v.slipT = W.t; continue; }   // setting off right beside it: squeeze past
+        if (lv === 2 && !(e.def.boss && e.mem.phase === 3)) { v.hit.set(e, W.t); v.dir = dir; e.def.crack(e, v, W, dir); if (v.state === "spent") return; continue; }
+        // too slow: thrown back
+        v.x = e.x - dir * (e.def.hw + 15); if (rider) rider.x = v.x;
+        v.hit.set(e, W.t); E.sfx("block"); W.burst(e.x - dir * e.def.hw, v.y - 18, 10, ["#EAF6FF", "#35E6FF"]);
+        W.say(lv === 2 ? "POWERED!" : "TOO SLOW!", e.x, e.y - Math.min(e.def.tall, 70) - 10, lv === 2 ? E.CY : E.WHITE, 0.8);
+        if (rider && e.def.bounce) { v.t = Math.max(1.5, v.t - 3); getOff(W, v, "knock"); rider.x -= dir * 10; E.hosts.damage(rider, e.def.bounce, -dir); }
+        v.vx = -dir * 55; if (e.def.boss && lv === 2) coach(W, "BREAK A POWER STRIP FIRST", 4);
         continue;
       }
-      if (v.state !== "ridden") continue;
-      const h = v.rider; v.t -= dt;
-      if (h.down || h.fall || h.z > 0 || h.plat || v.t <= 0) { v.state = v.t <= 0 ? "gone" : "parked"; if (v.t <= 0) { W.burst(h.x, h.y - 4, 24, ["#8A97DE", "#FF3DCB", "#EAF6FF"]); W.say("BATTERY FLAT", h.x, h.y - 78, E.DIM); } v.x = E.clamp(h.x - h.face * 24, W.camX + 16, W.camX + 304); v.rider = null; continue; }
-      // it carries the rider: whatever step they took, take it again (and then some)
-      h.x = E.clamp(h.x + (h.x - v.px) * 1.3, W.camX + 12, Math.min(W.camX + 308, W.width - 12));
-      h.y = E.clamp(h.y + (h.y - v.py) * 0.7, W.floor[0], W.floor[1]);
-      v.px = h.x; v.py = h.y; v.x = h.x; v.y = h.y;
-      for (const e of W.foes) {
-        if (e.dead || e.hidden || Math.abs(e.x - h.x) > e.def.hw + 16 || Math.abs(e.y - h.y) > 12 || W.t - (v.hit.get(e) || -9) < 0.8) continue;
-        const dir = e.x < h.x ? -1 : 1;
-        if (e.def.boss) { if (e.mem.mode !== "open" && e.mem.mode !== "off") continue; v.hit.set(e, W.t); E.foes.hurt(e, 2, dir); }
-        else { v.hit.set(e, W.t); E.foes.hurt(e, 4, dir, true); }
-        E.sfx("slam"); W.burst(e.x, e.y - 18, 12, ["#FFF6B0", E.PINK]); W.say("BONK", e.x, e.y - 50, E.GOLD, 0.6);
-      }
-      E.props.smash(h.x, h.y, 16, v.smashed, h.face);
+      if (recent(e) || s < 30) continue;
+      v.hit.set(e, W.t);
+      E.foes.hurt(e, [1, 4, 9][lv], dir, lv > 0); v.vx *= lv === 2 ? 0.93 : lv ? 0.8 : 0.3;
+      E.sfx(lv ? "slam" : "hit"); W.burst(e.x, e.y - 18, 12, ["#FFF6B0", E.PINK]); if (lv) { W.impact(0.03, 1.5); W.say(v.copy ? "CRUSH!" : "BONK", e.x, e.y - 50, E.GOLD, 0.6); }
+      if (rider || F0(W)) E.power.gain(rider || F0(W), 4);
     }
+    if (s > 60) E.props.smash(v.x, v.y, 14, v.smashed, dir);
   }
-  function drawRide(W, g, v, cam) {
-    const x = Math.round(v.x - cam), y = Math.round(v.y), on = v.state === "ridden";
-    if (v.state === "gone" || x < -24 || x > 344) return;
-    E.oval(x, y + 1, 20, 4, "rgba(3,4,10,.55)"); E.oval(x, y - 3, 19, 5, INK); E.oval(x, y - 4, 18, 4, "#4A8A5A"); E.oval(x, y - 6, 15, 3, "#C6FF3D"); E.oval(x, y - 7, 7, 2, "#EAF6FF");
-    R(x - 16, y - 3, 33, 1, "#1C3A24"); R(x + (v.rider && v.rider.face < 0 ? -15 : 12), y - 5, 3, 2, "#FF4A55");
-    if (on) { for (let i = 1; i < 5; i++) if (v.rider.moving) R(x - v.rider.face * (18 + i * 5), y - 3 - (i % 2) * 3, 4, 1, "rgba(234,246,255,.6)"); R(x - 14, y + 5, 28, 3, INK); R(x - 13, y + 6, 26 * v.t / RIDE, 1, E.LIME); }
-    else if (Math.floor(W.t * 3) % 2) { E.ctext("RIDE ME", x, y - 26, E.LIME); R(x - 1, y - 18, 3, 3, E.LIME); R(x, y - 15, 1, 2, E.LIME); }
+  const F0 = (W) => W.flags.lead && W.flags.lead.rider;
+
+  /* something here needs a ram and there is nothing left to ride: one drives in from the far edge */
+  function arrive(W, side) {
+    const o = fleet(W).find((v) => v.state === "parked" || v.state === "arrive"), y = o ? (o.y > W.floor[0] + 24 ? W.floor[0] + 10 : W.floor[1] - 10) : clamp(W.floor[0] + 24 + (Math.random() - 0.5) * 16, W.floor[0], W.floor[1]); fleet(W).push(make(W.camX + (side < 0 ? -20 : 340), y, { state: "arrive", to: W.camX + (side < 0 ? 26 : 294) })); }
+  function supply(W, dt) {
+    const F = W.flags; if (!W.locked || W.phase !== "play" || (W.section && W.section.boss)) { F.lack = 0; return; }
+    const glass = W.foes.find((e) => e.def.glass && !e.dead && !e.mem.cracked), any = fleet(W).filter((v) => v.state !== "spent" && v.state !== "asleep" && seen(W, v, -30)).length + W.foes.filter((e) => e.type === "vac" && !e.dead).length;
+    F.lack = glass && any < (pair(W) ? 2 : 1) ? F.lack + dt : 0;
+    if (F.lack > 1.5) { F.lack = 0; arrive(W, glass.x > W.camX + 160 ? -1 : 1); }
+  }
+
+  /* what the person needs to know next, one line at a time */
+  function teach(W) {
+    if (W.phase !== "play" || !W.locked) return;
+    const glass = W.foes.find((e) => e.def.glass && !e.dead && !e.mem.cracked), you = W.hosts.find((h) => !h.cpu && !h.down); if (!you) return;
+    const on = mount(W, you), boss = W.foes.find((e) => e.def.boss && !e.dead);
+    if (boss && (boss.mem.mode === "open" || boss.mem.mode === "off")) return;
+    if (boss && boss.mem.phase === 3) { coach(W, "PUNCH OR KICK A POWER STRIP TO CUT THE POWER", 8); return; }
+    if (!glass) return;
+    if (on) { if (level(on) === 0 && W.sIdx < 2) coach(W, "HOLD ONE WAY UNTIL THE RING IS GREEN", 9); return; }
+    if (fleet(W).some((v) => ready(W, v))) coach(W, "HIT THE GLASS, OR JUMP ON A VACUUM AND RAM IT", 9);
+    else if (W.foes.some((e) => e.type === "vac" && !e.dead)) coach(W, "JUMP AND LAND ON A ROGUE VACUUM TO STEAL IT", 9);
+  }
+
+  /* ---------- drawing the fleet ---------- */
+  function ring(x, y, rx, ry, c, from = 0, to = 1, w = 2) { for (let i = 0; i < 64; i++) { const u = i / 64; if (u < from || u > to) continue; const a = u * 6.283 - 1.571; R(x + Math.cos(a) * rx - w / 2, y + Math.sin(a) * ry - w / 2, w, w, c); } }
+  function drawVac(W, g, v, cam) {
+    const x = Math.round(v.x - cam), on = v.state === "ridden", y = Math.round(v.y) + (on ? 4 : 0), lv = level(v), dead = v.state === "flat" || v.state === "spent" || v.state === "asleep", T = W.t;
+    if (x < -30 || x > 350) return;
+    const live = on || v.copy, col = RING[lv], dir = Math.sign(v.vx) || (on ? v.rider.face : 1);
+    if (live) {                                              // the ring fills with speed, then turns yellow, then green
+      const u = Math.min(1, Math.abs(v.vx) / GREEN), blink = lv === 2 && Math.floor(T * 14) % 2;
+      g.globalAlpha = 0.28; E.oval(x, y - 2, 26, 8, col); g.globalAlpha = 1;
+      ring(x, y - 2, 27, 9, INK, 0, 1, 4); ring(x, y - 2, 27, 9, "#3A4468"); ring(x, y - 2, 27, 9, blink ? "#EEFFB8" : col, 0, u, on ? 3 : 2);
+      if (lv === 2) ring(x, y - 2, 31, 11, col, 0, 1, 1);
+      for (let i = 1; i <= lv * 3 + (Math.abs(v.vx) > 40 ? 2 : 0); i++) R(x - dir * (26 + i * 7 + (Math.floor(T * 30) + i * 3) % 6), y - 12 + (i * 5) % 14, 8 + lv * 5, lv === 2 ? 2 : 1, i % 2 ? col : "rgba(234,246,255,.7)");
+      if (lv === 2) for (let k = 0; k < 2; k++) for (let j = -3; j <= 3; j++) R(x + dir * (35 + k * 6 - Math.abs(j)), y - 3 + j, 2, 1, col);
+    }
+    E.oval(x, y + 1, 20, 4, "rgba(3,4,10,.55)"); E.oval(x, y - 3, 19, 5, INK); E.oval(x, y - 4, 18, 4, dead ? "#343E62" : "#4A8A5A"); E.oval(x, y - 6, 15, 3, dead ? "#5A6896" : live ? "#C6FF3D" : "#8AD0A0"); E.oval(x, y - 7, 7, 2, dead ? "#343E62" : "#EAF6FF");
+    R(x - 16, y - 3, 33, 1, "#1C3A24"); R(x + dir * 13 - 1, y - 5, 3, 2, dead ? "#5A6896" : "#FF4A55");
+    if (v.copy) for (let k = 0; k < 3; k++) { const q = (T * 1.6 + k / 3) % 1; for (let i = -2; i <= 2; i++) R(x + i * (1 + q * 4), y - 14 - q * 10 + Math.abs(i), 2, 1, k ? "#C6FF3D" : "#EAF6FF"); }   // it listens to the leader
+    if (on) { R(x - 15, y + 7, 30, 4, INK); R(x - 14, y + 8, 28 * clamp(v.t / RIDE, 0, 1), 2, v.t < 3 && Math.floor(T * 8) % 2 ? "#FF4A55" : E.LIME); }
+    else if (v.state === "flat") { R(x - 9, y - 19, 18, 7, INK); R(x + 9, y - 17, 2, 3, INK); R(x - 8, y - 18, 16 * (1 - v.t / RECHARGE), 5, E.GOLD); }
+  }
+  /* arrow and button over anything a person can jump on */
+  function invite(W, x, y, h) {
+    const b = Math.floor(W.t * 4) % 2 * 2, near = Math.abs(h.x - W.camX - x) < 60 && Math.abs(h.y - y) < 24;
+    for (let i = 0; i < 5; i++) { R(x - 5 + i, y - 22 + b + i, 11 - i * 2, 1, INK); R(x - 4 + i, y - 23 + b + i, 9 - i * 2, 1, E.LIME); } R(x - 1, y - 28 + b, 3, 5, E.LIME);
+    if (near) E.ctext(jumpKey(h) + "JUMP ON", clamp(x, 22, 298), y - 37, E.LIME);
+  }
+  function drawTop(W, g, cam) {
+    if (W.phase !== "play") return;
+    const you = W.hosts.find((h) => !h.cpu && !h.down && !mount(W, h)); if (!you || you.z > 0) return;
+    const need = W.foes.some((e) => e.def.glass && !e.dead && !e.mem.cracked && e.mem.phase !== 3), boss = W.foes.find((e) => e.def.boss && !e.dead); if (boss && (boss.mem.mode === "open" || boss.mem.mode === "off")) return;
+    for (const v of fleet(W)) if (ready(W, v) && (need || Math.abs(v.x - you.x) < 110)) invite(W, Math.round(v.x - cam), Math.round(v.y), you);
+    for (const e of W.foes) if (e.type === "vac" && !e.dead && e.mem.halt > 0) invite(W, Math.round(e.x - cam), Math.round(e.y) - 8, you);
+  }
+  /* a target on glass while somebody is fast enough to break it */
+  function aimed(W, x, y, w, h) {
+    const L = W.flags.lead; if (!L || level(L) < 2) return; const o = Math.floor(W.t * 10) % 2 * 2;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) { const px = x + sx * (w + o), py = y + sy * (h + o); R(px - (sx > 0 ? 7 : 0), py, 8, 2, E.LIME); R(px, py - (sy > 0 ? 6 : 0), 2, 8, E.LIME); }
+  }
+
+  /* motor notes, rising with the ring */
+  const motor = (f0, f1, dur) => () => { const ac = E.audio.ac, at = ac.currentTime, o = ac.createOscillator(), v = ac.createGain(); o.type = "sawtooth"; o.frequency.setValueAtTime(f0, at); o.frequency.exponentialRampToValueAtTime(f1, at + dur); v.gain.setValueAtTime(0.07, at); v.gain.exponentialRampToValueAtTime(0.001, at + dur); o.connect(v); v.connect(ac.destination); o.start(at); o.stop(at + dur); };
+  Object.assign(E.audio.SFX, { v2motor1: motor(110, 260, 0.35), v2motor2: motor(260, 780, 0.45) });
+
+  /* ---------- computer players ---------- */
+  /* stage.guide. Beside a human João never rides: he stops rogue vacuums, pulls bugs into the vacuum's lane and hops over it.
+     With no human the first host who is up does the riding, so the level can be watched and checked. */
+  function guide(h, W, partner) {
+    const F = W.flags, mine = mount(W, h), helper = E.hosts.helper(h), boss = W.foes.find((e) => e.def.boss && !e.dead), rogues = W.foes.filter((e) => e.type === "vac" && !e.dead && e.entered);
+    const open = boss && (boss.mem.mode === "open" || boss.mem.mode === "off");
+    if (!mine) for (const v of fleet(W)) if (Math.abs(v.vx) > 60 && v.state !== "spent" && (h.x - v.x) * v.vx > 0 && Math.abs(h.x - v.x) < 52 && Math.abs(h.y - v.y) < 13 && h.z <= 0) {
+      if (F.hop !== v || W.t - F.hopT > 1.2) { F.hop = v; F.hopT = W.t; F.hopOk = Math.random() < 0.8; } if (F.hopOk) { E.hosts.jump(h); return null; }
+    }
+    // last phase: off the vacuum and onto the nearest strip. A helper takes the one its partner is not at
+    const plugs = boss && boss.mem.phase === 3 && !open && !partner.down ? W.foes.filter((e) => e.type === "plug" && !e.dead && e.entered) : [];
+    if (plugs.length && h.cpu) {
+      if (mine) { if (Math.abs(mine.vx) < 60 && h.z <= 0) E.hosts.jump(h); return { x: h.x, y: h.y, tol: 5 }; }
+      const e = plugs.sort((a, b) => helper ? Math.abs(b.x - partner.x) - Math.abs(a.x - partner.x) : Math.abs(a.x - h.x) - Math.abs(b.x - h.x))[0], s = e.x > W.camX + 160 ? -1 : 1;
+      return { x: e.x + s * 36, y: e.y, tol: 5, face: -s, act: "punch", wait: helper ? 0.8 : 0.45 };
+    }
+    if (helper) {
+      const v = mount(W, partner);
+      if (open || partner.down) return null;
+      const live = rogues.filter((e) => !(e.mem.halt > 0)).sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x))[0];
+      if (live && !v && (boss || W.foes.some((e) => e.def.glass && !e.mem.cracked && !e.dead))) { const s = h.x < live.x ? -1 : 1; return { x: clamp(live.x + s * 34, W.camX + 14, W.camX + 306), y: live.y, tol: 7, face: -s, act: "punch", wait: 0.7 }; }
+      if (boss) return { x: clamp(boss.x + (boss.x > W.camX + 160 ? -118 : 118), W.camX + 20, W.camX + 300), y: partner.y > W.floor[0] + 23 ? W.floor[0] + 6 : W.floor[1] - 6, tol: 8 };
+      if (v && Math.abs(v.vx) > 30 && W.foes.some((e) => !e.dead && !e.def.glass)) { const d = Math.sign(v.vx); return { x: clamp(v.x + d * 150, W.camX + 24, W.camX + 296), y: v.y, tol: 10, face: -d }; }
+      return null;
+    }
+    if (!h.cpu || !partner.cpu) return null;
+    /* both computer: who drives */
+    const D = F.drive; if (!D.host || D.host.down) D.host = W.hosts.find((a) => !a.down) || h;
+    if (mine) {
+      const marks = W.foes.filter((e) => !e.dead && e.type !== "vac" && e.def.glass && !e.mem.cracked && !(e.def.boss && e.mem.phase === 3));
+      const any = marks[0] || W.foes.find((e) => !e.dead && !e.def.boss && e.entered);
+      if (open || !any) { D.go = 0; if (h.z <= 0 && Math.abs(mine.vx) < 60) E.hosts.jump(h); return { x: h.x, y: h.y, tol: 5 }; }
+      if (!marks.includes(D.mark)) { D.mark = marks.sort((a, b) => Math.abs(b.x - h.x) - Math.abs(a.x - h.x))[0] || any; D.run = false; }
+      // back off to the far wall, then hold one way until it lands
+      const e = D.mark, room = Math.abs(e.x - h.x) - e.def.hw, L = W.camX + 14, Q = W.camX + 306;
+      if (D.run && (e.x - h.x) * D.dir < 0) D.run = false;
+      if (!D.run && (room > 130 || (h.x < L + 5 && e.x > h.x) || (h.x > Q - 5 && e.x < h.x))) { D.run = true; D.dir = Math.sign(e.x - h.x); }
+      D.go = D.run ? D.dir : e.x > W.camX + 160 ? -1 : 1; D.goT = W.t;
+      return { x: D.run ? h.x + D.dir * 60 : e.x > W.camX + 160 ? L : Q, y: e.y, tol: 4 };
+    }
+    if (open) return null;
+    const want = W.foes.some((e) => !e.dead && e.def.glass && !e.mem.cracked && e.entered);
+    if (!want) return null;
+    if (D.host === h) {
+      const v = fleet(W).filter((v) => ready(W, v)).sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x))[0]; if (v) return { x: v.x, y: v.y, tol: 6, act: "jump", wait: 0.9 };
+      const r = rogues.filter((e) => e.mem.halt > 0.6)[0]; if (r) return { x: r.x, y: r.y, tol: 7, act: "jump", wait: 0.9 };
+    }
+    const r = rogues.filter((e) => !(e.mem.halt > 0))[D.host === h ? 0 : rogues.length > 1 ? 1 : 0];
+    if (r) { const s = h.x < r.x ? -1 : 1; return { x: clamp(r.x + s * 34, W.camX + 14, W.camX + 306), y: r.y, tol: 7, face: -s, act: "punch", wait: 0.6 }; }
+    return boss ? { x: clamp(boss.x + (boss.x > W.camX + 160 ? -130 : 130), W.camX + 20, W.camX + 300), y: h.i ? W.floor[0] + 8 : W.floor[1] - 8, tol: 8 }
+      : W.foes.some((e) => !e.dead && (!e.def.glass || e.mem.cracked)) ? null : { x: h.x < W.camX + 160 ? W.camX + 22 : W.camX + 298, y: h.i ? W.floor[0] + 8 : W.floor[1] - 8, tol: 8 };   // nothing to punch: keep clear of the panes
   }
 
   /* ---------- hijacked TV box: stays back, throws junk traffic, and recruits goons ---------- */
@@ -9895,81 +11136,176 @@ window.EKit || (window.EKit = (function () {
     F.move(e, E.clamp(Math.abs(dx) < 70 ? e.x - e.face * 30 : Math.abs(dx) > 130 ? t.x : e.x, W.camX + 24, W.camX + 296), t.y, e.def.speed, dt);
   }
 
-  /* ---------- PRIME TIME ---------- */
-  function primetime(e, W, dt) {
+  /* ---------- rogue vacuum: charges; any blow stalls it for a while, and a stalled or passing one can be jumped on ---------- */
+  function vacBrain(e, W, dt) {
+    const m = e.mem;
+    if (m.halt > 0) { m.halt -= dt; e.anim = "hurt"; e.animFrame = 1; e.def.leave = true; if (m.halt <= 0) { e.anim = null; e.def.leave = false; e.def.cve = "ROGUE VAC"; e.cool = 0.8; } return; }
+    E.foes.BRAINS.charger(e, W, dt);
+  }
+  function vacHit(e, h, move, dmg, W) {
+    const m = e.mem, was = m.halt > 0; m.halt = 4.5; m.dash = 0; e.wind = null; e.threat = null; e.def.leave = true;
+    if (!was) { E.sfx("zap"); e.def.cve = ""; }
+    return W.flags.boss ? 0 : Math.min(1, dmg);
+  }
+  function vacOver(e, g, x, y, W) { if (e.mem.halt > 0) for (let i = 0; i < 3; i++) { const a = W.t * 6 + i * 2.1; R(x + Math.cos(a) * 14, y - 24 + Math.sin(a) * 3, 3, 3, i ? E.GOLD : E.WHITE); } }
+
+  /* ---------- flat screen: a walking pane of glass. Nothing but a fast vacuum opens it ---------- */
+  function screenBrain(e, W, dt) {
     const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
-    if (!m.mode) { m.mode = "stalk"; m.n = 0; m.phase = 1; m.plugT = 2; }
-    if (e.entered) e.x = E.clamp(e.x, W.camX + 48, W.camX + 270);   // keep the whole telly on screen
-    e.y = Math.max(e.y, W.floor[0] + 18);
+    if (!m.cracked) e.hp = e.max; else { m.daze -= dt; e.anim = m.daze > 0 ? "hurt" : null; e.animFrame = m.daze > 0 ? 1 : null; if (m.daze <= 0) E.foes.BRAINS.melee(e, W, dt); return; }
+    if (e.def.still) { const x = W.camX + 262; if (e.x > x + 2) F.move(e, x, e.y, 60, dt); return; }
+    if (m.half == null) m.half = e.face < 0 ? 1 : -1;            // it keeps to the half it came from, so there is always a run-up
+    const facing = W.foes.some((o) => o !== e && !o.dead && o.def.glass && !o.mem.cracked && o.mem.half === -m.half), mid = W.camX + 160 + m.half * (facing ? 78 : 52), give = facing ? 24 : 36;   // two facing each other leave a run-up between them
+    const dx = t.x - e.x; e.face = dx < 0 ? -1 : 1;
+    if (Math.abs(dx) < 46 && Math.abs(t.y - e.y) < 11 && e.cool <= 0) return F.windup(e, 0.8, () => { e.cool = 2.4; E.sfx("slam"); F.strike(e, 50, 10); }, F.ahead(e, 50));
+    if (Math.abs(dx) > 42 || Math.abs(t.y - e.y) > 24) F.move(e, clamp(t.x - e.face * 38, mid - give, mid + give), Math.abs(dx) < 80 ? t.y : e.y, e.def.speed, dt);
+  }
+  function screenHit(e, h, move, dmg, W, behind) {
+    if (e.mem.cracked) return dmg;
+    const m = e.mem, max = E.diff.by(5, 8, 14, 18); m.chips = (m.chips || 0) + dmg;                  // blows crack it slowly, a fast vacuum at once
+    if (m.chips >= max) { screenCrack(e, { vx: 0 }, W, h.face); return 0; }
+    E.sfx("block"); W.burst(e.x - h.face * 14, h.y - h.z - 34, 6, ["#EAF6FF", "#35E6FF"]); W.say("CRACK " + Math.floor(m.chips / max * 100) + "%", e.x, e.y - 74, E.WHITE, 0.6); return 0;
+  }
+  function screenCrack(e, v, W, dir) {
+    const m = e.mem; m.cracked = true; e.def.leave = false; e.def.art = "v2-living-screen-broken"; e.max = e.def.still ? 5 : 6; e.hp = e.max; e.wind = null; e.threat = null; m.daze = 2.2; e.hurt = 0.3; e.x += dir * 12;
+    E.sfx("glass"); E.sfx("crack"); W.impact(0.08, 4); W.burst(e.x, e.y - 34, 40, ["#EAF6FF", "#35E6FF", "#FFFFFF"]); W.say("CRACKED!", e.x, e.y - 74, E.LIME, 1.1); v.vx *= 0.8;
+    W.stats.cracks = (W.stats.cracks || 0) + 1; if (e.def.still) coach(W, "THE GLASS IS BROKEN. NOW HIT IT", 3, E.LIME);
+  }
+  const screenOver = (e, g, x, y, W) => { if (!e.dead && !e.mem.cracked) aimed(W, x, y - 38, 19, 22); };
+
+  /* ---------- PRIME TIME ----------
+     Closed: fists do nothing. Phases 1 and 2: it stands at one side, a green vacuum cracks it. Phase 3: it stands in the middle
+     on two power strips; smash a strip, by hand or by vacuum, and it goes dark. Then punch. It gets up with a slam. */
+  const HP = 300, OPEN = 2.8, DARK = 3.2, RAM = 26;
+  const REACH = 92, DEEP = 26;
+  const STEPS = [HP * 0.72, HP * 0.45], phaseAt = (e) => 1 + STEPS.filter((n) => e.hp <= n).length;
+  const WAIT = [1.1, 1, 1], SHOTS = [1, 2, 3];                 // pause after its beams, and how many it fires in a row
+  function primetime(e, W, dt) {
+    const F = E.foes, m = e.mem; const t = F.target(e); if (!t) return;
+    if (!m.mode) { Object.assign(m, { mode: "stalk", phase: phaseAt(e), side: 1, cracks: 0, n: 0, vt: 0, rt: 0 }); e.cool = 1; if (m.phase === 3) strips(W); }   // a retry comes back in the phase it had reached
     const set = (anim, frame = 0) => { e.anim = anim; e.animFrame = frame; };
-    const open = (secs, mode, text) => { m.mode = mode; m.left = secs; e.wind = null; e.threat = null; W.say(text, e.x, e.y - 74, E.LIME, 1.6); E.sfx("crack"); };
-    const phase = e.hp < e.max * 0.34 ? 3 : e.hp < e.max * 0.67 ? 2 : 1;
-    if (phase > m.phase) {
-      m.phase = phase; E.sfx("split");
-      if (phase === 2) { W.say("CUE THE VACUUMS", W.camX + 160, 56, E.PINK, 2); for (const side of ["L", "R"]) F.spawn("vac", { side, minion: true, hp: 5 }); W.flags.rides[2].state = "parked"; W.flags.rides[2].x = W.camX + 160; }
-      if (phase === 3) W.say("PULL THE PLUG!", W.camX + 160, 56, E.GOLD, 2.6);
-    }
-    // phase 3: a power strip it feeds from. Smash it and the screen goes dark.
-    if (phase === 3 && m.mode !== "off" && !W.foes.some((o) => o.type === "plug" && !o.dead) && (m.plugT -= dt) <= 0) {
-      const x = e.x < W.camX + 160 ? W.camX + 270 : W.camX + 50; F.spawn("plug", { x, y: W.floor[0] + 24, minion: true }); W.say("POWER STRIP", x, W.floor[0] - 6, E.GOLD, 1.5);
-    }
+    const home = () => (m.phase === 3 ? { x: W.camX + 160, y: W.floor[0] + 10 } : { x: W.camX + 160 + m.side * 100, y: W.floor[0] + 23 });
+    if (e.entered) e.x = clamp(e.x, W.camX + 48, W.camX + 272);
+    props(e, W, dt);
     if (m.mode === "open" || m.mode === "off") {
-      e.need = null; set(m.mode); m.left -= dt;
-      if (m.left <= 0) { m.mode = "stalk"; e.anim = null; e.cool = 1; m.plugT = 6; }
-      return;
+      set(m.mode); m.left -= dt; e.threat = null;
+      if (m.left > 0) return;
+      const phase = phaseAt(e);
+      if (phase > m.phase) {
+        m.phase = phase; m.again = false; m.shots = 0; E.sfx("split"); m.vt = m.rt = 1.2;
+        if (phase === 2) W.say("IT CALLED IN ROGUE VACUUMS. LAND ON ONE", W.camX + 160, 56, E.PINK, 3.2);
+        else { W.say("IT RUNS ON TWO POWER STRIPS. SMASH ONE", W.camX + 160, 56, E.GOLD, 3.2); strips(W); }
+      } else if (m.phase === 3 && !W.foes.some((o) => o.type === "plug" && !o.dead)) strips(W);
+      if (m.phase < 3 && m.cracks % 2 === 0) m.side *= -1;
+      m.mode = "slam"; m.left = 1.1; E.sfx("warn"); return;   // it gets up swinging: step away
     }
     e.face = t.x < e.x ? -1 : 1;
-    if (m.mode === "slam") {                                   // fists up, then a ring along the floor: jump it
-      m.left -= dt; set("raise", m.left < 0.4 ? 1 : 0); e.threat = { x0: e.x - 95, x1: e.x + 95, y: t.y, d: 30, t: m.left, jump: true };
+    if (m.mode === "slam") {
+      m.left -= dt; set("raise", m.left < 0.4 ? 1 : 0); e.threat = { x0: e.x - REACH, x1: e.x + REACH, y: e.y, d: DEEP, t: m.left, jump: true };
       if (m.left <= 0) {
-        e.threat = null; E.sfx("slam"); m.ring = 0;
-        for (const h of W.standing()) if (Math.abs(h.x - e.x) < 95 && h.z < 14) E.hosts.damage(h, 12, h.x < e.x ? -1 : 1);
+        e.threat = null; E.sfx("slam"); W.impact(0.05, 4); set("slam", 1); m.mode = "rest"; m.left = 0.5; e.cool = 1.4;
+        for (const h of W.standing()) if (Math.abs(h.x - e.x) < REACH && Math.abs(h.y - e.y) < DEEP && h.z < 14) { knock(W, h); E.hosts.damage(h, 13, h.x < e.x ? -1 : 1); }
         for (const p of W.props) if (p.state === "idle" && Math.abs(p.x - e.x) < 80) E.props.hit(p, 2, p.x < e.x ? -1 : 1);
-        set("slam", 1); open(3.4, "open", "SCREEN DOWN - HIT IT!");
       }
       return;
     }
-    if (m.mode === "beam") {                                   // one lane of static: step off it
-      m.left -= dt; e.threat = { x0: Math.min(e.x, e.x + e.face * 300), x1: Math.max(e.x, e.x + e.face * 300), y: m.y, d: 10, t: m.left };
+    if (m.mode === "rest") { set("slam", 1); m.left -= dt; if (m.left <= 0) { m.mode = "stalk"; e.anim = null; } return; }
+    if (m.mode === "beam") {                                   // one lane of static: change lanes
+      m.left -= dt; const both = m.phase === 3; e.threat = m.left > 0 ? { x0: both || m.dir < 0 ? e.x - 300 : e.x, x1: both || m.dir > 0 ? e.x + 300 : e.x, y: m.y, d: 9, t: m.left } : null; e.face = m.dir;
       if (m.left > 0) { set("beam", 0); return; }
-      set("beam", 1); e.threat = null;
-      for (const h of W.standing()) if ((h.x - e.x) * e.face > -10 && Math.abs(h.y - m.y) < 10 && h.z < 40) E.hosts.damage(h, 10, e.face);
-      if (m.left < -0.6) { m.mode = "stalk"; e.anim = null; e.cool = phase === 3 ? 1 : 1.8; }
+      set("beam", 1); if (!m.shot) { m.shot = new Set(); E.sfx("zap"); }
+      if (m.left > -0.3) for (const h of W.standing()) if (!m.shot.has(h) && (both || (h.x - e.x) * m.dir > -10) && Math.abs(h.y - m.y) < 9 && h.z < 40) { m.shot.add(h); knock(W, h); E.hosts.damage(h, 12, h.x < e.x ? -1 : 1); }
+      if (m.left < -0.5) { m.mode = "stalk"; e.anim = null; 
+        const lying = W.hosts.some((h) => h.down);              // a pause long enough to pick somebody up
+        m.shots = (m.shots || 0) + 1; m.again = !lying && m.shots < SHOTS[m.phase - 1]; if (!m.again) m.shots = 0; e.cool = m.again ? 0 : lying ? 3.4 : WAIT[m.phase - 1]; }
       return;
     }
-    e.anim = null;
-    if (e.cool <= 0 && e.x > W.camX + 36 && e.x < W.camX + 284) {
-      m.n++;
-      if (m.n % 2) { m.mode = "slam"; m.left = 1; E.sfx("warn"); W.say("!", e.x, e.y - 112, E.GOLD, 1); }
-      else { m.mode = "beam"; m.left = 0.9; m.y = t.y; E.sfx("warn"); }
+    e.anim = null; const p = home(), away = Math.abs(e.x - p.x) > 4 || Math.abs(e.y - p.y) > 4;
+    if (e.cool <= 0 && e.entered && !away) {
+      const close = W.standing().some((h) => Math.abs(h.x - e.x) < 74 && Math.abs(h.y - e.y) < DEEP - 4);
+      if (close && m.last !== "slam" && !m.again) { m.last = m.mode = "slam"; m.left = 1.1; E.sfx("warn"); }
+      else {
+        const riders = W.standing().filter((h) => mount(W, h)), a = riders[0] || t;
+        m.last = m.mode = "beam"; m.left = m.again ? 0.85 : [1.1, 1, 1][m.phase - 1]; m.y = a.y; m.dir = a.x < e.x ? -1 : 1; m.shot = null; E.sfx("warn");
+      }
       return;
     }
-    F.move(e, E.clamp(t.x - e.face * 62, W.camX + 60, W.camX + 260), t.y, phase === 3 ? 30 : e.def.speed, dt);
+    if (away) F.move(e, p.x, p.y, 46, dt);
+  }
+  const knock = (W, h) => { const v = mount(W, h); if (v) { getOff(W, v, "knock"); W.say("KNOCKED OFF!", h.x, h.y - 74, E.PINK, 0.8); } };
+  const strips = (W) => { for (const x of [64, 256]) E.foes.spawn("plug", { x: W.camX + x, y: W.floor[1] - 12, minion: true }); };
+  /* there is always something to ride: a parked one in phases 1 and 3, rogues in 2, and one to get in the way in 3 */
+  function props(e, W, dt) {
+    const m = e.mem; if (m.mode === "open" || m.mode === "off" || !e.entered) { m.vt = m.rt = 0.6; return; }
+    const mine = fleet(W).filter((v) => v.state !== "spent" && v.state !== "gone" && seen(W, v, -40)), rogue = W.foes.filter((o) => o.type === "vac" && !o.dead).length;
+    const parked = mine.filter((v) => !v.stolen).length, ridden = mine.filter((v) => v.stolen && v.state === "ridden").length;
+    if (m.phase !== 2 && parked < (pair(W) ? 2 : 1) && (m.vt -= dt) <= 0) { m.vt = pair(W) && !parked ? 0.6 : 2; const left = W.foes.find((o) => o.type === "plug" && !o.dead); arrive(W, m.phase === 3 ? (left && left.x > W.camX + 160 ? -1 : 1) : -m.side); }
+    const want = m.phase === 2 ? 2 : m.phase === 3 ? 1 : 0;
+    if (rogue + ridden < want && (m.rt -= dt) <= 0) { m.rt = 1.2; E.foes.spawn("vac", { side: m.phase === 3 ? (Math.random() < 0.5 ? "L" : "R") : m.side > 0 ? "L" : "R", minion: true }); }
+  }
+  function primeCrack(e, v, W, dir) {
+    const m = e.mem, h = v.rider; m.cracks++; m.mode = "open"; m.left = OPEN; e.wind = null; e.threat = null;
+    E.sfx("glass"); E.sfx("crack"); W.impact(0.14, 6); W.burst(e.x - dir * 20, e.y - 60, 70, ["#EAF6FF", "#35E6FF", "#FFFFFF"]); W.say("CRACKED!", e.x, e.y - 86, E.LIME, 1.2); coach(W, "SCREEN DOWN. HIT IT NOW", 12, E.LIME);
+    W.stats.cracks = (W.stats.cracks || 0) + 1; if (h) { getOff(W, v, "crack"); h.x = e.x - dir * 52; h.inv = Math.max(h.inv, 0.8); E.power.gain(h, 8); } else { v.state = "spent"; v.vx = -dir * 230; }
+    E.foes.hurt(e, RAM, dir);
+  }
+  /* a power strip breaks under fists, kicks, specials or a fast vacuum. Breaking one cuts the screen's power */
+  const primeOf = (W) => W.foes.find((o) => o.type === "primetime" && !o.dead), dark = (W) => { const b = primeOf(W); return !b || b.mem.mode === "off"; };
+  function plugDeath(e, W) {
+    const b = primeOf(W); E.sfx("zap"); E.sfx("explode"); W.impact(0.12, 6); W.burst(e.x, e.y - 14, 50, ["#FFD166", "#FFFFFF", "#35E6FF"]);
+    if (!b) return;
+    E.foes.hurt(b, RAM, b.x < e.x ? -1 : 1); if (b.dead) return;
+    Object.assign(b.mem, { mode: "off", left: DARK }); b.wind = null; b.threat = null; b.mem.cracks++; W.say("POWER CUT X2", b.x, b.y - 80, E.GOLD, 1.5); coach(W, "IT IS DARK. HIT IT: DOUBLE DAMAGE", 12, E.LIME);
+  }
+  /* one cut at a time: while the screen is already dark the other strip holds */
+  function plugHit(e, h, move, dmg, W) {
+    if (dark(W)) { if (move === "special") return 0; E.sfx("block"); W.say("HIT THE SCREEN", e.x, e.y - 40, E.GOLD, 0.6); return false; }
+    return dmg;
   }
   function primeHit(e, h, move, dmg, W) {
     const mode = e.mem.mode;
-    if (mode === "open") return move === "special" ? dmg : Math.ceil(dmg * 1.2);
+    if (mode === "open") return dmg;
     if (mode === "off") return dmg * 2;
-    if (move === "special") return dmg * 0.5;
-    if (move === "jumpkick" || move === "throw") return 1;
-    E.sfx("block"); W.burst(e.x - h.face * 26, h.y - h.z - 34, 6, ["#EAF6FF", "#35E6FF"]); W.say("GLASS HOLDS", e.x, e.y - 104, E.WHITE, 0.6);
+    const need = E.diff.by(9, 15, 0, 0), m = e.mem;
+    if (need && move !== "special" && !E.hosts.helper(h)) {                    // enough blows bring the screen down without a vacuum
+      m.chips = (m.chips || 0) + dmg; E.sfx("block"); W.burst(e.x - h.face * 26, h.y - h.z - 34, 6, ["#EAF6FF", "#35E6FF"]);
+      if (m.chips < need) { W.say("CRACK " + Math.floor(m.chips / need * 100) + "%", e.x, e.y - 104, E.WHITE, 0.6); return 0; }
+      m.chips = 0; m.cracks++; m.mode = "open"; m.left = OPEN; e.wind = null; e.threat = null; E.sfx("glass"); W.impact(0.12, 5); W.burst(e.x, e.y - 60, 60, ["#EAF6FF", "#35E6FF", "#FFFFFF"]); W.say("CRACKED!", e.x, e.y - 86, E.LIME, 1.2);
+      W.stats.cracks = (W.stats.cracks || 0) + 1; return RAM;
+    }
+    if (move !== "special") { E.sfx("block"); W.burst(e.x - h.face * 26, h.y - h.z - 34, 6, ["#EAF6FF", "#35E6FF"]); W.say("GLASS HOLDS", e.x, e.y - 104, E.WHITE, 0.6); if (e.mem.phase === 3) coach(W, "PUNCH OR KICK A POWER STRIP TO CUT THE POWER", 4); }
     return false;
   }
   function primeUnder(e, g, x, y, W) {
-    const m = e.mem;
-    if (m.mode === "beam" && !e.dead) {
-      const x0 = e.face > 0 ? x : 0, w = e.face > 0 ? 320 - x : x;
-      if (m.left > 0) { if (Math.floor(W.t * 12) % 2) { E.R(x0, m.y - 6, w, 12, "rgba(255,74,85,.28)"); E.R(x0, m.y - 6, w, 1, "#FF4A55"); E.R(x0, m.y + 5, w, 1, "#FF4A55"); } }
+    const m = e.mem; if (e.dead) return;
+    if (m.mode === "beam" && m.left > 0) {
+      const both = m.phase === 3, x0 = both || m.dir < 0 ? 0 : x, w = (both || m.dir > 0 ? 320 : x) - x0, f = Math.floor(W.t * 12) % 2, u = 1 - m.left / 1.1;
+      R(x0, m.y - 7, w, 14, f ? "rgba(255,74,85,.42)" : "rgba(255,74,85,.22)"); R(x0, m.y - 7, w, 1, "#FF4A55"); R(x0, m.y + 6, w, 1, "#FF4A55");
+      for (let i = 0; i < 9; i++) { const q = (i * 38 + W.t * 160) % 340, px = both ? (i % 2 ? x + q : x - q) : x + m.dir * q; for (let k = -2; k <= 2; k++) R(px - Math.abs(k) * (both ? (i % 2 ? 1 : -1) : m.dir), m.y + k, 2, 1, u > 0.6 ? "#FFFFFF" : "#FF9AA2"); }
     }
-    if (m.mode === "slam") { const u = 1 - Math.max(0, m.left); for (let i = 0; i < 60; i++) { const a = i / 60 * 6.283; E.R(x + Math.cos(a) * 95, y + Math.sin(a) * 22, 2, 1, Math.floor(W.t * 10) % 2 ? "#FF4A55" : "#FFD166"); } E.ctext("JUMP!", x, y + 8, u > 0.5 ? "#FF4A55" : "#FFD166"); }
+    if (m.mode === "slam") {
+      const u = 1 - Math.max(0, m.left) / 1.1, f = Math.floor(W.t * 10) % 2;
+      g.globalAlpha = 0.16 + u * 0.22; E.oval(x, y, REACH, DEEP, "#FF4A55"); g.globalAlpha = 1; ring(x, y, REACH, DEEP, f ? "#FF4A55" : "#FFD166"); ring(x, y, REACH * u, DEEP * u, "#FFFFFF", 0, 1, 1);
+    }
+    if (m.phase === 3) for (const o of W.foes) if (o.type === "plug" && !o.dead) {   // the cable it feeds from, with the current running up it
+      const px = o.x - W.camX, py = o.y - 6, live = m.mode !== "off";
+      for (let i = 0; i <= 60; i++) { const u = i / 60, cx = px + (x - px) * u, cy = py + (y - 6 - py) * u + Math.sin(u * 3.14) * 7; R(cx - 2, cy - 1, 5, 4, INK); R(cx - 1, cy, 3, 2, live && (i + Math.floor(W.t * 30)) % 12 < 4 ? "#FFF6B0" : live ? "#C98A1C" : "#4A3A72"); }
+    }
   }
   function primeOver(e, g, x, y, W) {
     const m = e.mem; if (e.dead) return;
-    if (m.mode === "beam" && m.left <= 0) { const x0 = e.face > 0 ? x + 28 : 0, w = e.face > 0 ? 320 - x0 : x - 28; E.R(x0, m.y - 34, w, 14, "rgba(255,61,203,.35)"); for (let i = 0; i < 90; i++) E.R(x0 + Math.random() * w, m.y - 34 + Math.random() * 14, 4, 1, i % 3 ? "#EAF6FF" : "#35E6FF"); E.R(x0, m.y - 2, w, 3, "rgba(53,230,255,.5)"); }
-    if (m.mode === "open" && Math.floor(W.t * 6) % 2) { E.ctext("V", x, y - 76, "#C6FF3D", 2); }
-    if (m.mode === "off" && W.foes.indexOf(e) >= 0) E.ctext("UNPLUGGED X2", x, y - 74, "#FFD166");
+    if (m.mode === "beam" && m.left <= 0) for (const s of m.phase === 3 ? [-1, 1] : [m.dir]) { const x0 = s > 0 ? x + 28 : 0, w = s > 0 ? 320 - x0 : x - 28; R(x0, m.y - 34, w, 34, "rgba(255,61,203,.3)"); R(x0, m.y - 22, w, 10, "rgba(234,246,255,.45)"); for (let i = 0; i < 110; i++) R(x0 + Math.random() * w, m.y - 34 + Math.random() * 34, 5, 1, i % 3 ? "#EAF6FF" : "#35E6FF"); R(x0, m.y - 1, w, 2, "#35E6FF"); }
+    if (m.mode === "open" || m.mode === "off") {                // how long it stays down
+      const all = m.mode === "off" ? DARK : OPEN, u = clamp(m.left / all, 0, 1); R(x - 21, y - 78, 42, 5, INK); R(x - 20, y - 77, 40 * u, 3, u < 0.3 && Math.floor(W.t * 10) % 2 ? "#FF4A55" : E.LIME);
+      if (Math.floor(W.t * 5) % 2) E.ctext(m.mode === "off" ? "X2" : "HIT", x, y - 88, m.mode === "off" ? E.GOLD : E.LIME, 1);
+      return;
+    }
+    if (m.phase === 3) for (let i = 0; i < 7; i++) { const a = i * 0.9 + W.t * 5; R(x + Math.cos(a) * 41, y - 69 + Math.sin(a) * 32, 2, 4, i % 2 ? "#FFD166" : "#FFFFFF"); }   // charged: no way in from the front
+    else aimed(W, x - 4, y - 69, 33, 28);
   }
+  function plugOver(e, g, x, y, W) { if (!e.dead) aimed(W, x, y - 12, 23, 15); }
 
+  const SCREEN = { art: "v2-living-screen", label: "FLAT SCREEN", cve: "", col: "#35E6FF", hp: 60, speed: 13, hw: 17, tall: 62, reach: 42, dmg: 8, windup: 0.7, cool: 2, glass: true, leave: true, bounce: 6, noThrow: true, noSpecial: true, think: screenBrain, onHit: screenHit, crack: screenCrack, over: screenOver };
   STAGE("v2-living", {
     level: "v2-living",
     title: "2 LIVING ROOM",
@@ -9977,43 +11313,54 @@ window.EKit || (window.EKit = (function () {
     types: {
       tvhead: { art: "v2-living-tvhead", label: "TV HEAD", cve: "TV HEAD", col: E.CY, hp: 7, speed: 28, hw: 13, tall: 76, reach: 40, dmg: 8, windup: 0.6, cool: 2, brain: "melee", backDouble: true, sound: "punch" },
       tvbox: { art: "v2-living-box", label: "TV BOX", cve: "ZOMBIE BOX", col: E.LIME, hp: 9, speed: 20, hw: 17, tall: 38, think: boxBrain },
-      vac: { art: "v2-living-vac", label: "VACUUM", cve: "ROGUE VAC", col: E.PINK, hp: 6, speed: 30, hw: 18, tall: 24, depth: 12, dmg: 8, windup: 0.75, cool: 2.2, brain: "charger", dashSpeed: 140, backDouble: true },
-      plug: { art: "v2-living-plug", label: "PLUG", cve: "KICK ME", col: E.GOLD, hp: 5, speed: 0, hw: 18, tall: 28, noThrow: true, think: () => {} },
-      primetime: { art: "v2-living-primetime", label: "PRIME TIME", cve: "TV BOX BOTNET", col: E.PINK, hp: 60, speed: 20, hw: 32, tall: 100, depth: 18, boss: true, think: primetime, onHit: primeHit, under: primeUnder, over: primeOver },
+      vac: { art: "v2-living-vac", label: "VACUUM", cve: "ROGUE VAC", col: E.PINK, hp: 5, speed: 34, hw: 18, tall: 24, depth: 12, dmg: 8, windup: 0.8, cool: 2, dashSpeed: 140, noThrow: true, fixture: true, think: vacBrain, onHit: vacHit, over: vacOver },
+      tvscreen: SCREEN,
+      tvdemo: Object.assign({}, SCREEN, { still: true, bounce: 0 }),
+      plug: { art: "v2-living-plug", label: "PLUG", cve: "POWER STRIP", col: E.GOLD, hp: 12, speed: 0, hw: 18, tall: 28, noThrow: true, fixture: true, leave: true, think: (e) => { if (e.mem.x == null) e.mem.x = e.x; e.x = e.mem.x; }, onHit: plugHit, death: plugDeath, over: plugOver },
+      primetime: { art: "v2-living-primetime", label: "PRIME TIME", cve: "TV BOX BOTNET", col: E.PINK, hp: HP, checkpoints: STEPS, speed: 20, hw: 32, tall: 100, depth: 18, boss: true, noSoak: true, glass: true, bounce: 12, maxPace: 1, think: primetime, onHit: primeHit, crack: primeCrack, under: primeUnder, over: primeOver },
     },
     sections: [
-      { at: 120, text: "TV HEADS: HIT FROM BEHIND X2", waves: [["tvhead", "tvhead"], ["tvhead", "tvhead", "tvhead"]] },
-      { at: 470, text: "ROGUE VACUUMS: JUMP THE RUSH. RIDE THE GREEN ONE", waves: [["vac", "vac"], ["vac", "tvhead", "vac"]] },
-      { at: 850, text: "ZOMBIE BOXES KEEP RECRUITING", waves: [["tvbox", "tvhead"], ["tvbox", "vac", "tvhead"]] },
-      { at: 1280, boss: "primetime", text: "WAIT FOR THE SLAM, THEN HIT THE SCREEN" },
+      { at: 110, enter: wake, waves: [["tvdemo"], ["tvhead", "tvhead", "tvhead", "tvhead"]] },                       // one vacuum, one pane that does not fight back
+      { at: 400, enter: wake, text: "RIDE ONE: THE PARKED ONES COPY IT", waves: [                                    // three abreast
+        [{ type: "tvscreen", side: "R", y: 134 }, { type: "tvscreen", side: "R", y: 151, delay: 0.5 }, { type: "tvscreen", side: "R", y: 168, delay: 0.7 }, { type: "tvhead", side: "R", delay: 2.5 }, { type: "tvhead", side: "R", delay: 3 }],
+        ["tvhead", "tvhead", "tvhead", "tvhead", "tvhead", "tvhead"]] },
+      { at: 690, enter: wake, text: "THEY COME FROM BOTH SIDES", waves: [                                            // from both sides, with fire from the back
+        [{ type: "tvscreen", side: "L", y: 140 }, { type: "tvscreen", side: "R", y: 164 }, { type: "tvbox", side: "R", delay: 2 }],
+        [{ type: "tvbox", side: "L", y: 136 }, { type: "tvbox", side: "R", y: 166 }, { type: "tvscreen", side: "R", y: 150, delay: 1.5 }, { type: "tvhead", side: "L", delay: 2.5 }, { type: "tvhead", side: "R", delay: 3 }]] },
+      { at: 980, enter: wake, text: "NONE PARKED HERE. LAND ON A ROGUE ONE", waves: [                                // no vacuum of your own
+        ["vac", "vac", "tvhead"],
+        [{ type: "tvscreen", side: "R", y: 138 }, { type: "tvscreen", side: "L", y: 162, delay: 1 }, { type: "vac", side: "L", minion: true }, { type: "vac", side: "R", minion: true, delay: 2 }, { type: "tvhead", side: "R", delay: 3 }, { type: "tvhead", side: "L", delay: 4 }]] },
+      { at: 1280, boss: "primetime", text: "ONLY A VACUUM AT FULL SPEED BREAKS IT", enter: (W) => { W.flags.fleet = fleet(W).filter((v) => v.state === "ridden"); if (!W.flags.fleet.length) W.flags.fleet.push(make(W.camX + 60, W.floor[0] + 24)); if (pair(W) && W.flags.fleet.length < 2) W.flags.fleet.push(make(W.camX + 40, W.flags.fleet[0].y > W.floor[0] + 24 ? W.floor[0] + 8 : W.floor[1] - 6)); } },
     ],
     hazards: [
       { type: "vent", style: "zap", x: 640, y: 140, w: 26, d: 9, period: 4, dmg: 9 },
-      { type: "vent", style: "zap", x: 1050, y: 164, w: 26, d: 9, period: 4, phase: 2, dmg: 9 },
+      { type: "vent", style: "zap", x: 850, y: 152, w: 26, d: 7, period: 5, phase: 2, dmg: 9 },
     ],
     props: [
-      { kind: "v2boxes", x: 196, y: 138, drop: "coffee" }, { kind: "v2telly", x: 352, y: 166 }, { kind: "crate", x: 430, y: 136, drop: "keyboard" },
-      { kind: "v2boxes", x: 590, y: 170, drop: "patch" }, { kind: "extinguisher", x: 700, y: 134 }, { kind: "v2telly", x: 790, y: 168 },
-      { kind: "vending", x: 930, y: 134 }, { kind: "parcel", x: 1000, y: 166, drop: "firewall" }, { kind: "v2boxes", x: 1150, y: 136, drop: "mic" },
-      { kind: "v2boxes", x: 1310, y: 134, drop: "health" }, { kind: "v2telly", x: 1556, y: 168 }, { kind: "parcel", x: 1570, y: 136, drop: "health" },
+      { kind: "v2boxes", x: 240, y: 134, drop: "coffee" }, { kind: "v2telly", x: 330, y: 172 }, { kind: "crate", x: 470, y: 172, drop: "keyboard" },
+      { kind: "v2boxes", x: 590, y: 170, drop: "patch" }, { kind: "extinguisher", x: 700, y: 134 }, { kind: "v2telly", x: 790, y: 172 },
+      { kind: "vending", x: 940, y: 132 }, { kind: "parcel", x: 1010, y: 170, drop: "firewall" }, { kind: "v2boxes", x: 1150, y: 134, drop: "mic" },
+      { kind: "v2boxes", x: 1400, y: 130, drop: "health" }, { kind: "parcel", x: 1480, y: 130, drop: "coffee" },
     ],
     pickups: [
       { type: "coffee", x: 337, on: true }, { type: "backup", x: 690, on: true }, { type: "coffee", x: 1045, on: true },
-      { type: "coffee", x: 820, y: 150 }, { type: "health", x: 1230, y: 156 },
+      { type: "coffee", x: 670, y: 150 }, { type: "health", x: 1230, y: 156 },
     ],
-    start: (W) => { W.flags.rides = rides(); },
-    retry: (W) => { W.flags.rides = rides(); },
-    update: updateRides,
-    draw: (W, g, cam) => { for (const v of W.flags.rides) drawRide(W, g, v, cam); },
+    start: fresh, retry: fresh,
+    onAttack: (h) => { if (!mount(E.world, h)) return true; if (!h.cpu) E.world.say(jumpKey(h) + "JUMP OFF", h.x, h.y - 78, E.WHITE, 0.8); return false; },
+    guide,
+    update: (W, dt) => { updateFleet(W, dt); supply(W, dt); teach(W); },
+    draw: (W, g, cam) => { for (const v of [...fleet(W)].sort((a, b) => a.y - b.y)) drawVac(W, g, v, cam); },
+    drawTop,
   });
 })();
 
 ;
 /* levels/v2-yard.js */
 /* BUILD PIPELINE (Mini Shai-Hulud): a developer office leading into the build-server room. Original art, drawn in code.
-   World 1440 wide: office 0..720, server room 720..1440. Layers: wall 1 | overhead package pipe .7 | floor 1 */
+   World 1760 wide: office 0..720, server room 720..1440, the worm's hall 1440..1760. Layers: wall 1 | overhead package pipe .7 | floor 1 */
 (function () {
-  const W = 1440, SPLIT = 720, CY = "#35E6FF", PINK = "#FF3DCB", LIME = "#C6FF3D", GOLD = "#FFD166", INK = "#05060E", V = "#B45CFF", RED = "#FF4A55";
+  const W = 1760, SPLIT = 720, CY = "#35E6FF", PINK = "#FF3DCB", LIME = "#C6FF3D", GOLD = "#FFD166", INK = "#05060E", V = "#B45CFF", RED = "#FF4A55";
   const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const mod = (a, m) => ((a % m) + m) % m;
   const LOG = ["$ PKG INSTALL", "+ ROUTER 1.4.2", "+ QUERY 5.0.1", "+ FORM 0.9.8", "POSTINSTALL...", "READ .ENV", "+ TABLE 8.2.0", "SEND TOKENS?", "+ 84 UPDATED", "DONE IN 6S"];
@@ -10076,8 +11423,8 @@ window.EKit || (window.EKit = (function () {
     }
 
     /* ---- server room: racks ---- */
-    for (let wx = 748, i = 0; wx < 1350; wx += 34, i++) {
-      if (!on(wx, 26) || (wx > 770 && wx < 900) || (wx > 930 && wx < 1010) || (wx > 1080 && wx < 1260)) continue; const x = wx - cam;
+    for (let wx = 748, i = 0; wx < 1640; wx += 34, i++) {
+      if (!on(wx, 26) || (wx > 770 && wx < 900) || (wx > 930 && wx < 1010) || (wx > 1080 && wx < 1260) || (wx > 1296 && wx < 1440)) continue; const x = wx - cam;
       panel(x, 44, 26, 80, "#1A1E3A", "#59619C");
       for (let y = 49; y < 120; y += 7) { R(x + 2, y, 22, 5, "#252A4C"); for (let k = 0; k < 4; k++) R(x + 4 + k * 3, y + 2, 1, 1, Math.sin(t * (3 + hash(i, y + k) * 6) + k + i) > 0.2 ? LIME : "#1E3A20"); R(x + 19, y + 2, 3, 1, hash(i, y) < 0.12 && Math.floor(t * 5) % 2 ? V : "#3A4270"); }
     }
@@ -10096,9 +11443,14 @@ window.EKit || (window.EKit = (function () {
     if (on(1092, 150)) {
       const x = 1092 - cam; panel(x, 52, 156, 30, "#1A1028", PINK); E.ctext("84 BAD VERSIONS", x + 78, 56, Math.sin(t * 3) > -0.5 ? PINK : "#6A2050"); E.ctext("IN UNDER 6 MINUTES", x + 78, 65, "#E2B0FF"); E.ctext("ROTATE YOUR SECRETS", x + 78, 74, GOLD);
     }
+    /* package inspection screen: the same X-ray picture the scanner below it gives */
+    if (on(1300, 120)) {
+      const x = 1300 - cam; panel(x, 46, 112, 40, "#07121C", "#8A97DE"); E.ctext("PACKAGE X-RAY", x + 56, 49, CY);
+      for (let k = 0; k < 3; k++) { const bx = x + 8 + k * 35, bad = (Math.floor(t * 0.4) + k) % 3 === 0; panel(bx, 58, 26, 20, "#062A3A", "#EAF6FF"); if (bad) for (let i = 0; i < 10; i++) R(bx + 3 + i * 2, 67 + Math.sin(i * 0.9 + t * 6) * 5, 3, 3, i % 2 ? "#FFFFFF" : "#E2B0FF"); else for (const [a, b] of [[3, 11], [10, 11], [17, 11], [7, 4], [14, 4]]) R(bx + a, 58 + b, 5, 5, "#8FE8FF"); }
+    }
     /* the build pipeline's outlet, where the worm comes from */
-    if (on(1330, 100)) {
-      const x = 1330 - cam; panel(x + 6, 42, 100, 11, "#161430", GOLD); E.ctext("BUILD PIPELINE", x + 56, 45, GOLD);
+    if (on(1650, 110)) {
+      const x = 1650 - cam; panel(x + 6, 42, 100, 11, "#161430", GOLD); E.ctext("BUILD PIPELINE", x + 56, 45, GOLD);
       E.oval(x + 56, 96, 34, 32, INK); E.oval(x + 56, 96, 32, 30, "#59619C"); E.oval(x + 56, 96, 26, 25, "#1C2040"); E.oval(x + 56, 96, 22, 21, "#1A0828");
       for (let i = 0; i < 26; i++) { const a = i * 2.4 + t * 1.3, r = 4 + (i * 7 % 18); R(x + 56 + Math.cos(a) * r, 96 + Math.sin(a) * r, 2, 2, i % 3 ? "#7A2EA0" : "#E2B0FF"); }
       for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; R(x + 55 + Math.cos(a) * 29, 95 + Math.sin(a) * 28, 3, 3, "#C9D4FF"); }
@@ -10128,24 +11480,38 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* enemies/v2-yard-bugs.js */
-/* Build Pipeline small fry: infected software package, token-stealing wormlet, auto-publish bot. Original art. */
+/* Build Pipeline small fry: packages on the belt, token-stealing wormlet, auto-publish bot. Original art. */
 (function () {
   const INK = "#05060E", V = "#B45CFF", V2 = "#E2B0FF";
   const painter = (g) => (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
   window.ENEMIES = window.ENEMIES || {};
-  /* a version tag, pixel digits */
-  const tag = (R, x, y) => { R(x, y, 15, 7, "#EDE6D8"); R(x + 2, y + 1, 1, 5, INK); R(x + 1, y + 2, 1, 1, INK); R(x + 4, y + 5, 1, 1, INK); R(x + 6, y + 1, 3, 5, INK); R(x + 7, y + 2, 1, 3, "#EDE6D8"); R(x + 10, y + 5, 1, 1, INK); R(x + 12, y + 1, 1, 5, INK); R(x + 11, y + 2, 1, 1, INK); };
-  ENEMIES.v2yardbox = { cve: "", name: "BAD PACKAGE", anims: { idle: 6, walk: 6, attack: 6, hurt: 2, die: 8, swell: 6 },
-    draw(g, a, f, x, y, dir) {
-      const R = painter(g);
-      if (a === "die") { const u = f / 7; for (let i = 0; i < 9; i++) { const s = (i % 3) - 1; R(x + s * u * 26 + (i - 4), y - 8 - Math.sin(u * 3.14) * (8 + i * 3), 4, 3, i % 3 ? "#8A6A48" : V); } return; }
-      const sw = a === "swell" ? (f % 2 ? 2 : 0) : 0, br = a === "idle" && f % 6 < 3 ? 1 : 0, w = 22 + sw * 2, h = 18 + br + sw, l = x - w / 2, t = y - h;
-      R(l - 1, t - 1, w + 2, h + 2, INK); R(l, t, w, h, a === "hurt" ? "#E8B890" : "#7A5A40"); R(l, t, w, 3, "#B89468"); R(l, y - 3, w, 3, "#4A3428"); R(x - 2, t, 4, 4, "#D8C090");
-      tag(R, l + 2, y - 10);
-      // the infection: purple veins and one eye looking out of the tear
-      R(l + w - 10, t + 3, 8, 7, INK); R(l + w - 9, t + 4, 6, 5, V); R(l + w - 7 + (dir > 0 ? 1 : -1), t + 5, 2, 3, "#FFF6B0");
-      for (let i = 0; i < 6; i++) { R(l + w - 11 - i, t + 4 + (i % 2) * 2, 2, 1, V); R(l + w - 4 + (i % 2), t + 10 + i, 1, 1, V); }
-      for (let i = 0; i < 3; i++) { const tx = x - 6 + i * 6, th = 3 + ((f + i * 2) % 4) + sw; R(tx, t - th, 2, th, V); R(tx + ((f + i) % 3) - 1, t - th - 2, 2, 2, V2); }
+  /* A package on the belt. Every one wears the same green check; only what it DOES gives a bad one away.
+     anims: idle (quiet) | twitch (lid bangs, a feeler gropes out) | leak (dripping seams) | xgood / xbad (seen through by the scanner) */
+  const check = (R, x, y) => { R(x - 1, y - 1, 13, 11, INK); R(x, y, 11, 9, "#1E8A4A"); R(x, y, 11, 1, "#5CD68A"); for (const [i, j] of [[2, 4], [3, 5], [4, 6], [5, 5], [6, 4], [7, 3], [8, 2]]) R(x + i, y + j, 2, 2, "#FFFFFF"); };
+  ENEMIES.v2yardbox = { cve: "", name: "PACKAGE", anims: { idle: 6, twitch: 6, leak: 6, xgood: 6, xbad: 6 },
+    draw(g, a, f, x, y, tag) {
+      const R = painter(g), w = 26, h = 20;
+      if (a === "xgood" || a === "xbad") {                      // the scanner looks inside: tidy blocks, or something coiled up
+        const l = x - 14, t = y - 23, bad = a === "xbad"; R(l - 1, t - 1, 30, 25, "#EAF6FF"); R(l, t, 28, 23, "#062A3A"); for (let j = 2; j < 23; j += 4) R(l, t + j, 28, 1, "#0B4054");
+        if (!bad) { for (const [bx, by] of [[3, 12], [11, 12], [19, 12], [7, 4], [15, 4]]) { R(l + bx, t + by, 6, 6, "#8FE8FF"); R(l + bx + 1, t + by + 1, 4, 4, "#1C5A70"); } return; }
+        for (let i = 0; i < 13; i++) { const u = i / 12, px = l + 4 + u * 19, py = t + 12 + Math.sin(u * 9 + f * 1.05) * 6; R(px - 2, py - 2, 5, 5, INK); R(px - 1, py - 1, 4, 4, i % 2 ? "#FFFFFF" : V2); }
+        const hx = l + 23, hy = t + 12 + Math.sin(9 + f * 1.05) * 6; R(hx - 3, hy - 4, 8, 8, INK); R(hx - 2, hy - 3, 6, 6, "#FFFFFF"); R(hx - 1, hy - 2, 1, 2, INK); R(hx + 2, hy - 2, 1, 2, INK); R(hx - 1, hy + 1, 4, 1, INK);
+        return;
+      }
+      const tw = a === "twitch", k = f % 6, jx = tw ? [-2, 2, -2, 1, 2, -1][k] : 0, up = tw ? [3, 5, 2, 4, 6, 1][k] : 0, lid = tw ? [3, 6, 2, 5, 7, 3][k] : 0;
+      const l = x - w / 2 + jx, t = y - h - up;
+      if (tw) {                                                  // the lid bangs open and a feeler gropes out
+        R(l + 1, t - lid, w - 2, lid + 3, INK); R(l + 6, t - lid + 1, 4, 3, "#FFFFFF"); R(l + 15, t - lid + 1, 4, 3, "#FFFFFF"); R(l + 8, t - lid + 2, 2, 2, INK); R(l + 15, t - lid + 2, 2, 2, INK);
+        for (let i = 0; i < 9; i++) { const fx = l + w - 2 + i, fy = t + 4 - Math.sin(i * 0.5 + k) * 4 - i * 0.6; R(fx - 1, fy - 1, 4, 4, INK); R(fx, fy, 2, 2, V2); }
+        R(l - 1, t - lid - 5, w + 2, 6, INK); R(l, t - lid - 4, w, 4, "#D8B080");
+      }
+      R(l - 1, t - 1, w + 2, h + 2, INK); R(l, t, w, h, "#9A744E"); if (!tw) { R(l, t, w, 4, "#D8B080"); R(x - 2 + jx, t, 5, 6, "#EFE0B8"); } else R(l, t, w, 2, INK);
+      R(l, t + h - 3, w, 3, "#6A4A34"); R(l + w - 3, t + 4, 3, h - 7, "#7E5C40");
+      check(R, l + 2, t + 7); for (let i = 0; i < 3; i++) R(l + 16, t + 8 + i * 3, 4 + ((tag * 5 + i * 3) % 5), 1, "#3A2A20");
+      if (a === "leak") {                                        // slime wells out of the seams and hangs off the edge
+        for (let i = 0; i < 5; i++) { const d = 3 + ((k * 2 + i * 5) % 9), dx = l + 1 + i * 5; R(dx - 1, y - 6, 5, d + 2, INK); R(dx, y - 6, 3, d, V2); R(dx, y - 6 + d - 2, 3, 2, "#FFFFFF"); }
+        R(l - 2, y - 8, w + 4, 3, INK); R(l - 1, y - 8, w + 2, 2, V2);
+      }
     } };
   ENEMIES.v2yardworm = { cve: "", name: "TOKEN THIEF", anims: { idle: 4, walk: 6, attack: 6, hurt: 2, die: 6 },
     draw(g, a, f, x, y, dir) {
@@ -10175,7 +11541,7 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* enemies/v2-yard-spool.js */
-/* THE SANDWORM: a self-spreading worm of infected package versions with a friendly manifest for a face. Original art. */
+/* THE SANDWORM: a self-spreading worm of infected package versions that eats from the belt with a friendly manifest for a face. Original art. */
 (function () {
   const INK = "#05060E";
   const painter = (g) => (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
@@ -10196,7 +11562,27 @@ window.EKit || (window.EKit = (function () {
       if (a === "die") { const u = f / 9; reel(R, x, y - 12 + u * 8, Math.max(4, Math.round(12 - u * 6)), f, false); for (let i = 0; i < 20; i++) R(x + Math.cos(i * 1.3) * u * i * 2.2, y - 10 - Math.abs(Math.sin(i + u * 6)) * u * 26, 3, 1, i % 2 ? "#B45CFF" : "#E2B0FF"); return; }
       reel(R, x, y - 13 - (a === "crawl" && f % 6 < 3 ? 1 : 0), 12, f * 0.52, a === "hurt" && f === 0);
     } };
-  ENEMIES.v2yardspool = { cve: "CVE-2026-45321", name: "THE SANDWORM", anims: { idle: 6, walk: 6, crawl: 6, rear: 4, bite: 4, attack: 6, hurt: 2, die: 10, split: 6, taint: 4 },
+  /* the friendly manifest it wears for a face. mouth: 0 smile, 1 ajar, 2 wide; choked: crossed eyes, tongue out */
+  function face(R, hx, cy, dir, w, mouth, hurt, choked, f) {
+    const h = mouth === 2 ? 30 : mouth === 1 ? 25 : 22, lx = Math.round(hx + dir * 6 - w / 2), ly = cy - 15;
+    R(lx - 1, ly - 1, w + 2, h + 2, INK); R(lx, ly, w, h, hurt ? "#FFFFFF" : "#EDE6D8"); R(lx, ly, w, 3, "#35E6FF");
+    for (const ex of [w * 0.22 | 0, w * 0.62 | 0]) {
+      if (choked) for (let i = 0; i < 5; i++) { R(lx + ex + i, ly + 5 + i, 2, 2, INK); R(lx + ex + 4 - i, ly + 5 + i, 2, 2, INK); }
+      else { R(lx + ex, ly + 6, 4, 6, INK); R(lx + ex + (dir > 0 ? 2 : 0), ly + 6, 2, 2, "#FFFFFF"); if (mouth) R(lx + ex - 1, ly + 4, 6, 2, INK); }
+    }
+    if (mouth) { const mh = mouth === 2 ? 14 : 9; R(lx + 3, ly + 13, w - 6, mh, INK); R(lx + 4, ly + 14, w - 8, mh - 2, "#4A1048"); for (let i = 0; i < (w - 8) / 4 - 0.5; i++) { R(lx + 4 + i * 4, ly + 13, 3, 3, "#FFFFFF"); R(lx + 5 + i * 4, ly + 10 + mh, 3, 3, "#FFFFFF"); } }
+    else { R(lx + 5, ly + 15, 2, 2, INK); R(lx + w - 7, ly + 15, 2, 2, INK); R(lx + 7, ly + 17, w - 14, 2, INK); }
+    if (choked) { R(lx + 6, ly + 21, w - 12, 9 + (f % 2), INK); R(lx + 7, ly + 21, w - 14, 8 + (f % 2), "#FF7CA8"); }
+  }
+  /* one body link, for the stage to string along the wall: more links = more health */
+  ENEMIES.v2yardreel.link = (g, x, y, r, turn, hurt) => reel(painter(g), Math.round(x), Math.round(y), r, turn, hurt);
+  /* the second mouth, on the tail */
+  ENEMIES.v2yardtail = { cve: "", name: "TAIL", anims: { idle: 6, rear: 4, bite: 4 },
+    draw(g, a, f, x, y, dir) {
+      const R = painter(g), rear = a === "rear", hx = x + (a === "bite" ? dir * [4, 14, 18, 10][f % 4] : rear ? -dir * 5 : 0), cy = y - 18 - (rear ? 6 + f * 2 : a === "idle" ? (f % 6 < 3 ? 1 : 0) : 0);
+      reel(R, hx, cy, 17, f * 0.52, false); face(R, hx, cy, dir, 22, rear || a === "bite" ? 2 : 1, false, false, f);
+    } };
+  ENEMIES.v2yardspool = { cve: "CVE-2026-45321", name: "THE SANDWORM", anims: { idle: 6, walk: 6, gulp: 4, rear: 4, bite: 4, choke: 6, attack: 6, hurt: 2, die: 10 },
     draw(g, a, f, x, y, dir) {
       const R = painter(g);
       if (a === "die") {
@@ -10206,308 +11592,439 @@ window.EKit || (window.EKit = (function () {
         R(x - 14 + u * 30, y - 40 + u * u * 36, 24, 17, "#EDE6D8"); R(x - 9 + u * 30, y - 34 + u * u * 36, 4, 1, INK); R(x - 1 + u * 30, y - 34 + u * u * 36, 4, 1, INK);
         return;
       }
-      const up = a === "rear" ? 6 + f * 3 : a === "bite" ? [14, 4, -2, 0][f % 4] : a === "crawl" ? (f % 6 < 3 ? 2 : 0) : 0;
-      const hx = x + (a === "bite" ? dir * [2, 10, 16, 10][f % 4] : a === "rear" ? -dir * 4 : 0), cy = y - 22 - up;
-      // neck of loose cable
+      const choke = a === "choke" || a === "hurt", up = a === "rear" ? 6 + f * 3 : a === "bite" ? [14, 4, -2, 0][f % 4] : a === "gulp" ? [2, 6, 3, 0][f % 4] : choke ? -2 : f % 6 < 3 ? 1 : 0;
+      const hx = x + (a === "bite" ? dir * [4, 16, 24, 14][f % 4] : a === "rear" ? -dir * 5 : choke ? Math.round(Math.sin(f * 2.1) * 2) : 0), cy = y - 22 - up;
       for (let i = 0; i <= up; i += 2) { R(x - 5 + Math.sin(i) * 2, y - 10 - i, 10, 3, INK); R(x - 4 + Math.sin(i) * 2, y - 10 - i, 8, 2, "#7A2EA0"); }
-      reel(R, hx, cy, 22, f * 0.52, a === "hurt" && f === 0);
-      // the friendly label: a face that is a bit too friendly
-      const lx = hx + dir * 6 - 13, ly = cy - 14, open = a === "bite" || a === "rear";
-      R(lx - 1, ly - 1, 28, open ? 30 : 24, INK); R(lx, ly, 26, open ? 28 : 22, a === "hurt" ? "#FFFFFF" : "#EDE6D8"); R(lx, ly, 26, 3, "#35E6FF");
-      for (const ex of [6, 16]) { R(lx + ex, ly + 6, 4, 6, INK); R(lx + ex + (dir > 0 ? 2 : 0), ly + 6, 2, 2, "#FFFFFF"); if (open) R(lx + ex - 1, ly + 4, 6, 2, INK); }
-      if (open) { R(lx + 4, ly + 15, 18, 11, INK); for (let i = 0; i < 4; i++) { R(lx + 5 + i * 4, ly + 15, 3, 4, "#FFFFFF"); R(lx + 7 + i * 4, ly + 22, 3, 4, "#FFFFFF"); } R(lx + 10, ly + 20, 6, 3, "#B45CFF"); }
-      else { R(lx + 6, ly + 15, 2, 2, INK); R(lx + 18, ly + 15, 2, 2, INK); R(lx + 8, ly + 17, 10, 2, INK); R(lx + 3, ly + 14, 3, 2, "#FF9AC0"); R(lx + 20, ly + 14, 3, 2, "#FF9AC0"); }
-      if (a === "taint") for (let i = 0; i < 16; i++) R(hx + dir * (14 + (i * 7 + f * 5) % 26), y - 4 - ((i * 5 + f * 3) % 16), 3, 3, i % 2 ? "#B45CFF" : "#E2B0FF");
-      // twin cable antennae
-      for (const s of [-1, 1]) { for (let i = 0; i < 8; i++) R(hx + s * (8 + i), cy - 20 - i + Math.sin(f + i * 0.5) * 1.5, 2, 2, "#7A2EA0"); R(hx + s * 16 - 2, cy - 30 + Math.sin(f + 4) * 1.5, 5, 4, "#FFD166"); }
+      reel(R, hx, cy, 22, choke ? 0 : f * 0.52, a === "hurt" && f === 0);
+      if (choke) { R(hx - dir * 18 - 9, cy - 8, 18, 15, INK); R(hx - dir * 18 - 8, cy - 7, 16, 13, "#9A744E"); R(hx - dir * 18 - 8, cy - 7, 16, 3, "#D8B080"); }   // stuck in its throat
+      face(R, hx, cy, dir, 28, a === "gulp" ? 0 : choke || a === "rear" || a === "bite" ? 2 : 1, a === "hurt" && f === 0, choke, f);
+      for (const s of [-1, 1]) { for (let i = 0; i < 8; i++) R(hx + s * (8 + i), cy - 20 - i * (choke ? 0.3 : 1) + Math.sin(f + i * 0.5) * 1.5, 2, 2, "#7A2EA0"); R(hx + s * 16 - 2, cy - (choke ? 23 : 30) + Math.sin(f + 4) * 1.5, 5, 4, "#FFD166"); }
     } };
 })();
 
 ;
 /* stages/v2-yard.js */
-/* BUILD PIPELINE: infected packages that copy themselves until smashed, pipeline belts, and THE SANDWORM (Mini Shai-Hulud). */
+/* BUILD PIPELINE. Level mechanic: sort the belt. Every package carries a green check, so the check proves nothing; a bad one
+   gives itself away by what it does (it twitches, it leaks, or it only shows under the scanner). One blow smashes any package:
+   smash the bad ones, let the good ones ride to the truck. A bad one that gets through hatches a worm and spoils a loaded one.
+   Boss: THE SANDWORM eats from the belt. Infected packages make it longer (length = health), three clean ones in a row choke it. */
 (function () {
-  const { clamp } = E;
-  const MAXBOX = 5, MAXHATCH = 3, FUSE = 8, GAP = 19;
+  const { clamp } = E, W0 = E.world, INK = "#05060E", V2 = "#E2B0FF", SLIME = "#B45CFF";
+  const R = (x, y, w, h, c) => E.R(x, y, w, h, c), art = (n) => window.ENEMIES[n];
+  const helper = (h) => E.hosts.helper(h), people = (W) => W.hosts.filter((h) => !h.down && !helper(h));
+  const near = (list, e) => list.slice().sort((a, b) => Math.hypot(a.x - e.x, (a.y - e.y) * 2) - Math.hypot(b.x - e.x, (b.y - e.y) * 2))[0];
+  const boss = (W) => W.foes.find((e) => e.type === "v2spool" && !e.dead);
   const live = (W, type) => W.foes.filter((e) => e.type === type && !e.dead);
-  const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
 
-  /* ---------- infected package: copies itself unless smashed ---------- */
-  function box(e, W, dt) {
-    const m = e.mem;
-    if (e.z > 0) { m.vz = (m.vz || 0) - 320 * dt; e.z = Math.max(0, e.z + m.vz * dt); if (!e.z) { E.sfx("land"); W.burst(e.x, e.y - 2, 8, ["#D09A66", "#B45CFF"]); } return; }
-    if (m.t == null) m.t = FUSE;
-    m.t -= dt; e.anim = m.t < 2.5 ? "swell" : null; e.animFrame = m.t < 2.5 ? Math.floor(e.clock * 10) % 6 : null;
-    if (m.t > 0) return;
-    m.t = FUSE;
-    if (live(W, "v2box").length >= MAXBOX) return;
-    const side = e.x > W.camX + 160 ? -1 : 1, [top, bot] = W.floor;
-    const c = W.foes.length && E.foes.spawn("v2box", { x: clamp(e.x + side * (30 + Math.random() * 26), W.camX + 26, W.camX + 294), y: clamp(e.y + (Math.random() < 0.5 ? -14 : 14), top + 4, bot - 2) });
-    if (c) { c.z = 0.1; c.mem.vz = 90; }
-    E.sfx("split"); W.say("COPIED ITSELF!", e.x, e.y - 40, "#E2B0FF", 1.2); W.burst(e.x, e.y - 16, 24, ["#B45CFF", "#E2B0FF"]);
-    m.n = (m.n || 0) + 1;
-    if (m.n % 2 === 0 && live(W, "v2worm").length < MAXHATCH) E.foes.spawn("v2worm", { x: e.x, y: e.y });
+  /* ---------- the belts ----------
+     Screen x: end = where the belt delivers, v = px/s (sign = direction), y = its lane. */
+  const TOP = 138, LOW = 161, SCAN = [150, 190], GAP = 47;                      // SCAN: where the scanner sees through a package
+  const left = (y, v, end = 46) => ({ y, v: -v, end }), right = (y, v, end = 262) => ({ y, v, end });
+  /* kinds: twitch, leak, fake (quiet until scanned). every = seconds between packages over all belts; twitch = seconds between fits */
+  const JOB = [
+    { need: 5, every: 2.3, fit: 0.9, belts: [left(150, 30)], kinds: ["twitch", "leak"], teach: ["good", "twitch", "good", "leak"], sting: 4 },
+    { need: 8, cost: 2, every: 1.7, fit: 1.3, belts: [left(LOW, 34), right(TOP, 34)], kinds: ["twitch", "leak"], sting: 6 },
+    { need: 8, every: 1.35, fit: 1.3, belts: [left(150, 50)], kinds: ["twitch", "leak", "twitch"], sting: 6, thieves: 7, bot: true },
+    { need: 9, cost: 3, every: 1.5, fit: 1.4, belts: [left(LOW, 38), right(TOP, 36)], kinds: ["fake", "fake", "twitch"], scan: true, sting: 6, thieves: 11, second: 3 },
+  ];
+  const EAT = [null,
+    { every: 2.1, fit: 1.1, belts: [left(LOW, 33, 84)], kinds: ["twitch", "leak"], sting: 8, slam: 5.2, drops: 1 },
+    { every: 1.6, fit: 1.3, belts: [left(LOW, 36, 84), right(TOP, 36, 238)], kinds: ["twitch", "leak"], sting: 8, slam: 4.3, drops: 2 },
+    { every: 1.6, fit: 1.4, belts: [left(LOW, 38, 84), right(TOP, 38, 238)], kinds: ["fake", "fake", "leak"], scan: true, sting: 8, slam: 4.6, drops: 1 }];
+  const run = (W) => W.flags.run;
+  const bad = (p) => p.kind !== "good";
+  const start = (W, job, extra) => { W.flags.run = Object.assign({ job, t: 0.6, n: 0, got: 0, jam: 0, pk: [], log: [], lit: 0, lost: 0, thief: job.thieves ? 4 : 0, bot: job.bot ? 2.5 : 0 }, extra); };
+
+  /* never more than two of a kind in a row, and clean ones never pull more than three ahead: nobody gets through by luck alone */
+  function pick(r) {
+    if (r.job.teach && r.n < r.job.teach.length) return r.job.teach[r.n];
+    const [a, b] = r.log.slice(-2), lean = r.log.reduce((n, g) => n + (g ? 1 : -1), 0);
+    let up = 0; for (const g of r.log) up = Math.max(0, up + (g ? 1 : -1));
+    const good = up >= 3 ? false : a === b && a != null ? !a : Math.random() < (lean > 0 ? 0.35 : lean < 0 ? 0.65 : 0.5);
+    return good ? "good" : r.job.kinds[(Math.random() * r.job.kinds.length) | 0];
   }
-  function boxOver(e, g, x, y, W) {
-    if (e.dead || e.z > 0 || e.mem.t == null) return;
-    const u = e.mem.t / FUSE;
-    R(x - 11, y + 3, 22, 3, "#05060E"); R(x - 10, y + 4, 20 * u, 1, u < 0.32 ? (Math.floor(W.t * 10) % 2 ? "#FF4A55" : "#FFD166") : "#B45CFF");
+  /* which belt: at random, at most two running on one, so bad ones never settle on a single belt */
+  const side = (r) => r.next != null ? r.next : (r.next = r.was && r.was[0] === r.was[1] ? 1 - r.was[0] : Math.random() < 0.5 ? 0 : 1);
+  function add(W, r, bi, kind, x) {
+    const p = { b: bi, x, kind, age: 0, fit: 0.5 + Math.random() * 0.5, fitT: 0, seen: 0, tag: (Math.random() * 9) | 0, drips: [], id: ++r.n, z: 0 };
+    r.pk.push(p); return p;
+  }
+  function feed(W, r, dt) {
+    r.t -= dt * (W.hosts.every((h) => !h.cpu) ? 1.2 : 1); if (r.t > 0) return;           // two people sorting: a little faster
+    const J = r.job, open = r.belts || J.belts.length, bi = open > 1 ? side(r) : 0, b = J.belts[bi], x = W.camX + (b.v < 0 ? 336 : -16);
+    if (r.pk.some((p) => p.b === bi && Math.abs(p.x - x) < GAP)) { r.t = 0.1; return; }
+    const kind = pick(r); add(W, r, bi, kind, x); r.log.push(kind === "good"); r.t = J.every; if (open > 1) { r.was = [bi, (r.was || [])[0]]; r.next = null; }
+  }
+  /* what a package shows right now */
+  const scanned = (W, r, p) => r.job.scan && p.x - W.camX > SCAN[0] && p.x - W.camX < SCAN[1];
+  const shows = (W, r, p) => scanned(W, r, p) ? (bad(p) ? "xbad" : "xgood") : p.kind === "leak" && p.age > 0.6 ? "leak" : p.kind === "twitch" && p.fitT > 0 ? "twitch" : "idle";
+
+  function thief(W, x, y) {
+    if (live(W, "v2worm").length >= 4) return;
+    const e = E.foes.spawn("v2worm", { x: clamp(x, W.camX + 16, W.camX + 304), y, minion: true }); e.cool = 1.2; e.entered = true; W.burst(x, y - 10, 18, [SLIME, V2]);
+  }
+  function arrive(W, r, p, b) {
+    const e = boss(W), x = W.camX + b.end;
+    if (e) return swallow(e, W, r, p, b);
+    r.lit = 0.4;
+    if (!bad(p)) {
+      r.got++; r.good = true; E.sfx("pickup"); W.say("+1", x, b.y - 38, E.LIME, 0.8); W.stats.loaded = (W.stats.loaded || 0) + 1;
+      if (r.belts && r.job.second && r.got >= r.job.second) { r.belts = 0; W.say("SECOND BELT RUNNING. WATCH BOTH", 0, 0, E.GOLD, 2.4); E.sfx("wave"); }
+      if (r.got >= r.job.need) finish(W, r);
+      return;
+    }
+    r.good = false; W.stats.missed = (W.stats.missed || 0) + 1; E.sfx("split"); W.impact(0.05, 2);
+    const cost = Math.min(r.got, r.belts === 1 ? 1 : r.job.cost || 1);              // two belts: watching only one of them gets you nowhere
+    if (cost) { r.got -= cost; W.say("SPOILED -" + cost, x, b.y - 38, "#FF8A9A", 1.1); }
+    if (++r.lost === 1) W.say("A BAD ONE GOT THROUGH. IT HATCHES", 0, 0, "#FF8A9A", 2.2);
+    thief(W, x + (b.v < 0 ? 26 : -26), b.y);
+  }
+  function finish(W, r) {
+    r.done = true; W.queue = []; E.sfx("ready"); W.say("LOADED!", W.camX + 160, 70, E.LIME, 1.4);
+    for (const p of r.pk) W.burst(p.x, r.job.belts[p.b].y - 10, 10, ["#D8B080", "#9A744E"]);
+    r.pk = [];
   }
 
-  /* ---------- publish bot: keeps its distance and publishes new infected packages ---------- */
+  /* ---------- blows on packages ---------- */
+  function smash(W, r, p, h) {
+    const b = r.job.belts[p.b], y = b.y; p.gone = true; h.landed.add(p);
+    W.burst(p.x, y - 12, 16, bad(p) ? [SLIME, V2, "#9A744E"] : ["#D8B080", "#9A744E", "#EDE6D8"]);
+    for (let i = 0; i < 9; i++) W.debris.push({ x: p.x + (Math.random() - 0.5) * 22, y, z: Math.random() * 18, vx: (Math.random() - 0.5) * 120 + h.face * 40, vz: 50 + Math.random() * 90, w: 3 + ((Math.random() * 4) | 0), h: 2, col: ["#D8B080", "#9A744E", "#EFE0B8"][i % 3], life: 0.7 + Math.random() * 0.5 });
+    if (bad(p)) { E.sfx("slam"); E.sfx("card"); W.impact(0.06, 2); W.say("CAUGHT!", p.x, y - 40, E.LIME, 0.7); E.power.gain(h, 5); W.stats.caught = (W.stats.caught || 0) + 1; return; }
+    // a clean one: it was somebody's work. It costs the one who hit it, and the truck
+    E.sfx("crack"); W.stats.spoiled = (W.stats.spoiled || 0) + 1; r.oops = (r.oops || 0) + 1; h.act = null;
+    const e = boss(W); W.say(e ? "CLEAN! CHOKE LOST" : r.got > 0 ? "CLEAN! -1" : "IT WAS CLEAN", p.x, y - 40, "#FF8A9A", 1.1);
+    if (r.oops === 1 || r.oops % 4 === 0) W.say(r.job.scan ? "ONLY THE SCANNER SHOWS WHAT IS INSIDE" : "THE CHECK PROVES NOTHING. WATCH THEM MOVE", 0, 0, E.WHITE, 2.4);
+    if (e) e.mem.choke = 0; else if (r.got > 0) { r.got--; r.lit = 0.4; r.good = false; }
+    E.hosts.damage(h, r.job.sting, -h.face);
+  }
+  function blows(W, r) {
+    if (r.jam > 0) return;
+    for (const h of W.hosts) {
+      if (h.down || !h.act || h.noStrike || h.landed.size) continue;
+      const k = h.act; if (k === "jumpkick" ? h.t < 0.06 : h.t < 0.07 || h.t > (k === "kick" ? 0.25 : 0.19)) continue;
+      const reach = k === "punch" && !h.hold ? 36 : 42; let hit = null, best = 99;
+      for (const p of r.pk) {
+        const a = (p.x - h.x) * h.face; if (p.gone || (helper(h) && !(bad(p) && p.seen)) || a < -7 || a > reach || Math.abs(r.job.belts[p.b].y - h.y) > 10 || h.z > 28 || p.z > 26 || p.x < W.camX || p.x > W.camX + 320) continue;
+        if (Math.abs(a - 14) < best) { best = Math.abs(a - 14); hit = p; }
+      }
+      if (hit) smash(W, r, hit, h);
+    }
+    r.pk = r.pk.filter((p) => !p.gone);
+  }
+
+  function belts(W, dt) {
+    const r = run(W); if (!r || !W.locked) return;
+    r.lit = Math.max(0, r.lit - dt); if (r.done) return;
+    blows(W, r);
+    if (r.jam > 0) return;
+    if (!r.hold) feed(W, r, dt);
+    for (const p of [...r.pk]) {
+      const b = r.job.belts[p.b]; p.age += dt;
+      if (p.z > 0) { p.z = Math.max(0, p.z - 90 * dt); if (!p.z) E.sfx("land"); }
+      else p.x += b.v * dt;
+      if (p.kind === "twitch") { p.fitT = Math.max(0, p.fitT - dt); p.fit -= dt; if (p.fit <= 0) { p.fit = r.job.fit; p.fitT = 0.5; p.seen = 1; } }
+      if (p.kind === "leak" && p.age > 0.6) { p.seen = 1; if ((p.dt = (p.dt || 0) - dt) <= 0) { p.dt = 0.16; p.drips.push({ x: p.x - Math.sign(b.v) * 13, t: 1.1, w: 3 + Math.random() * 4 }); } }
+      p.drips = p.drips.filter((d) => (d.t -= dt) > 0);
+      if (scanned(W, r, p)) { if (!p.scan) { p.scan = true; if (bad(p)) E.sfx("warn"); } p.seen = 1; }
+      if ((p.x - W.camX - b.end) * Math.sign(b.v) >= 0) { r.pk = r.pk.filter((q) => q !== p); arrive(W, r, p, b); if (r.done || run(W) !== r) return; }
+    }
+    // anyone standing on a moving belt is carried a little
+    for (const a of [...W.hosts, ...live(W, "v2worm")]) if (W.onGround(a) && !a.down) for (let i = 0; i < (r.belts || r.job.belts.length); i++) { const b = r.job.belts[i]; if (Math.abs(a.y - b.y) < 7) a.x = clamp(a.x + b.v * 0.3 * dt, W.camX + 12, W.camX + 308); }
+    // who else turns up: thieves on a slow clock, and one publish bot at a time
+    if (r.thief) { r.thief -= dt; if (r.thief <= 0) { r.thief = r.job.thieves; if (live(W, "v2worm").length < 2) E.foes.spawn("v2worm", { side: Math.random() < 0.5 ? "L" : "R", minion: true }); } }
+    if (r.job.bot && !live(W, "v2drone").length && (r.bot -= dt) <= 0) { r.bot = 7; E.foes.spawn("v2drone", { side: "R", y: 150, minion: true }); if (!r.told) { r.told = true; W.say("THE BOT DROPS BAD ONES MID-BELT", 0, 0, E.CY, 2.6); } }
+  }
+
+  /* ---------- small fry ---------- */
+  /* thieves go for whoever is sorting, not for the partner */
+  function worm(e, W, dt) {
+    const t = near(people(W), e) || E.foes.target(e); if (!t) return; const d = e.def, dx = t.x - e.x, dy = t.y - e.y; e.face = dx < 0 ? -1 : 1;
+    if (Math.abs(dx) < d.reach - 8 && Math.abs(dy) < 9) { if (e.cool <= 0) E.foes.windup(e, d.windup, () => { E.sfx("punch"); e.cool = d.cool; E.foes.strike(e, d.reach, d.dmg); }, E.foes.ahead(e, d.reach)); return; }
+    E.foes.move(e, clamp(t.x - e.face * (d.reach - 14), W.camX + 16, W.camX + 304), t.y, d.speed, dt);
+  }
+  /* PUBLISH BOT: hovers over the belt and drops bad packages into the gaps. Between drops it shoots down your lane */
   function drone(e, W, dt) {
-    const t = E.foes.target(e); if (!t) return;
-    e.face = t.x < e.x ? -1 : 1;
-    const inside = e.x > W.camX + 26 && e.x < W.camX + 294;
-    if (inside && e.cool <= 0 && live(W, "v2box").length < MAXBOX - 1) {
-      return E.foes.windup(e, 0.8, () => { e.cool = 6; const b = E.foes.spawn("v2box", { x: e.x, y: e.y }); b.z = 30; b.mem.vz = 0; E.sfx("throw"); });
+    const t = near(people(W), e) || E.foes.target(e), r = run(W), m = e.mem; if (!t || !r) return;
+    e.face = t.x < e.x ? -1 : 1; if (m.drop == null) { m.drop = 2; m.at = 205; m.shot = 2; }
+    m.drop -= dt; m.shot -= dt;
+    const tx = W.camX + m.at, there = Math.abs(e.x - tx) < 6 && Math.abs(e.y - 150) < 5;
+    if (m.drop <= 0 && there && !r.jam && !r.done) {
+      const clear = () => !r.pk.some((p) => Math.abs(p.x - e.x) < 40);
+      if (clear()) return E.foes.windup(e, 0.7, () => { const at = r.pk.some((p) => Math.abs(p.x - e.x) < 34); m.drop = at ? 0.3 : 4.6; if (at || run(W) !== r || r.done) return; m.at = 130 + Math.random() * 90; const p = add(W, r, 0, "twitch", e.x); p.z = 34; p.fit = 0.3; E.sfx("throw"); });
     }
-    if (inside && e.cool <= 3 && e.cool > 0 && Math.abs(e.y - t.y) < 6 && !e.mem.shot) {
-      e.mem.shot = true;
-      return E.foes.windup(e, 0.7, () => { E.sfx("packet"); W.shoot({ x: e.x + e.face * 14, y: e.y, h: 24, vx: e.face * 80, dmg: 7, kind: "bubble", text: "PKG" }); }, E.foes.ahead(e, 150));
-    }
-    if (e.cool > 4) e.mem.shot = false;
-    E.foes.move(e, clamp(t.x - e.face * 70, W.camX + 34, W.camX + 286), t.y, e.def.speed, dt);
+    if (m.shot <= 0 && m.drop > 1.2 && Math.abs(e.y - t.y) < 10 && Math.abs(e.x - t.x) > 40 && e.x > W.camX + 20 && e.x < W.camX + 300) { m.shot = 3.4; return E.foes.windup(e, 0.7, () => { E.sfx("packet"); W.shoot({ x: e.x + e.face * 14, y: t.y, h: 24, vx: e.face * 84, dmg: 6, kind: "bubble", text: "PKG" }); }, E.foes.ahead(e, 150)); }
+    E.foes.move(e, tx, 150, e.def.speed, dt);
   }
 
   /* ---------- THE SANDWORM ---------- */
-  const phaseOf = (e) => (e.hp > e.max * 2 / 3 ? 1 : e.hp > e.max / 3 ? 2 : 3);
-  function spawn(e, W) {
-    const m = e.mem;
-    m.phase = 1; m.sealHp = 6; m.seal = 3; m.open = 0; m.rest = 5; m.way = 0; m.loose = null; m.taintT = 3; m.dropT = 2;
-    m.trail = []; for (let i = 0; i <= 200; i += 4) m.trail.push({ x: e.x + i, y: e.y });
-    m.segs = [];
-    for (let i = 1; i < 8; i++) {
-      const s = E.foes.spawn("v2reel", { x: e.x + i * GAP, y: e.y, minion: true });
-      s.mem.head = e; s.mem.i = i; s.hidden = true; m.segs.push(s);
-    }
-    e.hidden = true;
+  const SEG = 3, ROOM = 36, BASE = [0, 72, 36, 0], LEN = [0, 3, 5, 4], MAX = [0, 8, 9, 9], CHOKE = 3, BITEOFF = 3;   // health per link, links per phase, choke count, links lost per opening
+  const links = (e) => Math.max(0, Math.ceil((e.hp - BASE[e.mem.phase]) / SEG - 1e-6));
+  const set = (m, mode, t) => { m.mode = mode; m.t = m.dur = t; };
+  function phase(e, W, n) {
+    const m = e.mem; m.phase = n; e.hp = BASE[n] + LEN[n] * SEG; m.choke = 0; m.slam = 4; m.drops = []; m.lunge = [0, 0]; m.stay = [0, 0]; m.bite = null; e.threat = null;
+    const J = EAT[n]; start(W, inset() ? { ...J, belts: J.belts.map((b) => b.v > 0 ? { ...b, end: b.end - inset() } : b) } : J, { t: 0.2 });
   }
-  function hurtSpool(head, n, h, W) {
-    E.power.gain(h, 3);
-    E.foes.hurt(head, n, h.face, false);
+  function grow(e, W) {
+    const m = e.mem; e.hp = Math.min(BASE[m.phase] + MAX[m.phase] * SEG, e.hp + SEG); m.grew = 0.8; m.choke = 0;
+    W.stats.fed = (W.stats.fed || 0) + 1;
+    if (links(e) >= MAX[m.phase]) {                               // too long to stop
+      W.flags.burst = true; E.sfx("explode"); W.impact(0.1, 6); W.burst(W.camX + 160, 100, 90, [SLIME, V2, E.GOLD]);
+      for (const h of W.hosts) { h.hp = 0; h.down = 8; h.act = null; h.z = 0; h.clock = 0; E.props.drop(h); }
+    } else if (links(e) === MAX[m.phase] - 2) W.say("TWO MORE AND IT FILLS THE ROOM!", 0, 0, "#FF8A9A", 2.4);
   }
-  function reelHit(s, h, move, dmg, W) {
-    const head = s.mem.head, m = head.mem;
-    if (head.dead) return 0;
-    if (m.phase === 3) {
-      if (m.open > 0) return false;
-      if (move !== "jumpkick" && move !== "special" && move !== "throw") { E.sfx("block"); W.say("JUMP KICK IT", s.x, s.y - 40, E.WHITE, 0.6); return false; }
-      m.open = 4.5; E.sfx("crack"); W.say("NOW THE REAL HEAD!", head.x, head.y - 70, E.GOLD, 1.8); W.burst(s.x, s.y - 14, 26, ["#FF4A55", "#E2B0FF"]); E.power.gain(h, 4);
-      return 0;
-    }
-    const n = Math.min(dmg, m.sealHp);
-    m.sealHp -= n; E.sfx("hit"); W.burst(s.x, s.y - 14, 10, ["#FF4A55", "#FFF6B0"]);
-    hurtSpool(head, n, h, W);
-    if (m.sealHp <= 0 && !head.dead) split(head, W);
-    return 0;
+  function swallow(e, W, r, p, b) {
+    const m = e.mem, x = W.camX + b.end, main = b.v < 0; m.gulp = main ? 0.4 : 0; m.gulpT = main ? 0 : 0.4;
+    if (bad(p)) { E.sfx("split"); W.impact(0.05, 2); grow(e, W); W.say("+1 LINK", x, b.y - 50, "#FF8A9A", 1.1); if (!m.told) { m.told = true; W.say("INFECTED ONES FEED IT. IT GROWS", 0, 0, "#FF8A9A", 2.4); } if (!W.flags.burst) thief(W, x + (main ? 34 : -34), b.y); return; }
+    cough(e, W, r, x, b.y);
   }
-  function split(e, W) {
-    const m = e.mem, i = m.seal, s = m.segs[i - 1];
-    E.sfx("split"); W.say("SPLIT!", s.x, s.y - 46, E.PINK, 1.3); W.burst(s.x, s.y - 14, 60, ["#B45CFF", "#FFD166", "#8A5A34"]);
-    s.mem.gone = 5;
-    m.loose = { from: i + 1, t: 5, cool: 1, trail: [{ x: s.x, y: s.y }], x: s.x, y: s.y };
-    m.sealHp = 6;
+  /* a clean package swallowed, or (on easy and mid) enough blows to the head: three of them and it chokes */
+  function cough(e, W, r, x, y) {
+    const m = e.mem; m.choke++; E.sfx("block"); W.say(m.choke < CHOKE ? "COUGH " + m.choke + "/" + CHOKE : "CHOKING!", x, y - 50, E.LIME, 1); W.stats.choked = (W.stats.choked || 0) + 1;
+    if (m.choke < CHOKE) return;
+    set(m, "open", m.phase === 1 ? 5.4 : 4.8); m.budget = BITEOFF * SEG; m.bite = null; e.threat = null; m.drops = []; r.jam = 1; E.sfx("ready"); W.impact(0.1, 4); W.burst(e.x + 20, e.y - 30, 40, [E.LIME, "#FFFFFF", E.GOLD]);
+    W.say("IT CHOKES! HIT THE HEAD", 0, 0, E.LIME, 2.2);
   }
-  function headHit(e, h, move, dmg, W) {
-    const m = e.mem;
-    if (m.phase !== 3 || m.open <= 0) return false;
-    m.paid = true; W.burst(e.x, e.y - 28, 10, ["#C6FF3D", "#FFF6B0"]);
-    return dmg;
-  }
-  function headThink(e, W, dt) {
-    const m = e.mem, t = E.foes.target(e); if (!t) return;
-    const ph = phaseOf(e), [top, bot] = W.floor;
-    if (ph !== m.phase) {
-      m.phase = ph; m.loose = null; m.open = 0; m.rest = 3; e.cool = 1.5; for (const s of m.segs) s.mem.gone = 0;
-      E.sfx("boss"); W.say(ph === 2 ? "IT INFECTS WHAT IT TOUCHES!" : "TWO HEADS! ONE SHOWS A GREEN CHECK", W.camX + 160, 58, E.GOLD, 3);
-    }
-    if (m.open > 0) {
-      m.open -= dt; e.anim = "idle";
-      if (m.open <= 0) {
-        if (!m.paid) { e.hp = Math.min(Math.floor(e.max / 3), e.hp + 2); E.sfx("split"); W.say("REPUBLISHED +2", e.x, e.y - 70, "#E2B0FF", 1.4); }
-        m.paid = false; m.rest = 2; e.anim = null;
+  function endOpen(e, W, r) {
+    const m = e.mem; m.choke = 0; r.jam = 0; r.t = Math.max(r.t, 0.5); E.sfx("steam"); W.burst(e.x + 26, e.y - 20, 24, ["#D8B080", V2]); m.stay = [0, 0]; m.lunge = [1.4, 1.4];
+    for (const h of W.standing()) if (h.x < W.camX + 130) { h.push = 0.3; }                             // it coughs the package out, and you with it
+    if (e.hp - BASE[m.phase] <= 0.01) {                          // this length is used up: it sheds its skin and starts again
+      if (m.phase < 3) {
+        m.next = m.phase + 1; set(m, "change", 2.6); r.hold = true; for (const p of r.pk) W.burst(p.x, r.job.belts[p.b].y - 10, 10, ["#D8B080", "#9A744E"]); r.pk = []; for (const w of live(W, "v2worm")) E.foes.kill(w);
+        E.sfx("boss"); W.say(m.next === 2 ? "ITS TAIL HAS A MOUTH TOO. TWO BELTS" : "FAKES NOW. ONLY THE SCANNER SHOWS THEM", 0, 0, E.GOLD, 3.2);
+        W.pickups.push({ type: "coffee", x: W.camX + 160, y: 149, z: 0, taken: false, loot: true });        // one coffee per phase won, no more
       }
-      return;                                   // signature exposed: it holds still and cannot bite
-    }
-    if (e.wind) return;
-    if (m.striking > 0) { m.striking -= dt; e.anim = "bite"; e.animFrame = Math.min(3, Math.floor((0.35 - m.striking) * 12)); return; }
-    const inside = e.x > W.camX + 24 && e.x < W.camX + 296;
-    const dx = t.x - e.x, dy = t.y - e.y;
-    if (inside && e.cool <= 0 && Math.abs(dy) < 12 && Math.abs(dx) < 58) {
-      e.face = dx < 0 ? -1 : 1; e.anim = "rear"; e.animFrame = 3;
-      return E.foes.windup(e, 0.75, () => { e.cool = ph === 3 ? 2.6 : 3.2; m.striking = 0.35; E.sfx("slam"); E.foes.strike(e, 58, 12, 13); }, E.foes.ahead(e, 58));
-    }
-    if (inside && e.cool <= -2.5 && Math.abs(dy) < 10) {
-      e.face = dx < 0 ? -1 : 1; e.anim = "rear"; e.animFrame = 1;
-      return E.foes.windup(e, 0.8, () => { e.cool = 2.5; E.sfx("packet"); W.shoot({ x: e.x + e.face * 30, y: e.y, h: 24, vx: e.face * 90, dmg: 9, kind: "bubble", text: "INSTALL" }); }, E.foes.ahead(e, 170));
-    }
-    // circle the lanes, and pause now and then to sniff the air
-    m.rest -= dt;
-    if (m.rest < 0) { e.anim = "idle"; if (m.rest < -2.2) m.rest = 4.5; return; }
-    const way = [[60, top + 6], [260, top + 10], [256, bot - 6], [66, bot - 8]][m.way % 4];
-    let tx = W.camX + way[0], ty = way[1];
-    e.anim = "crawl"; e.animFrame = Math.floor(e.clock * 9) % 6;
-    if (ph === 2) {                              // go and spoil something
-      const prey = [...W.props.filter((p) => p.state === "idle" && !p.taint && !window.PROPS[p.kind].weapon), ...W.pickups.filter((p) => !p.taken && !p.taint && p.z === 0)]
-        .filter((p) => p.x > W.camX + 20 && p.x < W.camX + 300)[0];
-      if (prey) {
-        tx = prey.x; ty = prey.y; e.anim = "taint"; e.animFrame = Math.floor(e.clock * 9) % 4;
-        if (Math.abs(e.x - prey.x) < 16 && Math.abs(e.y - prey.y) < 8) { prey.taint = 3.5; E.sfx("leak"); W.say("INFECTED - SMASH IT", prey.x, prey.y - 34, "#E2B0FF", 1.4); }
-      }
-    }
-    if (Math.abs(e.x - tx) < 5 && Math.abs(e.y - ty) < 4) m.way++;
-    e.face = tx < e.x ? -1 : 1;
-    E.foes.move(e, tx, ty, ph === 3 ? 22 : ph === 2 ? 38 : 30, dt);
+    } else set(m, "eat", 9);
   }
-  function headOver(e, g, x, y, W) {
-    if (e.dead) return;
+  function spool(e, W, dt) {
+    const m = e.mem, r0 = run(W); e.face = 1; e.y = LOW; e.cool = 9; e.anim = "idle"; e.animFrame = Math.floor(e.clock * 5) % 6;
+    if (!m.phase) { phase(e, W, e.hp > BASE[1] ? 1 : e.hp > BASE[2] ? 2 : 3); set(m, "enter", 1.2); m.told = m.phase > 1; if (m.phase === 1) W.say("SMASH INFECTED ONES. LET 3 CLEAN ONES IN", 0, 0, E.GOLD, 3.2); }
+    const r = run(W); m.t -= dt; m.grew = Math.max(0, (m.grew || 0) - dt); m.gulp = Math.max(0, (m.gulp || 0) - dt); m.gulpT = Math.max(0, (m.gulpT || 0) - dt);
+    m.tail = clamp((m.tail || 0) + (m.phase > 1 && m.mode !== "change" ? dt : -dt) * 1.2, 0, 1);
+    const home = W.camX + 56; e.x = home; e.hidden = m.mode !== "open" && !(E.diff.soft && m.mode === "eat"); e.need = null;
+    if (m.mode === "enter") { e.x = home - 90 * Math.max(0, m.t / m.dur); if (m.t <= 0) set(m, "eat", 9); return; }
+    if (m.mode === "change") { e.x = home - 70 * Math.sin(Math.PI * clamp(1 - m.t / m.dur, 0, 1)); if (m.t <= 0) { phase(e, W, m.next); set(m, "eat", 9); } return; }
+    if (m.mode === "open") { e.anim = e.hurt > 0.15 ? "hurt" : "choke"; e.animFrame = e.hurt > 0.15 ? 0 : Math.floor(e.clock * 8) % 6; if (m.t <= 0 || m.budget <= 0) endOpen(e, W, r); return; }
+    if (m.gulp > 0) { e.anim = "gulp"; e.animFrame = Math.min(3, (0.4 - m.gulp) * 10 | 0); }
+    bites(e, W, dt); slams(e, W, dt);
+  }
+  /* standing at a mouth gets you bitten: sort further up the belt */
+  const inset = () => E.touch ? 30 : 0;                               // on a phone the tail sits further in, clear of the buttons
+  const mouths = (e, W) => [{ x: W.camX + 74, y: LOW, d: 1 }, ...(e.mem.phase > 1 ? [{ x: W.camX + 250 - inset(), y: TOP, d: -1 }] : [])];
+  function bites(e, W, dt) {
+    const m = e.mem, B = m.bite;
+    if (B) {
+      B.t -= dt; const M = B.m; if (e.threat) e.threat.t = Math.max(0, B.t);
+      if (!B.i) { e.anim = B.t > 0 ? "rear" : "bite"; e.animFrame = B.t > 0 ? Math.min(3, (0.85 - B.t) * 5 | 0) : Math.min(3, -B.t * 12 | 0); }
+      if (B.t <= 0 && !B.hit) { B.hit = true; e.threat = null; E.sfx("slam"); W.shake = Math.max(W.shake, 2); for (const h of W.standing()) { const a = (h.x - M.x) * M.d; if (a > -30 && a < 62 && Math.abs(h.y - M.y) < 13 && h.z < 22) { E.hosts.damage(h, 10, M.d); h.push = M.d * 0.25; } } }
+      if (B.t < -0.35) { m.lunge[B.i] = 1.6; m.stay[B.i] = 0; m.bite = null; }
+      return;
+    }
+    mouths(e, W).forEach((M, i) => {
+      m.lunge[i] -= dt; const by = W.standing().some((h) => { const a = (h.x - M.x) * M.d; return a > -26 && a < 48 && Math.abs(h.y - M.y) < 14; });
+      m.stay[i] = by ? m.stay[i] + dt : Math.max(0, m.stay[i] - dt);
+      if (!m.bite && by && m.stay[i] > 0.45 && m.lunge[i] <= 0) { m.bite = { i, m: M, t: 0.85 }; E.sfx("warn"); e.threat = { x0: Math.min(M.x - M.d * 26, M.x + M.d * 62), x1: Math.max(M.x - M.d * 26, M.x + M.d * 62), y: M.y, d: 14, t: 0.85 }; }
+    });
+  }
+  /* loops of its body drop from above onto whoever is sorting */
+  function slams(e, W, dt) {
+    const m = e.mem, J = EAT[m.phase]; m.slam -= dt;
+    if (m.slam <= 0) { m.slam = J.slam; m.due = J.drops; m.dueT = 0; }
+    if (m.due > 0 && (m.dueT -= dt) <= 0) {
+      const up = people(W).length ? people(W) : W.standing(), t = up[(m.turn = (m.turn || 0) + 1) % up.length]; m.due--; m.dueT = 0.75;
+      if (t) { m.drops.push({ x: clamp(t.x + (t.moving ? t.face * 14 : 0), W.camX + 24, W.camX + 296), y: t.y, t: 1.05, hit: false }); E.sfx("warn"); }
+    }
+    for (const d of m.drops) {
+      d.t -= dt; if (d.t > 0 || d.hit) continue;
+      d.hit = true; E.sfx("slam"); W.shake = Math.max(W.shake, 3); W.burst(d.x, d.y - 4, 16, [SLIME, V2, E.WHITE]);
+      for (const h of W.standing()) if (Math.abs(h.x - d.x) < 25 && Math.abs(h.y - d.y) < 11 && h.z < 22) E.hosts.damage(h, 9, h.x < d.x ? -1 : 1);
+    }
+    m.drops = m.drops.filter((d) => d.t > -0.35);
+    if (!m.bite) { const d = m.drops.find((q) => !q.hit); e.threat = d ? { x0: d.x - 24, x1: d.x + 24, y: d.y, d: 11, t: d.t } : null; }
+  }
+  function spoolHit(e, h, move, dmg, W) {
     const m = e.mem;
-    if (e.wind) E.ctext("!", x, y - 74, "#FFF6B0", 2);
-    if (m.phase === 3) {                        // the green check (a valid build signature) marks the real head
-      const bx = x - 7, by = y - 62;
-      R(bx - 1, by - 1, 15, 13, "#05060E"); R(bx, by, 13, 11, "#1E8A4A"); R(bx + 2, by + 5, 2, 2, "#EAF6FF"); R(bx + 4, by + 7, 2, 2, "#EAF6FF"); R(bx + 6, by + 5, 2, 2, "#EAF6FF"); R(bx + 8, by + 3, 2, 2, "#EAF6FF");
-      if (m.open > 0) { R(x - 18, y + 4, 36, 3, "#05060E"); R(x - 17, y + 5, 34 * m.open / 4.5, 1, E.GOLD); if (Math.floor(W.t * 8) % 2) E.ctext("HIT ME", x, y - 74, E.LIME); }
+    if (m.mode === "eat" && E.diff.soft) {
+      if (E.hosts.helper(h) || move === "special") return 0;
+      m.beat = (m.beat || 0) + dmg; if (m.beat >= E.diff.by(6, 11, 99, 99)) { m.beat = 0; cough(e, W, run(W), e.x + 14, e.y); } return 0;
     }
+    if (m.mode !== "open" || !(m.budget > 0)) return false;
+    const n = Math.min(dmg, m.budget, Math.max(0, e.hp - BASE[m.phase])); m.budget -= n; if (e.hp - n - BASE[m.phase] <= 0.01) m.budget = 0;
+    W.burst(e.x + 14, e.y - 28, 10, ["#C6FF3D", "#FFF6B0"]);
+    if (m.phase === 3 && m.budget === 0 && e.hp - n <= 0.01) return e.hp;                          // the last link
+    return n;
   }
-  function reelOver(s, g, x, y, W) {
-    const head = s.mem.head, m = head.mem;
-    if (s.dead || head.dead) return;
-    if (m.phase < 3 && s.mem.i === m.seal && !(s.mem.gone > 0)) {
-      const blink = Math.floor(W.t * 6) % 2;
-      R(x - 7, y - 21, 15, 15, "#05060E"); R(x - 6, y - 20, 13, 13, blink ? "#FF4A55" : "#C9283A"); R(x - 4, y - 16, 5, 5, "#FFD166"); R(x - 3, y - 15, 3, 3, "#C9283A"); R(x + 1, y - 14, 4, 1, "#FFD166"); R(x + 4, y - 13, 1, 3, "#FFD166"); R(x + 2, y - 13, 1, 2, "#FFD166");
-      E.ctext("TOKEN", x, y - 34, blink ? E.GOLD : E.WHITE);
-      R(x - 10, y + 3, 20, 2, "#05060E"); R(x - 10, y + 3, 20 * m.sealHp / 6, 1, "#FF4A55");
-    }
-    if (m.phase === 3 && s.mem.i === 7) {       // second head, with a failed check
-      R(x - 10, y - 25, 21, 18, "#05060E"); R(x - 9, y - 24, 19, 16, "#EDE6D8"); R(x - 9, y - 24, 19, 3, "#FF4A55"); R(x - 6, y - 18, 3, 4, "#05060E"); R(x + 4, y - 18, 3, 4, "#05060E"); R(x - 5, y - 11, 11, 2, "#05060E");
-      R(x - 7, y - 38, 15, 11, "#7A1020"); for (let i = 0; i < 7; i++) { R(x - 3 + i, y - 36 + i, 2, 2, "#EAF6FF"); R(x + 3 - i, y - 36 + i, 2, 2, "#EAF6FF"); }
-    }
+  function spoolOver(e, g, x, y, W) {
+    const m = e.mem, bl = Math.floor(W.t * 8) % 2; if (e.dead || !m.phase || m.mode === "enter" || m.mode === "change") return;
+    if (m.mode === "open") { if (bl) E.ctext("HIT IT", x + 4, y - 62, E.LIME, 2); R(x - 20, y + 4, 40, 3, INK); R(x - 19, y + 5, 38 * clamp(m.t / m.dur, 0, 1), 1, E.GOLD); return; }
+    if (m.bite && !m.bite.i && m.bite.t > 0) E.ctext("!", x, y - 74, "#FFF6B0", 2);
+    // how close it is to choking: three crates over its head
+    R(x - 21, y - 66, 43, 12, "rgba(5,7,13,.85)"); for (let i = 0; i < CHOKE; i++) { const on = i < m.choke; R(x - 19 + i * 14, y - 64, 11, 8, on ? "#1E8A4A" : "#8A97DE"); if (!on) R(x - 18 + i * 14, y - 63, 9, 6, INK); if (on) { R(x - 16 + i * 14, y - 60, 2, 2, "#FFFFFF"); R(x - 14 + i * 14, y - 61, 2, 2, "#FFFFFF"); R(x - 12 + i * 14, y - 63, 2, 2, "#FFFFFF"); } }
   }
-
-  function along(trail, d) {
-    let left = d;
-    for (let i = 1; i < trail.length; i++) {
-      const a = trail[i - 1], b = trail[i], len = Math.hypot(b.x - a.x, b.y - a.y);
-      if (len >= left) { const u = len ? left / len : 0; return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u }; }
-      left -= len;
-    }
-    return trail[trail.length - 1];
-  }
-  function push(trail, x, y) { if (Math.hypot(x - trail[0].x, y - trail[0].y) >= 2) { trail.unshift({ x, y }); if (trail.length > 140) trail.pop(); } }
-
-  /* place the body after everything else has moved */
-  function body(e, W, dt) {
-    const m = e.mem, L = m.loose;
-    push(m.trail, e.x, e.y);
-    if (L) {
-      L.t -= dt; L.cool -= dt;
-      const t = E.foes.target({ x: L.x, y: L.y });
-      if (t) { const dx = t.x - L.x, dy = t.y - L.y, d = Math.hypot(dx, dy) || 1; if (d > 18) { L.x += dx / d * 18 * dt; L.y += dy / d * 18 * dt; } else if (L.cool <= 0 && t.z < 20) { L.cool = 2; E.hosts.damage(t, 6, dx < 0 ? -1 : 1); } }
-      L.x = clamp(L.x, W.camX + 20, W.camX + 300); push(L.trail, L.x, L.y);
-      if (L.t <= 0) { m.loose = null; const others = [2, 3, 4, 5].filter((i) => i !== m.seal); m.seal = others[(Math.random() * others.length) | 0]; E.sfx("block"); W.say("REBUILT", e.x, e.y - 70, "#E2B0FF"); }
-    }
-    for (const s of m.segs) {
-      if (s.dead) continue;
-      const i = s.mem.i;
-      if (s.mem.gone > 0) s.mem.gone -= dt;
-      const p = m.loose && i >= m.loose.from ? along(m.loose.trail, (i - m.loose.from) * GAP) : along(m.trail, i * GAP + 8);
-      s.face = p.x > s.x ? 1 : -1; s.x = p.x; s.y = p.y; s.z = s.mem.gone > 0 ? -200 : 0;
-      const tail = m.phase === 3 && i === 7;
-      s.hidden = e.dead ? true : !(m.phase < 3 ? i === m.seal && !(s.mem.gone > 0) : tail && m.open <= 0);
-      s.need = tail && !s.hidden ? "jumpkick" : null;
-      s.anim = "crawl"; s.animFrame = Math.floor(s.clock * 9 + i) % 6; if (s.hurt > 0.15) { s.anim = "hurt"; s.animFrame = 0; }
-    }
-    e.hidden = !(m.phase === 3 && m.open > 0);
-    if (!e.hidden) e.need = null;
-    // tell a player who is punching armour
-    m.hint = (m.hint || 0) - dt;
-    if (m.hint <= 0 && m.phase < 3 && W.hosts.some((h) => !h.cpu && h.act && Math.abs(h.x - e.x) < 40 && Math.abs(h.y - e.y) < 14)) { m.hint = 3; W.say("HIT THE STOLEN KEY", e.x, e.y - 76, E.WHITE, 1.2); }
+  /* the health bar is the worm's length: one box per link, the red end is where it breaks loose */
+  function bossBar(W, g, e) {
+    if (e.type !== "v2spool" || !e.mem.phase) return false;
+    const m = e.mem, n = links(e), max = MAX[m.phase], w = 11, x = 160 - (max * w) / 2, hot = n >= max - 2 && Math.floor(W.t * 6) % 2;
+    R(78, 36, 164, 13, "rgba(5,7,13,.85)"); E.ctext("THE SANDWORM  CVE-2026-45321", 160, 37, e.def.col);
+    for (let i = 0; i < max; i++) R(x + i * w, 44, w - 2, 4, i < n ? (hot || (m.grew > 0.4 && i === n - 1) ? "#FF4A55" : i % 2 ? "#C98AFF" : SLIME) : i >= max - 1 ? "#5A1828" : "#1C2940");
+    for (let i = 0; i < 3; i++) R(82 + i * 5, 45, 3, 3, i < 3 - m.phase + 1 ? E.GOLD : "#3A4466");
+    return true;
   }
 
-  function taint(W, dt) {
-    const hatch = (o) => { if (live(W, "v2worm").length < MAXHATCH) { E.foes.spawn("v2worm", { x: o.x, y: o.y, minion: true }); E.sfx("split"); W.say("IT SPREAD", o.x, o.y - 30, "#E2B0FF"); } };
-    for (const p of W.props) if (p.taint > 0 && p.state === "idle") { p.taint -= dt; if (p.taint <= 0) { p.taint = 0; E.props.destroy(p); hatch(p); } }
-    for (const p of W.pickups) if (p.taint > 0 && !p.taken) { p.taint -= dt; if (p.taint <= 0) { p.taken = true; hatch(p); } }
+  /* ---------- the computers ----------
+     Beside a person the partner sorts too: the belt the person leaves, or on one belt the bad ones they are not near. It never breaks
+     a clean one, lets some bad ones slip, and stops sorting when the person stands idle, so it cannot win alone. On their own the two share the work. */
+  function guide(h, W, partner) {
+    const r = run(W), e = boss(W); if (!W.locked || !r || r.done) return null;
+    const pests = W.foes.filter((f) => !f.dead && !f.hidden && !f.def.boss && f.x > W.camX + 4 && f.x < W.camX + 316 && !(helper(h) && f.def.leave));
+    if (helper(h)) {
+      if (e && e.mem.mode === "open") return null;
+      if (partner.moving || partner.act || r.awake == null) r.awake = W.t;
+      const two = (r.belts || r.job.belts.length) > 1, own = !two ? 0 : partner.y > 153 ? 1 : partner.y < 146 ? 0 : r.own == null ? 1 : r.own;
+      if (two && r.own == null) W.say("I TAKE THE OTHER BELT", h.x, h.y - 74, h.col, 1.8);
+      if (two) r.own = own;
+      const b = r.job.belts[own], d = Math.sign(b.v), to = (p) => (W.camX + b.end - p.x) * d, stop = e ? 64 : 14;      // stop: short of the truck, and clear of a mouth
+      const p = W.t - r.awake > 6 ? null : r.pk.filter((p) => {
+        if (p.slip == null) p.slip = Math.random() < (two ? 0.2 : 0.3);
+        return p.b === own && bad(p) && p.seen && !p.slip && !p.z && !(r.job.teach && p.id <= r.job.teach.length) && to(p) > stop && p.x > W.camX + 14 && p.x < W.camX + 306
+          && !(Math.abs(p.x - partner.x) < 44 && Math.abs(b.y - partner.y) < 12);
+      }).sort((p, q) => to(p) - to(q))[0];
+      if (p) { const x = p.x + d * 20, ahead = to(p) > stop + 24 && x > W.camX + 16 && x < W.camX + 304; return { x: ahead ? x : p.x - d * 20, y: b.y, tol: 8, face: ahead ? -d : d, act: "punch", wait: 0.4 }; }
+      if (pests.length) return null;
+      if (two) return { x: W.camX + (d < 0 ? 140 : 180), y: b.y, tol: 8, face: -d };
+      return { x: clamp(partner.x + d * 56, W.camX + (e ? 130 : 80), W.camX + 226), y: b.y - 10, tol: 8, face: -d };       // downstream of the person, to catch what gets past
+    }
+    if (e && e.mem.mode === "open") return null;
+    const open = r.belts || r.job.belts.length, mine = r.pk.filter((p) => {
+      const b = r.job.belts[p.b], to = (W.camX + b.end - p.x) * Math.sign(b.v);
+      if (p.skip == null) p.skip = Math.random() < 0.06;
+      return bad(p) && p.seen && !p.skip && to > (e ? 26 : 8) && p.x > W.camX + 12 && p.x < W.camX + 308 && (open < 2 || p.b === h.i || partner.down);
+    }).sort((a, b) => Math.abs(a.x - W.camX - r.job.belts[a.b].end) - Math.abs(b.x - W.camX - r.job.belts[b.b].end));
+    const bug = near(pests, h);
+    if (open < 2 && h.i === 1 && bug) return null;
+    const p = open < 2 && h.i === 1 ? mine[1] : mine[0];
+    if (!p) { if (bug && Math.hypot(bug.x - h.x, bug.y - h.y) < 90) return null; const b = r.job.belts[open < 2 ? 0 : h.i]; return { x: W.camX + (b.v < 0 ? 150 : 170), y: b.y + (open < 2 && h.i ? -14 : 0), tol: 8, face: -Math.sign(b.v) }; }
+    const b = r.job.belts[p.b], d = Math.sign(b.v), x = p.x + d * 20;
+    if (x < W.camX + 16 || x > W.camX + 304) return { x: p.x - d * 20, y: b.y, tol: 8, face: d, act: "punch", wait: 0.35 };
+    return { x, y: b.y, tol: 8, face: -d, act: "punch", wait: 0.35 };
   }
 
-  const belt = (x, y, w, v) => ({ type: "belt", x, y, w, h: 14, v, draw(g, W, h, sx) {
-    if (sx > 320 || sx + h.w < 0) return;
-    R(sx - 4, h.y - 1, h.w + 8, h.h + 3, "#05060E"); R(sx, h.y, h.w, h.h, "#171A30");
-    R(sx, h.y, h.w, 1, "#8A97DE"); R(sx, h.y + h.h, h.w, 1, "#59619C");
-    const o = ((W.t * h.v) % 10 + 10) % 10;
-    for (let i = o; i < h.w - 2; i += 10) R(sx + i, h.y + 1, 2, h.h - 1, "#2E3460");
-    for (let i = ((W.t * h.v) % 34 + 34) % 34; i < h.w - 8; i += 34) for (let k = 0; k < 4; k++) { const d = h.v > 0 ? k : 3 - k; R(sx + i + d, h.y + 4 + k, 3, 1, "#FFD166"); R(sx + i + d, h.y + 10 - k, 3, 1, "#FFD166"); }
-    for (const ex of [sx - 3, sx + h.w - 2]) { R(ex, h.y + 2, 5, h.h - 3, "#59619C"); R(ex + 2, h.y + 4 + (Math.floor(W.t * 8) % 4), 1, 3, "#05060E"); }
-  } });
-  /* a boxed package version to smash or throw */
-  window.PROPS.v2yardpkg = { name: "PACKAGE", hp: 2, hw: 10, tall: 16, mat: "card", heavy: true, bits: ["#B89468", "#7A5A40", "#EDE6D8", "#D8C090"], draw: (x, f, s) => {
-    const l = x - 10, t = f - 16;
-    R(l - 1, t - 1, 22, 18, "#05070D"); R(l, t, 20, 16, "#7A5A40"); R(l, t, 20, 2, "#B89468"); R(l, f - 2, 20, 2, "#4A3428"); R(x - 2, t, 4, 5, "#D8C090");
-    R(l + 1, t + 6, 18, 8, "#2A2430"); E.text("V" + (1 + (Math.abs(Math.round(x + E.world.camX)) % 8)) + ".0", l + 3, t + 7, "#F4F1EA");
-    if (s > 0) { R(l, t, 5, 4, "#05070D"); for (let i = 0; i < 7; i++) R(l + 14 + (i % 3), t + 1 + i, 1, 1, "#05070D"); }
-  } };
-  const P = (x, y) => ({ type: "v2box", x, y, delay: 0.2 });
+  /* ---------- drawing ---------- */
+  function drawBelt(W, b, x0, on, r) {
+    const l = b.v < 0 ? b.end - 8 : 0, x1 = b.v < 0 ? 324 : b.end + 8, y = b.y - 7, v = on && !(r && r.jam > 0) ? b.v : 0, L = Math.round(x0 + l), w = x1 - l; if (L > 320 || L + w < 0) return;
+    b.roll = (b.roll || 0) + v * Math.min(0.05, Math.max(0, W.t - (b.wt || W.t))); b.wt = W.t;
+    R(L - 2, y - 1, w + 4, 17, INK); R(L, y, w, 14, "#171A30"); R(L, y, w, 1, "#8A97DE"); R(L, y + 14, w, 1, "#59619C");
+    const o = ((b.roll % 10) + 10) % 10, q = ((b.roll % 34) + 34) % 34;
+    for (let i = o; i < w - 2; i += 10) R(L + i, y + 1, 2, 13, "#2E3460");
+    for (let i = q; i < w - 8; i += 34) for (let k = 0; k < 4; k++) { const d = b.v > 0 ? k : 3 - k, c = on ? "#FFD166" : "#4A4A60"; R(L + i + d, y + 4 + k, 3, 1, c); R(L + i + d, y + 10 - k, 3, 1, c); }
+  }
+  /* the truck's loading hatch at the end of a belt */
+  function hatch(W, b, x0, r, k) {
+    const s = b.v < 0 ? -1 : 1, x = Math.round(x0 + b.end + s * 14), y = b.y; if (x < -40 || x > 360) return;
+    const c = r && r.lit > 0 ? (r.good ? "#C6FF3D" : "#FF4A55") : "#59619C";
+    R(x - 15, y - 34, 30, 43, INK); R(x - 14, y - 33, 28, 41, "#2C3458"); R(x - 14, y - 33, 28, 4, c); R(x - 10, y - 26, 20, 32, "#0A0C1C");
+    for (let i = 0; i < 5; i++) R(x - 10 + i * 4, y - 26, 3, 24 + ((i + Math.floor(W.t * 3)) % 2), "#4A557C");
+    if (!k) { R(x - 13, y - 45, 26, 10, INK); E.ctext("TRUCK", x, y - 42, E.WHITE); }
+  }
+  const drawPk = (g, W, r, p, cam) => {
+    const b = r.job.belts[p.b], x = Math.round(p.x - cam), y = Math.round(b.y + 4 - p.z), a = shows(W, r, p);
+    if (p.z) E.oval(x, b.y + 4, 12, 2, "rgba(3,4,10,.6)");
+    art("v2yardbox").draw(g, a, Math.floor(a === "twitch" ? (0.5 - p.fitT) * 16 : p.age * 8), x, y - (!p.z && r.jam <= 0 && a === "idle" && Math.floor(p.age * 7) % 4 === 0 ? 1 : 0), p.tag);
+  };
+  function draw(W, g, cam) {
+    const S = W.stage.sections, r = run(W), e = boss(W), here = W.locked && r;
+    S.forEach((s, i) => {
+      const x0 = s.at - cam; if (x0 > 330 || x0 < -330) return;
+      const job = s.boss ? (e && e.mem.phase ? r.job : EAT[1]) : JOB[i], mineRun = here && W.sIdx === i ? r : null;
+      job.belts.forEach((b, k) => { drawBelt(W, b, x0, !!mineRun && (!r.belts || k < r.belts) && !r.done, mineRun); if (!s.boss) hatch(W, b, x0, mineRun, k); });
+      if (job.scan) {                                              // the scanner: a lit gate across every lane
+        const a = Math.round(x0 + SCAN[0]), w = SCAN[1] - SCAN[0], p = (W.t * 0.7) % 2, u = p > 1 ? 2 - p : p;
+        R(a - 5, 88, w + 10, 9, INK); R(a - 4, 89, w + 8, 7, "#59619C"); E.ctext("SCANNER", a + w / 2, 90, E.WHITE); for (const sx of [a - 5, a + w]) { R(sx, 95, 5, 74, INK); R(sx + 1, 95, 3, 73, "#8A97DE"); }
+        g.globalAlpha = 0.2; R(a, 97, w, 72, "#35E6FF"); g.globalAlpha = 0.8; R(a + u * w, 97, 1, 72, "#EAF6FF"); g.globalAlpha = 1;
+      }
+    });
+    if (e && e.mem.phase) body(W, g, cam, e);
+    if (here) for (const p of r.pk) for (const d of p.drips) { const y = r.job.belts[p.b].y + 4; R(d.x - cam - d.w / 2 - 1, y - 1, d.w + 2, 4, INK); R(d.x - cam - d.w / 2, y, d.w, 2, d.t > 0.4 ? V2 : SLIME); }
+    if (e) for (const d of e.mem.drops || []) if (d.t > 0) { const x = Math.round(d.x - cam), b = Math.floor(W.t * 12) % 2; E.oval(x, Math.round(d.y), 25, 8, b ? "rgba(255,74,85,.6)" : "rgba(255,74,85,.3)"); E.oval(x, Math.round(d.y), 25 - Math.round(20 * d.t / 1.05), 6 - Math.round(4 * d.t / 1.05), "rgba(5,6,14,.7)"); }
+  }
+  /* the body: up from the head and along the back wall, one link per box in the bar */
+  function body(W, g, cam, e) {
+    const m = e.mem, n = m.mode === "change" ? Math.round(LEN[m.next] * clamp(1 - m.t / m.dur, 0, 1)) : links(e), hx = e.x - cam, pts = [];
+    for (let i = 0; i < n; i++) {
+      const u = i + 1, x = u === 1 ? hx - 22 : u === 2 ? hx - 26 : hx - 26 + (u - 2) * 21, y = u === 1 ? 134 : u === 2 ? 113 : 101 + Math.sin(u * 1.1 + W.t * 1.6) * 5; pts.push([x, y]);
+    }
+    let px = hx - 8, py = LOW - 20;
+    for (const [x, y] of pts) { for (let k = 0; k <= 6; k++) { R(px + (x - px) * k / 6 - 3, py + (y - py) * k / 6 - 3, 7, 7, INK); R(px + (x - px) * k / 6 - 2, py + (y - py) * k / 6 - 2, 5, 5, "#7A2EA0"); } px = x; py = y; }
+    pts.forEach(([x, y], i) => { const fresh = m.grew > 0 && i === n - 1; art("v2yardreel").link(g, x, y, fresh ? 13 : i === n - 1 ? 9 : 11, W.t * 2 + i, (fresh && Math.floor(W.t * 14) % 2) || (m.mode === "open" && e.hurt > 0.15 && i >= n - 2)); });
+  }
+  function drawTop(W, g, cam) {
+    const r = run(W), e = boss(W); if (!r || !W.locked) return;
+    if (e && e.mem.drops) for (const d of e.mem.drops) {              // the falling loop itself
+      const x = Math.round(d.x - cam), y = Math.round(d.y), h = d.t > 0.25 ? 200 : d.t > 0 ? d.t * 560 : 0; if (h > 170) { if (Math.floor(W.t * 10) % 2) E.ctext("!", x, y - 30, E.GOLD, 2); continue; }
+      const L = art("v2yardreel").link; L(g, x - 14, y - 12 - h, 11, 0); L(g, x + 14, y - 12 - h, 11, 1); L(g, x, y - 18 - h, 12, 2);
+    }
+    if (r.jam > 0 || r.done) return;
+    // section 1 points at the first few
+    if (r.job.teach) for (const p of r.pk) { const x = p.x - cam; if (p.id > r.job.teach.length || x > 250 || x < 50 || (bad(p) && !p.seen)) continue; const b = Math.round(Math.sin(W.t * 7) * 2), y = r.job.belts[p.b].y - 40 + b, c = bad(p) ? "#FF6A75" : E.LIME; E.ctext(bad(p) ? "SMASH" : "LET IT PASS", x, y, c); for (let i = 0; i < 4; i++) R(x - 3 + i, y + 8 + i, 7 - i * 2, 1, c); }
+    if (e) return;
+    const n = r.job.need, w = n * 10 + 27, x = 160 - w / 2, bl = r.lit > 0 && Math.floor(W.t * 16) % 2;                  // the truck
+    R(x, 22, w, 12, "rgba(5,7,13,.88)"); E.text("TRUCK", x + 3, 26, E.WHITE);
+    for (let i = 0; i < n; i++) { const on = i < r.got, bx = x + 25 + i * 10; R(bx, 24, 9, 8, on ? (bl ? "#FFFFFF" : "#D8B080") : r.lit > 0 && !r.good && i === r.got ? "#FF4A55" : "#1C2940"); if (on) { R(bx, 27, 9, 1, "#9A744E"); R(bx + 3, 24, 3, 3, "#EFE0B8"); } }
+  }
+  /* actors are drawn by the engine in depth order; a type of its own puts packages and the tail among them */
+  const layer = (e, g, x, y, W) => { const r = run(W), k = e.mem.k; if (!r || !W.locked) return; if (k < 2) { const b = r.job.belts[k]; if (!b) return; for (const p of r.pk) if (p.b === k) drawPk(g, W, r, p, Math.round(W.camX)); return; }
+    const w = boss(W); if (!w || !(w.mem.tail > 0)) return; const m = w.mem, B = m.bite && m.bite.i ? m.bite : null, f = B ? (B.t > 0 ? Math.min(3, (0.85 - B.t) * 5 | 0) : Math.min(3, -B.t * 12 | 0)) : Math.floor(W.t * 5) % 6, tx = 262 - inset() + Math.round((1 - m.tail) * 70);
+    for (let i = 3; i >= 1; i--) art("v2yardreel").link(g, tx + i * 14, TOP - 14 - i * 9, 9 + (3 - i), W.t * 2 + i, false);
+    art("v2yardtail").draw(g, B ? (B.t > 0 ? "rear" : "bite") : "idle", m.gulpT > 0 ? 3 : f, tx, TOP + 6, -1); if (B && B.t > 0) E.ctext("!", tx - 4, TOP - 58, "#FFF6B0", 2); };
+  function layers(W) {                                               // kept one per lane, at the lane's depth; fakes never hold a section
+    const r = run(W); if (!r || !W.locked || r.done) { W.foes = W.foes.filter((f) => f.type !== "v2lane"); return; }
+    for (let k = 0; k < 3; k++) { let e = W.foes.find((f) => f.type === "v2lane" && f.mem.k === k); if (!e) { e = E.foes.spawn("v2lane", { x: W.camX - 200, y: 150, minion: true }); e.mem.k = k; } e.hidden = true; e.x = W.camX - 200; e.y = k < 2 ? (r.job.belts[k] || { y: 150 }).y + 1 : TOP + 6; }
+  }
+  window.ENEMIES.v2yardlane = { cve: "", name: "", anims: { idle: 1 }, draw() {} };
+
+  /* a section stays shut until its truck is loaded: this entry in the wave never comes due, finish() removes it */
+  const HOLD = [[{ type: "v2worm", delay: 1e9 }]], sec = (i) => (W) => {
+    start(W, JOB[i], JOB[i].second ? { belts: 1 } : null);
+    const r = run(W), k = pick(r); add(W, r, 0, k, W.camX + 230); r.log.push(k === "good");               // one already mid-belt, so nobody waits for the first
+  };
+  const wipe = (W) => { W.flags.run = null; W.flags.burst = false; for (const h of W.hosts) h.push = 0; };
 
   STAGE("v2-yard", {
     level: "v2-yard",
     title: "3 BUILD PIPELINE",
-    subtitle: "SMASH BAD PACKAGES BEFORE THEY COPY",
+    subtitle: "SORT THE BELT",
     types: {
-      v2box: { art: "v2yardbox", label: "BAD PACKAGE", cve: "INFECTED", col: "#D9A0FF", hp: 4, hw: 12, depth: 13, tall: 26, speed: 0, think: box, over: boxOver },
-      v2worm: { art: "v2yardworm", label: "TOKEN THIEF", cve: "STEALER", col: "#D9A0FF", hp: 4, brain: "melee", speed: 34, hw: 13, tall: 22, reach: 30, dmg: 6, windup: 0.55, cool: 1.8 },
-      v2drone: { art: "v2yarddrone", label: "PUBLISH BOT", cve: "PUBLISHER", col: E.CY, hp: 6, think: drone, speed: 30, hw: 14, tall: 44, flying: true },
-      v2spool: { art: "v2yardspool", label: "THE SANDWORM", cve: "CVE-2026-45321", col: "#D9A0FF", hp: 48, boss: true, hw: 24, depth: 14, tall: 52, think: headThink, onHit: headHit, spawn, over: headOver },
-      v2reel: { art: "v2yardreel", label: "BUILD", col: "#D9A0FF", hp: 999, boss: true, hw: 11, depth: 12, tall: 28, think: () => {}, onHit: reelHit, over: reelOver },
+      v2worm: { art: "v2yardworm", label: "TOKEN THIEF", cve: "STEALER", col: "#D9A0FF", hp: 4, think: worm, speed: 36, hw: 13, tall: 22, reach: 30, dmg: 6, windup: 0.6, cool: 1.8 },
+      v2drone: { art: "v2yarddrone", label: "PUBLISH BOT", cve: "PUBLISHER", col: E.CY, hp: 6, think: drone, speed: 34, hw: 14, tall: 44, flying: true, leave: true },
+      v2lane: { art: "v2yardlane", label: "", hp: 1, hw: 0, tall: 1, speed: 0, flying: true, boss: false, noBar: true, noSpecial: true, noThrow: true, think() {}, under: layer },
+      v2spool: { art: "v2yardspool", label: "THE SANDWORM", cve: "CVE-2026-45321", col: "#D9A0FF", hp: BASE[1] + LEN[1] * SEG, checkpoints: [BASE[1], BASE[2]], boss: true, noSoak: true, hw: 24, depth: 14, tall: 52, think: spool, onHit: spoolHit, over: spoolOver },
     },
     sections: [
-      { at: 100, text: "BAD PACKAGES COPY THEMSELVES", waves: [[P(300, 145), P(350, 160)], [P(330, 136), P(380, 152), "v2worm"]] },
-      { at: 440, text: "THE PIPELINE CARRIES YOU AND THEM", waves: [[P(620, 147), P(690, 147), "v2worm"], ["v2drone", "v2worm"], [P(560, 160), "v2drone", "v2worm"]] },
-      { at: 790, text: "MIND THE SIGNING STAMPS", waves: [["v2drone", P(1000, 139), "v2worm"], [P(880, 160), P(1040, 160), "v2worm", "v2worm"], ["v2drone", "v2drone"]] },
-      { at: 1120, boss: "v2spool", text: "IT SPREADS ITSELF. HIT THE STOLEN KEY" },
-    ],
-    hazards: [
-      belt(500, 140, 240, -22), belt(850, 132, 210, 24), belt(880, 153, 190, -24), belt(1150, 141, 260, 14),
-      { type: "vent", style: "press", x: 930, y: 147, w: 28, d: 8, period: 3.8, dmg: 10 },
-      { type: "vent", style: "press", x: 1032, y: 164, w: 28, d: 8, period: 3.8, phase: 1.9, dmg: 10 },
+      { at: 100, text: "ALL HAVE A CHECK. SMASH THE ODD ONES", waves: HOLD, enter: sec(0) },
+      { at: 440, text: "TWO BELTS, TWO DIRECTIONS", waves: HOLD, enter: sec(1) },
+      { at: 780, text: "FASTER, AND NOT ALONE", waves: HOLD, enter: sec(2) },
+      { at: 1120, text: "THESE LOOK CLEAN. WATCH THE SCANNER", waves: HOLD, enter: sec(3) },
+      { at: 1440, boss: "v2spool", text: "INFECTED FEED IT. CLEAN ONES CHOKE IT" },
     ],
     props: [
-      { kind: "v2yardpkg", x: 196, y: 138, drop: "coffee" }, { kind: "monitor", x: 216, y: 165 }, { kind: "v2yardpkg", x: 300, y: 134, drop: "keyboard" },
-      { kind: "monitor", x: 476, y: 134 }, { kind: "v2yardpkg", x: 540, y: 165, drop: "patch" }, { kind: "vending", x: 712, y: 132 },
-      { kind: "v2yardpkg", x: 760, y: 167, drop: "crowbar" }, { kind: "capacitor", x: 842, y: 165 }, { kind: "powerbox", x: 1085, y: 134 },
-      { kind: "v2yardpkg", x: 1100, y: 160, drop: "health" }, { kind: "server", x: 1150, y: 134, drop: "coffee" }, { kind: "v2yardpkg", x: 1190, y: 166, drop: "firewall" },
-      { kind: "drum", x: 1280, y: 133 }, { kind: "v2yardpkg", x: 1370, y: 165, drop: "patch" }, { kind: "server", x: 1405, y: 135, drop: "health" }, { kind: "rail", x: 1240, y: 162 },
+      { kind: "monitor", x: 60, y: 134 }, { kind: "server", x: 236, y: 131, drop: "coffee" }, { kind: "monitor", x: 372, y: 131 },
+      { kind: "server", x: 905, y: 131, drop: "coffee" }, { kind: "vending", x: 1010, y: 131 },
     ],
-    pickups: [{ type: "coffee", x: 620, y: 164 }, { type: "coffee", x: 1070, y: 150 }],
+    pickups: [{ type: "coffee", x: 600, y: 149 }, { type: "coffee", x: 1284, y: 149 }],
+    guide, bossBar, draw, drawTop,
+    lostTitle: (W) => W.flags.burst ? "IT GREW TOO LONG" : null,
+    start: wipe, retry: wipe,
     update(W, dt) {
-      const e = W.foes.find((f) => f.type === "v2spool");
-      taint(W, dt);
-      if (!e) return;
-      if (e.dead) { for (const s of e.mem.segs) s.hidden = true; return; }
-      body(e, W, dt);
-      // the loop keeps delivering: something to spoil, and the odd snack
-      e.mem.dropT -= dt;
-      if (e.mem.dropT <= 0) {
-        e.mem.dropT = 12; const x = W.camX + 50 + Math.random() * 220, y = W.floor[0] + 6 + Math.random() * 30;
-        W.pickups.push({ type: Math.random() < 0.5 ? "health" : "coffee", x, y, z: 0, taken: false, loot: true }); W.say("COFFEE RUN", x, y - 24, E.GOLD);
-      }
-    },
-    draw(W, g, cam) {                            // the cable that strings the reels together
-      const e = W.foes.find((f) => f.type === "v2spool");
-      if (!e || e.dead) return;
-      let a = e;
-      for (const s of e.mem.segs) {
-        if (s.mem.gone > 0) { a = null; continue; }
-        if (a && !(e.mem.loose && s.mem.i === e.mem.loose.from)) for (let k = 0; k <= 10; k++) { const u = k / 10, x = a.x + (s.x - a.x) * u - cam, y = a.y + (s.y - a.y) * u - 9 + Math.sin(u * 3.14) * 5; R(x - 2, y - 2, 5, 5, "#05060E"); R(x - 1, y - 1, 3, 3, "#7A2EA0"); }
-        a = s;
-      }
-    },
-    drawTop(W, g, cam, t) {                      // purple flicker on anything tainted
-      for (const p of [...W.props, ...W.pickups]) {
-        if (!(p.taint > 0) || p.taken || p.state === "gone") continue;
-        const x = p.x - cam, y = p.y - 8;
-        for (let i = 0; i < 9; i++) R(x - 11 + ((i * 13 + Math.floor(t * 20)) % 23), y + 8 - ((i * 7 + Math.floor(t * 30)) % 20), 2, 2, i % 2 ? "#B45CFF" : "#E2B0FF");
-        E.ctext(String(Math.ceil(p.taint)), x, y - 24, "#E2B0FF");
+      W.flags.noHints = !!(W.locked && run(W) && !run(W).done);                  // SMASH belongs to the packages here
+      for (const h of W.hosts) if (h.push) { const s = Math.sign(h.push); h.push = Math.abs(h.push) > dt ? h.push - s * dt : 0; if (!h.down && !(h.getup > 0)) h.x = clamp(h.x + s * 170 * dt, W.camX + 12, W.camX + 308); }
+      if (!W.locked) { if (run(W)) W.flags.run = null; return; }
+      belts(W, dt * E.diff.pace);
+      const e = boss(W);
+      if (!e && W.bossFight() && run(W) && !W.queue.length) { run(W).pk = []; run(W).done = true; }
+      layers(W);
+      if (e) {                                                       // a word for whoever punches it shut-mouthed
+        const m = e.mem; m.hint = (m.hint || 0) - dt;
+        if (!E.diff.soft && m.hint <= 0 && m.mode === "eat" && W.hosts.some((h) => !h.cpu && h.act && !h.landed.size && h.t > 0.2 && Math.abs(h.x - e.x) < 60 && Math.abs(h.y - e.y) < 14)) { m.hint = 6; E.sfx("block"); W.say("PUNCHES DO NOTHING. MAKE IT CHOKE", 0, 0, E.WHITE, 2.2); }
       }
     },
   });
@@ -10515,7 +12032,7 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* enemies/v2-hold-foes.js */
-/* Please Hold art: voice clone, deepfake host doubles, helpful desk bot, ring light, anchor hand, anchor head. All drawn in code. */
+/* Please Hold art: voice clone, copies of the hosts, anchor hand, anchor head. All drawn in code. */
 (function () {
   const INK = "#05070D";
   let g;
@@ -10540,48 +12057,17 @@ window.EKit || (window.EKit = (function () {
     if (die) for (let i = 0; i < die * 3; i++) R(-14 + (i * 13) % 28, -60 + (i * 7) % 55, 4, 1, i % 2 ? "#35E6FF" : "#FF3DCB");
   });
 
-  /* DOUBLES: the host art, repainted with a flaw you can always see */
-  const SWAP = { "#ff6a5c": "#6cd4f8", "#e2403a": "#2ea6de", "#a82a30": "#1c74a8", "#6cd4f8": "#ff6a5c", "#2ea6de": "#e2403a", "#1c74a8": "#a82a30", "#ffda6a": "#84dc6c", "#f5b731": "#58b848", "#bc8420": "#358436", "#84dc6c": "#ffda6a", "#58b848": "#f5b731", "#358436": "#bc8420",
-    "#efe2cc": "#ff3dcb", "#eab595": "#d9c4d8", "#e2a985": "#d4bcd2" };
-  const cache = {};
-  function copy(id, anim, f) {
-    const key = id + anim + f; if (cache[key]) return cache[key];
-    const c = document.createElement("canvas"); c.width = 112; c.height = 100; const x = c.getContext("2d", { willReadFrequently: true });
-    window.FIGHTERS[id].draw(x, anim, f, 54, 90, 1);
-    const d = x.getImageData(0, 0, 112, 100), p = d.data;
-    for (let i = 0; i < p.length; i += 4) if (p[i + 3]) { const to = SWAP["#" + [p[i], p[i + 1], p[i + 2]].map((v) => v.toString(16).padStart(2, "0")).join("")]; if (to) { p[i] = parseInt(to.slice(1, 3), 16); p[i + 1] = parseInt(to.slice(3, 5), 16); p[i + 2] = parseInt(to.slice(5), 16); } }
-    x.putImageData(d, 0, 0); return (cache[key] = c);
-  }
-  for (const id of ["rui", "joao"]) def("v2-fake" + id, { idle: 4, walk: 8, attack: 5, hurt: 2, die: 4 }, (anim, f, t) => {
-    if (!(window.FIGHTERS || {})[id]) return;
-    g.globalAlpha = 1; g.imageSmoothingEnabled = false;
-    const a = { attack: "punch", die: "fall" }[anim] || anim, n = window.FIGHTERS[id].anims[a], img = copy(id, a, ((f % n) + n) % n);
-    const glitch = (t * 1.3 + (id === "rui" ? 0 : .5)) % 1 < .14;
-    if (!glitch) g.drawImage(img, -54, -90);
-    else for (let y = 0; y < 100; y += 8) g.drawImage(img, 0, y, 112, 8, -54 + ((y / 8) % 2 ? 4 : -4), -90 + y, 112, 8);
-    if (anim === "die" || anim === "hurt") return;
-    if (id === "rui") { box(-14, -62, 9, 3, "#1D1C22"); R(-14, -62, 9, 1, "#FF3DCB"); }           // cap on backwards
-    R(2, -54, 7, 3, "#FFFFFF"); R(2, -53, 7, 1, "#B8C8E8");                                          // too many teeth
-    if ((t * .8) % 1 < .25) { R(9, -56, 1, 5, "#FFF6B0"); R(7, -54, 5, 1, "#FFF6B0"); }
-  });
-
-  /* HELPFUL DESK BOT */
-  def("v2-deskbot", { idle: 4, walk: 4, attack: 4, hurt: 2, die: 5 }, (anim, f, t) => {
-    if (anim === "die" && f > 3) return;
-    const bob = Math.round(Math.sin(t * 8) * 1.5);
-    E.oval; box(-9, -5, 6, 5, "#262E4E"); box(3, -5, 6, 5, "#262E4E");
-    box(-11, -24 + bob, 22, 18, "#C9D4FF"); R(-11, -24 + bob, 22, 3, "#FFFFFF"); box(-8, -20 + bob, 16, 9, "#14486A");
-    R(-5, -18 + bob, 2, 2, "#C6FF3D"); R(3, -18 + bob, 2, 2, "#C6FF3D"); R(-4, -14 + bob, 8, 1, "#C6FF3D"); R(-3, -13 + bob, 6, 1, "#C6FF3D");
-    R(0, -30 + bob, 1, 6, INK); R(-1, -32 + bob, 3, 3, Math.floor(t * 4) % 2 ? "#FF3DCB" : "#FFD166"); box(11, -18 + bob, 7, 3, "#8A97DE"); box(17, -21 + bob, 7, 6, "#EDE6D8");
-  });
-
-  /* RING LIGHT */
-  def("v2-ring", { idle: 4, walk: 4, attack: 4, hurt: 2, die: 4 }, (anim, f, t) => {
-    if (anim === "die" && f > 1) return;
-    R(-1, -40, 3, 38, "#4A557C"); box(-9, -3, 18, 3, "#262E4E");
-    E.g.globalAlpha = .2 + Math.sin(t * 9) * .05; disc(0, -48, 19, "#FFF6D0"); E.g.globalAlpha = 1;
-    disc(0, -48, 12, INK); disc(0, -48, 11, anim === "hurt" ? "#FF8A80" : "#FFF6D0"); disc(0, -48, 6, INK); disc(0, -48, 4, "#14486A"); R(-2, -50, 2, 2, "#EAF6FF");
-  });
+  /* COPIES of a host: the very same drawing, frame for frame. What gives them away is on the floor (stages/v2-hold.js) */
+  for (const id of ["rui", "joao"]) E_["v2-copy" + id] = { anims: { idle: 4, walk: 8, attack: 5, hurt: 2, die: 6 }, draw: (ctx, anim, f, x, y, face) => {
+    const F = (window.FIGHTERS || {})[id]; if (!F) return;
+    if (anim !== "die") { const a = anim === "attack" ? "punch" : F.anims[anim] ? anim : "idle", n = F.anims[a]; F.draw(ctx, a, ((f % n) + n) % n, x, y, face); return; }
+    if (f > 4) return;                                          // comes apart in strips, like a bad picture
+    for (let i = 0; i < 9; i++) {
+      const top = y - 72 + i * 8; if ((i * 5 + f) % 7 < f) continue;
+      ctx.save(); ctx.beginPath(); ctx.rect(x - 70, top, 140, 8 - f); ctx.clip(); F.draw(ctx, "hurt", 0, x + (i % 2 ? 1 : -1) * f * 5, y, face); ctx.restore();
+      ctx.fillStyle = i % 2 ? "#35E6FF" : "#FF3DCB"; ctx.fillRect(x - 14 + (i % 2 ? 1 : -1) * f * 7, top, 24, 1);
+    }
+  } };
   function disc(cx, cy, r, c) { for (let j = -r; j <= r; j++) { const w = Math.round(Math.sqrt(r * r - j * j + r * .6)); R(cx - w, cy + j, w * 2 + 1, 1, c); } }
 
   /* ANCHOR HAND: origin is the floor under the palm */
@@ -10594,7 +12080,7 @@ window.EKit || (window.EKit = (function () {
     if (Math.floor(t * 9) % 5 === 0) R(-18, -8, 40, 2, "#35E6FF");
   });
 
-  /* THE ANCHOR HEAD: one smile too many. mem.open = lens open, mem.phase < 3 = still just a face on the wall */
+  /* THE ANCHOR HEAD: one smile too many. mem.lens = "warn" | "fire" while its lens works, mem.phase < 3 = still just a face on the wall */
   E_["v2-anchor"] = { anims: { idle: 6, walk: 6, attack: 6, hurt: 2, die: 10 }, draw: (ctx, anim, f, x, y) => {
     g = ctx; const W = E.world, e = W.foes.find((q) => q.type === "uncanny"), m = e ? e.mem : {}, t = W.t;
     x = Math.round(x); y = Math.round(y);
@@ -10605,9 +12091,10 @@ window.EKit || (window.EKit = (function () {
       R(x - 14, top + 12, 7, 4, "#EAF6FF"); R(x + 7, top + 12, 7, 4, "#EAF6FF"); R(x - 11, top + 13, 2, 2, INK); R(x + 10, top + 13, 2, 2, INK);
       R(x - 15, top + 24, 30, 5 + (Math.floor(t * 8) % 3), "#7A2030"); R(x - 13, top + 24, 26, 2, "#FFFFFF");
       for (let k = 0; k < 3; k++) R(x - w / 2 + 3, top + 3 + ((t * 30 + k * 12) % 34), w - 6, 1, "#35E6FF");
+      disc(x, top - 3, 6, INK); disc(x, top - 3, 5, "#8A97DE"); disc(x, top - 3, 3, m.lens === "fire" ? "#FFF6E0" : m.lens ? (Math.floor(t * 10) % 2 ? "#FF3D5A" : "#FFD166") : "#262E4E");
       return;
     }
-    const open = m.open > 0, hurt = anim === "hurt", bob = Math.round(Math.sin(t * 2) * 2), j = (k) => (Math.sin(t * 17 + k * 3) > .93 ? 4 : 0);
+    const open = !!m.lens, hurt = anim === "hurt", bob = Math.round(Math.sin(t * 2) * 2), j = (k) => (Math.sin(t * 17 + k * 3) > .93 ? 4 : 0);
     const skin = hurt ? "#EBC2D0" : "#D9AFC0", cy = y - 46 + bob;
     // collar and tie
     for (let k = 0; k < 22; k++) R(x - 46 - k, y - 18 + k, 92 + k * 2, 1, "#2B354C");
@@ -10646,7 +12133,7 @@ window.EKit || (window.EKit = (function () {
   const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
   const A = (a, fn) => { const o = g.globalAlpha; g.globalAlpha = o * a; fn(); g.globalAlpha = o; };
   const say = (s, x, y, c) => { const o = E.g; E.g = g; E.ctext(s, x, y, c); E.g = o; };
-  const layer = (w, fn) => { const c = document.createElement("canvas"); c.width = w; c.height = 180; const keep = g; g = c.getContext("2d"); fn(w); g = keep; return c; };
+  const layer = (w, fn, ss = 1) => { const c = document.createElement("canvas"); c.width = Math.round(w) * ss; c.height = 180 * ss; const keep = g; g = c.getContext("2d"); g.scale(ss, ss); g.imageSmoothingEnabled = false; fn(w); g = keep; return c; };
 
   function far(w) {
     ["#070512", "#0A0719", "#100B24", "#171030", "#20143C", "#2B1848"].forEach((c, i) => R(0, i * 20, w, 20, c));
@@ -10698,9 +12185,9 @@ window.EKit || (window.EKit = (function () {
 
   let C = null;
   function paint(ctx, camX, t) {
-    if (!C) { g = ctx; C = { far: layer(VW + (W - VW) * .2 + 2, far), mid: layer(VW + (W - VW) * .5 + 2, mid), near: layer(W, near), top: layer(VW + (W - VW) * 1.3 + 2, headsets) }; }
+    if (!C) { g = ctx; C = { far: layer(VW + (W - VW) * .2 + 2, far), mid: layer(VW + (W - VW) * .5 + 2, mid), near: layer(W, near, E.SS), top: layer(VW + (W - VW) * 1.3 + 2, headsets) }; }
     g = ctx; camX = Math.round(Math.max(0, Math.min(W - VW, camX || 0)));
-    g.drawImage(C.far, -Math.round(camX * .2), 0); g.drawImage(C.mid, -Math.round(camX * .5), 0); g.drawImage(C.near, -camX, 0);
+    g.drawImage(C.far, -Math.round(camX * .2), 0); g.drawImage(C.mid, -Math.round(camX * .5), 0); g.drawImage(C.near, -camX, 0, W, 180);
     for (let i = 0; i < SCREENS.length; i++) { const x = SCREENS[i] - camX + (i > 5 ? 0 : 0); if (x > -50 && x < VW) screen(x, i > 5 && i % 2 ? 58 : 46, i, t); }
     // queue board ticking
     const bx = 290 - camX; if (bx > -40 && bx < 340) { R(bx - 26, 40, 52, 20, "#05070D"); say("NOW SERVING", bx, 42, "#6F86A8"); say("00" + (1 + Math.floor(t / 5) % 3), bx, 51, "#FF4A55"); }
@@ -10716,275 +12203,422 @@ window.EKit || (window.EKit = (function () {
     for (let wx = 210; wx < STUDIO; wx += 290) { const x = wx - camX; if (x < -60 || x > VW) continue; for (let s = 0; s < 46; s++) R(x + s, 122 + Math.sin(s * .9) * 2, 2, 1, "#05070D"); }
     g.drawImage(C.top, -Math.round(camX * 1.3), 0);
   }
-  (window.LEVELS = window.LEVELS || {})["v2-hold"] = { name: "PLEASE HOLD", width: W, floor: [126, 172], platforms: [{ x: 640, y: 78, w: 96 }, { x: 1080, y: 76, w: 110 }], paint };
+  (window.LEVELS = window.LEVELS || {})["v2-hold"] = { name: "PLEASE HOLD", width: W, floor: [126, 172], platforms: [], paint };
 })();
 
 ;
 /* stages/v2-hold.js */
-/* PLEASE HOLD: deepfake voice call centre. Boss: THE UNCANNY HOUR. */
+/* PLEASE HOLD: the call centre where anybody can be copied. The skill: look before you hit.
+   A LINE-UP: the lights cut, and one host stands among exact copies of himself. Only the real one has a proper shadow.
+   Hit a copy: it breaks. Hit your friend: he is hurt, the copies come back and rush you. Wait too long: they rush you too.
+   A desk phone calls back: only copies pick up. Boss: THE UNCANNY HOUR, the show with somebody else hosting. */
 (function () {
-  const other = (id) => (id === "rui" ? "joao" : "rui");
-  const hostBy = (W, id) => W.hosts.find((h) => h.id === id);
-  const NAME = { rui: "RUI", joao: "JOÃO" }, COL = { rui: "#C6FF3D", joao: "#FF3DCB" };
-  const onScreen = (W, e) => e.x > W.camX + 6 && e.x < W.camX + 314;
+  const { clamp, R } = E, W0 = E.world, sgn = (v) => (v < 0 ? -1 : 1), rnd = () => Math.random(), pick = (a) => a[(rnd() * a.length) | 0];
+  const NAME = { rui: "RUI", joao: "JOÃO" };
+  const GLITCH = ["#35E6FF", "#FF3DCB", "#EAF6FF"];
+  const LANES = [133, 149, 165], X0 = 58, X1 = 232;                          // clear of the phone's stick and buttons
+  const human = (W) => W.hosts.some((h) => !h.cpu), helper = (h) => E.hosts.helper(h);
+  const copies = (W) => W.foes.filter((e) => e.type === "copy" && !e.dead);
+  const show = (W) => W.foes.find((e) => e.type === "uncanny" && !e.dead);
+  const busy = (L) => !!L && (L.st === "cut" || L.st === "beat" || L.st === "rush");
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  /* who an enemy may go for: never the host who stands in the line-up, or he would be given away */
+  const marks = (W) => { const L = W.flags.L; return W.standing().filter((h) => !(L && L.st !== "wait" && L.who === h)); };
+  const near = (W, e) => marks(W).sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y))[0] || null;
+  const tell = (W, key, str, col, life = 3) => { const f = W.flags; if (f.told[key]) return; f.told[key] = true; W.say(str, 0, 0, col || E.GOLD, life); };
+
+  /* ---------- the line-up ---------- */
+  /* how each group behaves. still: no blackout after a hit; walk: they change places; blink: a copy's shadow drops out now and then; talk: all have shadows, read them */
+  /* spot: one slow light; a shadow only shows while the light is on it, and the lights stay as they are after a hit: remember who is who */
+  const PLAN = [
+    [{ patience: 16, still: true, soft: true }, { patience: 9 }],
+    [{ patience: 11, walk: 36 }],
+    [{ patience: 14, walk: 38, blink: true }],
+    [{ patience: 15, still: true, spot: 44 }, { patience: 17, still: true, spot: 50, walk: 34, stand: 2.6, first: 2.8 }],
+  ];
+  const BOSS = [null, { n: 3, patience: 6.5 }, { n: 4, patience: 8, walk: 40, blink: true }, { n: 3, patience: 9.5, talk: true }];
+  const SANE = ["IT'S REALLY ME", "DON'T HIT ME!", "HIT THE OTHERS", "I'M OVER HERE", "MIND THE HANDS", "WHO ARE THEY?", "NOT ME, PLEASE", "I NEED A COFFEE", "PLEASE HELP ME", "WHERE IS MY MIC?"];
+  const ODD = ["I AM A TOASTER", "TODAY IS PURPLE", "I BREATHE SOUP", "WATER IS TOO DRY", "MY KNEE IS SOUP", "I HAVE SIX ELBOWS", "MONDAY IS A FISH", "I AM 400 HORSES", "MY EARS ARE LOUD", "I DRINK PAPER", "I EAT MIDNIGHT", "HELLO, I AM CHAIR", "MY SHOE IS MY MUM", "I BLINK IN STEREO"];
+  const OWN = { joao: ["I HAVE LONG HAIR"], rui: ["MY HAT IS A LAKE"] };
+
+  function roles(W, L) {
+    const f = W.flags, hum = W.hosts.filter((h) => !h.cpu);
+    L.seek = hum.length === 1 ? hum[0] : W.hosts[f.turn++ % 2]; L.who = W.hosts[1 - L.seek.i];
+    L.puppet = L.who.cpu;                                                    // a computer host is placed by the stage; a person keeps walking
+  }
+  /* places for n figures: apart from each other and not on top of the player */
+  function places(W, n, seek) {
+    let xs = shuffle([58, 116, 174, 232]).slice(0, n).sort((a, b) => a - b); if (n > 4) xs = Array.from({ length: n }, (_, i) => X0 + (X1 - X0) * i / (n - 1));
+    let was = -1;
+    return shuffle(xs.map((x) => {
+      let l = 0; for (let k = 0; k < 20; k++) { l = (rnd() * 3) | 0; if (l === was) continue; if (Math.abs(W.camX + x - seek.x) < 34 && Math.abs(LANES[l] - seek.y) < 14 && k < 18) continue; break; }
+      was = l; return { x: W.camX + x + (n <= 4 ? (rnd() - 0.5) * 8 : 0), y: LANES[l] };
+    }));
+  }
+  function begin(W, cfg, boss) {
+    const L = (W.flags.L = { cfg, boss: !!boss, st: "cut", t: 0.95, size: copies(W).length, ring: 0, done: 0, found: 0, figs: [] });
+    roles(W, L); grip(W, L); E.sfx("split"); dark(W); return L;
+  }
+  function dark(W) { W.shots = []; for (const e of W.foes) if (e.type !== "hand") { e.wind = null; e.threat = null; } }
+  /* the hidden host: nothing about him may show, so buffs, a full bar and pickups wait outside */
+  function grip(W, L) {
+    const h = L.who; E.props.drop(h); h.act = null;
+    L.stash = { fire: h.buffs.fire, patch: h.buffs.patch, power: h.power }; h.buffs.fire = h.buffs.patch = 0; h.power = Math.min(49, h.power);
+    W.flags.noMarks = true; for (const p of W.pickups) if (!p.hidden && !p.taken) { p.hidden = true; p.lineup = true; }
+  }
+  function release(W, L) {
+    const h = L.who, s = L.stash; if (s) { h.buffs.fire = s.fire; h.buffs.patch = s.patch; h.power = Math.max(h.power, s.power); L.stash = null; }
+    if (h.act === "hold") { h.act = null; h.noStrike = false; h.moving = false; }
+    W.flags.noMarks = false; for (const p of W.pickups) if (p.lineup) { p.hidden = false; p.lineup = false; }
+  }
+  function end(W) { const L = W.flags.L; if (!L) return; release(W, L); W.flags.L = null; if (L.boss) for (const e of copies(W)) e.dead = -1; }
+  const cut = (L, t = 0.6) => { L.st = "cut"; L.t = t; };
+
+  function lightsOn(W, L) {
+    const list = copies(W), spots = places(W, list.length + 1, L.seek), h = L.who; L.st = "show"; L.t = L.cfg.patience; L.clock = 0; L.side = rnd() < 0.5 ? -1 : 1; L.stand = L.cfg.first || 1.1; L.warned = false; L.plan = null;
+    const said = shuffle(ODD.concat(OWN[h.id]));
+    L.figs = spots.map((p, i) => ({ e: i ? list[i - 1] : null, x: p.x, y: p.y, tx: p.x, ty: p.y, hx: p.x, hy: p.y, face: p.x < L.seek.x ? 1 : -1, moving: false, off: rnd() * 4, beat: rnd() * 1.6, line: i ? said[i] : pick(SANE) }));
+    for (const f of L.figs) if (f.e) { f.e.def.art = "v2-copy" + h.id; f.e.hidden = false; f.e.entered = true; f.e.hp = 999; }
+    h.inv = 0; h.hurt = 0; h.getup = 0;
+    if (!L.puppet) { E.hosts.place(h, spots[0].x, spots[0].y); h.face = L.figs[0].face; }
+    E.sfx("ready");
+  }
+  /* bounce back inside the room, so mirrored copies never pile up at an edge */
+  const fold = (v, a, b) => { const w = b - a, u = (((v - a) % (2 * w)) + 2 * w) % (2 * w); return u > w ? [b - (u - w), -1] : [a + u, 1]; };
+  function animOf(h) {                                                       // what draw.js would show for this host
+    const n = window.FIGHTERS[h.id].anims, D = E.hosts.DUR;
+    if (h.act === "punch" || h.act === "kick") return [h.act, Math.min(n[h.act] - 1, (h.t / D[h.act]) * n[h.act])];
+    if (h.act === "jumpkick") return ["jumpkick", Math.min(2, h.t * 18)];
+    if (h.dodge > 0) return ["crouch", 1]; if (h.hurt > 0.05) return ["hurt", h.hurt > 0.15 ? 0 : 1];
+    if (!h.plat && h.z > 0) return ["jump", h.vz > 80 ? 1 : h.vz > -80 ? 2 : 3];
+    return h.moving ? ["walk", h.clock * 11] : ["idle", h.clock * 4];
+  }
+  function march(W, L, dt) {                                                 // everybody walks to somebody else's place, then stands a moment
+    if (L.figs.some((f) => f.moving)) return; L.stand -= dt; if (L.stand > 0) return;
+    const up = L.figs.filter((f) => !f.e || !f.e.dead); if (up.length < 2) return; L.stand = L.cfg.stand || 1.15;
+    const a = up.map((f) => ({ x: f.x, y: f.y })), k = 1 + ((rnd() * (up.length - 1)) | 0); up.forEach((f, i) => { const p = a[(i + k) % a.length]; f.tx = p.x; f.ty = p.y; });
+  }
+  function pose(W, L, dt) {
+    const h = L.who, on = L.st === "show" || L.st === "beat", cam = W.camX;
+    if (L.st === "show" && L.cfg.walk && L.puppet) march(W, L, dt);
+    for (const f of L.figs) {
+      if (f.e && f.e.dead) continue;
+      if (L.puppet) {
+        const dx = f.tx - f.x, dy = f.ty - f.y, d = Math.hypot(dx, dy); f.moving = L.st === "show" && d > 1.2;
+        if (f.moving) { const s = Math.min(d, L.cfg.walk * dt); f.x += dx / d * s; f.y += dy / d * s; if (Math.abs(dx) > 2) f.face = sgn(dx); } else if (L.st === "show" && Math.abs(L.seek.x - f.x) > 8) f.face = L.seek.x < f.x ? -1 : 1;
+      } else if (f.e) {                                                      // two people: every copy repeats each step of the real one
+        const m = L.figs[0], [x, s] = fold(f.hx + h.x - m.hx, cam + X0 - 16, cam + X1 + 16), [y] = fold(f.hy + h.y - m.hy, 130, 169); f.x = x; f.y = y; f.face = h.face * s;
+      } else { f.x = h.x; f.y = h.y; f.face = h.face; }
+      if (!f.e) continue;
+      const e = f.e, a = L.puppet ? (f.moving ? ["walk", (W.t + f.off) * 11] : ["idle", (W.t + f.off) * 4]) : animOf(h);
+      e.hidden = !on; e.x = f.x; e.y = f.y; e.face = f.face; e.stun = 0; e.hp = 999; e.z = L.puppet ? 0 : h.z; e.anim = a[0]; e.animFrame = Math.floor(a[1]);
+    }
+    for (const e of copies(W)) if (!on || !L.figs.some((f) => f.e === e)) { e.hidden = true; e.x = cam - 60; }
+    if (L.puppet) {                                                          // he holds still for the camera: no thinking, no dodging, no swinging
+      const f = L.figs[0]; h.act = "hold"; h.noStrike = true; h.dodge = 0; h.dodgeCool = 0.5; h.z = 0; h.vz = 0; h.plat = null;
+      if (f && on) { h.x = f.x; h.y = f.y; h.face = f.face; h.moving = f.moving; h.clock = W.t + f.off; if (L.st === "show") h.hurt = 0; }
+      else { h.x = cam + (L.seek.x > cam + 150 ? 14 : 306); h.moving = false; }
+    }
+  }
+  /* the slow light: from one side of the room to the other and back */
+  const lightX = (L) => { const a = 44, w = 202, u = (L.clock * L.cfg.spot) % (2 * w), x = u > w ? 2 * w - u : u; return L.side > 0 ? a + x : a + w - x; };
+  const lit = (W, L, x) => !L.cfg.spot || Math.abs(x - W.camX + 8 - lightX(L)) < 32;
+  const shadowOn = (W, L, f) => !f.e || !!L.cfg.talk || (!!L.cfg.blink && (W.t + f.beat) % 1.5 > 0.55);
+
+  function right(W, L, e) {
+    E.foes.kill(e); W.burst(e.x, e.y - 36, 26, GLITCH); L.found++; W.stats.picked = (W.stats.picked || 0) + 1;
+    const b = show(W);
+    if (L.boss && b) { const d = (b.mem.phase < 3 ? 30 : SHARE) / L.size; L.done += d; E.foes.hurt(b, d, 0, false); if (b.dead) return; b.hurt = 0.4; }
+    if (!copies(W).length) { L.st = "beat"; L.t = 0.35; L.next = "end"; return; }
+    if (L.cfg.still) { L.t = L.cfg.spot ? Math.min(L.cfg.patience, L.t + 6) : L.cfg.patience; return; }
+    L.st = "beat"; L.t = 0.4; L.next = "cut";
+  }
+  const heal = (b, n) => { b.hp = Math.min(b.mem.phase === 1 ? HP : TH[b.mem.phase - 2], b.hp + n); };
+  function restore(W, L, n) { while (n-- > 0 && copies(W).length < L.size) E.foes.spawn("copy", { x: W.camX - 60, y: 150 }); }
+  function wrong(W, L, h) {
+    const m = L.who, b = show(W); W.stats.wrong = (W.stats.wrong || 0) + 1; m.inv = 0;
+    E.hosts.damage(m, L.puppet ? 40 : 18, h.face, true); W.say("OUCH!", m.x, m.y - 80, "#FF9AA4", 1.2); W.impact(0.12, 4); E.sfx("miss");
+    W.say("THAT WAS " + NAME[m.id] + (L.cfg.talk ? "! COPIES TALK NONSENSE" : "! HE IS THE ONE WITH THE SHADOW"), 0, 0, "#FF9AA4", 2.6);
+    if (L.boss) { if (b) { heal(b, 30); L.done = 0; W.say("SHOW HEALS", b.x, 70, "#FF3DCB", 1.2); } } else restore(W, L, 9);
+    if (m.down && L.puppet && !h.cpu) { h.hp = 0; h.down = 8; W.flags.ko = NAME[m.id]; }   // knocking out your own friend ends the attempt
+    if (m.down) return; L.st = "beat"; L.t = 0.55; L.next = "rush"; L.strikes = L.cfg.soft ? 1 : L.boss ? 3 : 2;
+  }
+  function rush(W, L, n) { L.st = "rush"; L.strikes = n; L.t = 0; L.spots = null; E.sfx("boss"); dark(W); }
+  function strikes(W, L, dt) {
+    L.t -= dt; if (L.t > 0) return;
+    if (L.spots) {
+      E.sfx("slam"); W.impact(0.05, 3); L.lunge = { spots: L.spots };
+      for (const s of L.spots) for (const h of W.standing()) if ((!L.puppet || h !== L.who) && Math.abs(h.x - s.x) < 25 && Math.abs(h.y - s.y) < 13) E.hosts.damage(h, L.cfg.soft ? 6 : 11, h.x < s.x ? -1 : 1);
+      L.spots = null; L.t = 0.16; return;
+    }
+    if (L.strikes <= 0) { if (L.boss) end(W); else cut(L, 0.7); return; }
+    L.strikes--; const list = W.standing().filter((h) => (human(W) ? !h.cpu : h === L.seek)); L.spots = list.map((h) => ({ x: h.x, y: h.y })); L.t = 0.78; E.sfx("warn");
+  }
+  function lineup(W, dt) {
+    const L = W.flags.L; if (!L) return;
+    if (L.st === "wait") {
+      for (const e of copies(W)) { e.hidden = true; e.x = W.camX - 60; }
+      if (!L.who.down && !L.seek.down && !(L.who.getup > 0)) { roles(W, L); grip(W, L); cut(L, 0.9); E.sfx("split"); }
+      return;
+    }
+    if (L.who.down || L.seek.down) { release(W, L); if (L.boss) return end(W); L.figs = []; L.st = "wait"; return; }
+    const sp = (W.stats.specials || 0) + (W.stats.supers || 0) + (W.stats.teams || 0); if (L.sp != null && sp > L.sp && L.st === "show") W.say("A SPECIAL CANNOT TELL THEM APART. LOOK FIRST", 0, 0, E.WHITE, 2.4); L.sp = sp;
+    if (L.st === "show") L.ring = Math.max(0, L.ring - dt);
+    if (L.st === "cut") { L.t -= dt; if (L.t <= 0) lightsOn(W, L); }
+    else if (L.st === "beat") { L.t -= dt; if (L.t <= 0) { if (L.next === "rush") rush(W, L, L.strikes); else if (L.next === "end") return end(W); else cut(L); } }
+    else if (L.st === "rush") { strikes(W, L, dt); if (!W.flags.L) return; }
+    else {
+      L.t -= dt * E.diff.pace; L.clock += dt;
+      if (L.t < 2.2 && !L.warned) { L.warned = true; E.sfx("warn"); }
+      if (L.t <= 0) { W.say("TOO SLOW: THE COPIES RUSH YOU", 0, 0, "#FF9AA4", 2.4); const b = show(W); if (b) heal(b, 4); else restore(W, L, L.cfg.soft ? 1 : 2); W.stats.slow = (W.stats.slow || 0) + 1; rush(W, L, L.cfg.soft ? 1 : 3); }
+    }
+    pose(W, L, dt);
+    // a swing takes the first foe in the list, so the list goes nearest first
+    if (L.st === "show") { const s = L.seek, d = (e) => Math.abs(e.x - s.x) + Math.abs(e.y - s.y) * 1.5; W.foes.sort((a, b) => d(a) - d(b)); }
+  }
+  /* a swing that reaches the real one. Only the nearest figure in front counts as the one you meant */
+  function hitHost(h, o) {
+    const W = W0, L = W.flags.L; if (!L || L.st !== "show" || o !== L.who || h !== L.seek) return false;
+    const s = (q) => Math.abs(q.x - h.x) + Math.abs(q.y - h.y) * 1.5, mine = s(o);
+    for (const e of W.foes) if (!e.dead && !e.hidden && !(e.downT > 0)) { const a = (e.x - h.x) * h.face; if (a > -8 && a < 44 && Math.abs(e.y - h.y) <= 12 && s(e) < mine) return false; }
+    wrong(W, L, h); return true;
+  }
+  function copyHit(e, h, move, dmg, W) {
+    const L = W.flags.L; if (!L || L.st !== "show") return false;
+    if (move === "throw") { W.say("RIGHT THROUGH", e.x, e.y - 78, E.WHITE, 0.8); return false; }
+    if (h !== L.seek) { if (!h.cpu && W.t - (L.nag || -9) > 3) { L.nag = W.t; W.say("ONLY " + NAME[L.seek.id] + " CAN BREAK YOUR COPIES", 0, 0, E.WHITE, 2); } return false; }
+    right(W, L, e); return 0;
+  }
+  const copyOver = (e, g, x, y, W) => {
+    const L = W.flags.L; if (e.dead || !L || L.st !== "show" || !(L.ring > 0)) return;
+    const k = Math.floor(W.t * 14) % 2, c = k ? E.GOLD : "#FFF6B0"; R(x + e.face * 8 - 3, y - 62, 6, 13, E.INK); R(x + e.face * 8 - 2, y - 61, 4, 11, "#2EA6DE");   // it picks up
+    for (const s of [-1, 1]) { R(x + s * (13 + k * 2), y - 70, 2, 8, c); R(x + s * (17 + k * 2), y - 72, 2, 12, c); } E.ctext("HELLO?", x, y - 80, c);
+  };
+
+  /* ---------- the others ---------- */
   const shadow = (e, g, x) => E.oval(x, Math.round(e.y), e.def.hw, 2, "rgba(3,4,10,.6)");
-
-  /* a speech caption; crackle=true is the voice clone's honest tell */
-  function caption(x, y, who, text, crackle) {
-    const w = Math.max(E.textW(text), E.textW(who)) + 8, l = Math.round(E.clamp(x - w / 2, 2, 318 - w)), t = Math.round(E.world.t * 14);
-    E.R(l, y, w, 17, "#EAF6FF"); E.R(l + 1, y + 1, w - 2, 15, "#14142A"); E.text(who, l + 4, y + 3, "#8A97DE"); E.text(text, l + 4, y + 10, "#FFF6E0");
-    if (crackle) for (let i = 0; i < w; i += 3) { E.R(l + i, y - 2 + ((i + t) % 5) - 2, 2, 2, "#FF3D5A"); E.R(l + i, y + 17 + ((i * 3 + t) % 5) - 2, 2, 2, "#FF3D5A"); }
-  }
-
-  function speech(g, x, y, p) {
-    const w = E.textW(p.text) + 8, l = x - (w >> 1);
-    E.R(l - 1, y - 6, w + 2, 12, "#FF3D5A"); E.R(l, y - 5, w, 10, "#14142A"); E.text(p.text, l + 4, y - 2, "#FFF6E0");
-  }
-
-  /* a desk phone that was just hit: every fake and clone goes to answer it */
-  function answering(e, W, dt) {
-    const r = W.flags.ring; if (!r || r.t <= 0 || !onScreen(W, e)) return false;
-    const off = (e.mem.off != null ? e.mem.off : (e.mem.off = (Math.random() - 0.5) * 40));
-    e.moving = false;
-    if (Math.abs(e.x - r.x - off) > 3) E.foes.move(e, r.x + off, r.y, 46, dt); else if (e.def.art === "v2-voice") { e.anim = "call"; }
-    return true;
-  }
-
-  function voice(e, W, dt) {
-    const m = e.mem, d = e.def;
-    if (m.call == null) { m.name = W.hosts[Math.random() < 0.5 ? 0 : 1].id; m.call = onScreen(W, e) ? 0.8 : 1.5; E.sfx("warn"); }
-    if (answering(e, W, dt)) return;
-    e.anim = null;
-    if (m.call > 0) { m.call -= dt; e.anim = "call"; e.moving = true; return; }
-    const t = E.foes.target(e); if (!t) return;
+  function blow(e, W, reach, dmg) { if (busy(W.flags.L)) return; for (const h of marks(W)) { const d = (h.x - e.x) * e.face; if (d > -e.def.hw && d < reach && Math.abs(h.y - e.y) < 12 && h.z < 24) E.hosts.damage(h, dmg, e.face); } }
+  function fighter(e, W, dt) {                                               // voice clones, and in the last section copies of the player that hit back
+    const d = e.def, t = near(W, e); if (busy(W.flags.L)) { e.wind = null; e.threat = null; return; } if (!t) return;
     const dx = t.x - e.x; e.face = dx < 0 ? -1 : 1;
-    if (Math.abs(dx) < d.reach - 8 && Math.abs(t.y - e.y) < 9) { if (e.cool <= 0) E.foes.windup(e, d.windup, () => { e.cool = d.cool; E.sfx("leak"); E.foes.strike(e, d.reach, d.dmg); }, E.foes.ahead(e, d.reach)); return; }
-    E.foes.move(e, t.x - e.face * (d.reach - 14), t.y, Math.abs(dx) > 90 ? d.speed * 2 : d.speed, dt);
-  }
-  function voiceHit(e, h, move, dmg, W) {
-    if (h.id === e.mem.name) { W.say("THAT IS NOT ME! X2", e.x, e.y - 82, COL[h.id], 0.7); return dmg * 2; }
-    return dmg;
-  }
-  function voiceOver(e, g, x, y, W) {
-    const m = e.mem; if (e.dead) return;
-    const tag = NAME[m.name] || "?";
-    E.R(x - 11, y - 29, 22, 8, "#05070D"); E.ctext(tag, x, y - 27, COL[m.name] || "#EAF6FF");
-    if (m.call > 0) caption(x, y - 92, tag, "OVER HERE!", true);
+    if (Math.abs(dx) < d.reach - 8 && Math.abs(t.y - e.y) < 9) { if (e.cool <= 0) E.foes.windup(e, d.windup, () => { e.cool = d.cool; E.sfx(d.sound || "leak"); blow(e, W, d.reach, d.dmg); }, E.foes.ahead(e, d.reach)); return; }
+    E.foes.move(e, clamp(t.x - e.face * (d.reach - 14), W.camX + 18, W.camX + 302), t.y, Math.abs(dx) > 90 ? d.speed * 1.7 : d.speed, dt);
   }
 
-  /* a decoy that walks beside a real host and copies the walk */
-  function fake(e, W, dt) {
-    const d = e.def, h = hostBy(W, d.copies), m = e.mem;
-    if (!e.fake) e.fake = true;
-    if (answering(e, W, dt)) return;
-    if (!h || h.down) return E.foes.BRAINS.melee(e, W, dt);
-    if (e.cool <= 0 && m.side == null) m.side = Math.random() < 0.5 ? -1 : 1;
-    const t = E.foes.target(e), dx = t.x - e.x;
-    if (Math.abs(dx) < d.reach - 8 && Math.abs(t.y - e.y) < 9 && e.cool <= 0) { e.face = dx < 0 ? -1 : 1; return E.foes.windup(e, 0.7, () => { e.cool = 2.6; E.sfx("punch"); E.foes.strike(e, d.reach, d.dmg); }, E.foes.ahead(e, d.reach)); }
-    const tx = E.clamp(h.x + (m.side || 1) * 30, W.camX + 20, W.camX + 300);
-    E.foes.move(e, tx, h.y, 50, dt); e.face = h.face;
-  }
+  /* ---------- THE UNCANNY HOUR ---------- */
+  const HP = 90, TH = [60, 30], SHARE = 15;                                  // three phases of 30; one clean line-up ends phase 1 and 2, phase 3 takes two
+  const AIR = [0, 11, 12, 9.5], GAP = [0, 1.4, 1.2, 1.05], MOVES = [null, ["spit", "hand", "beam"], ["hand", "beam", "spit", "hand"], ["beam", "hand", "beam", "spit"]];
+  const LINES = ["TRUST ME", "SEND CODE", "ACT NOW", "LAUGH NOW", "MORE ADS"];
+  const RULE = [null, "HIT THE COPIES. YOUR FRIEND HAS THE SHADOW", "THEY WALK NOW. A REAL SHADOW NEVER BLINKS", "ALL HAVE SHADOWS NOW. READ: COPIES TALK NONSENSE"];
+  const FLOOR = (b) => (b.mem.phase === 3 ? 0 : TH[b.mem.phase - 1]);
+  function speech(g, x, y, p) { const w = E.textW(p.text) + 8, l = x - (w >> 1); R(l - 1, y - 6, w + 2, 12, "#FF3D5A"); R(l, y - 5, w, 10, "#14142A"); E.text(p.text, l + 4, y - 2, "#FFF6E0"); }
 
-  /* desk bot: helpfully gives your pickups to the callers */
-  function deskbot(e, W, dt) {
-    const p = W.pickups.filter((p) => !p.taken && !p.hidden && p.z === 0 && p.x > W.camX + 16 && p.x < W.camX + 304)[0];
-    if (!p) { const t = E.foes.target(e); if (!t) return; e.face = t.x < e.x ? -1 : 1; return E.foes.move(e, W.camX + (e.x < W.camX + 160 ? 60 : 260), W.floor[0] + 8, e.def.speed, dt); }
-    e.face = p.x < e.x ? -1 : 1; E.foes.move(e, p.x, p.y, e.def.speed, dt);
-    if (Math.abs(p.x - e.x) < 8 && Math.abs(p.y - e.y) < 8) {
-      p.taken = true; E.sfx("pickup"); W.say("GLAD TO HELP!", e.x, e.y - 40, "#FFD166");
-      for (const q of W.foes) if (!q.dead && q.type === "voice") q.hp = Math.min(q.max, q.hp + 3);
-    }
+  function beam(e, W, t, two) {
+    const y = clamp(t.y, 132, 167), ys = [y]; if (two) { const o = LANES.filter((l) => Math.abs(l - y) > 13); if (o.length > 1) ys.push(pick(o)); }
+    e.mem.beam = { ys, t: 0.95, hit: new Set() }; e.threat = { x0: W.camX, x1: W.camX + 320, y, d: 9, t: 0.95 }; E.sfx("warn");
   }
-
-  /* ---------- boss ---------- */
-  const QUOTES = { rui: ["I LOVE DECAF", "MUTE THE MIC", "CAPS ARE OVER"], joao: ["I HAVE HAIR NOW", "BEIGE TEES ONLY", "NO MORE AGENTS"] };
-  const FLOORS = [2 / 3, 1 / 3, 0];
-  const ctl = (W) => W.foes.find((e) => e.type === "uncanny" && !e.dead);
-  function feed(W, n) {                                   // damage on a double or a hand goes to the show itself
-    const b = ctl(W); if (!b) return 0;
-    const floor = Math.floor(b.max * FLOORS[b.mem.phase - 1]);
-    const v = Math.min(n, b.hp - floor); if (v > 0) E.foes.hurt(b, v, 0, false);
-    return v;
-  }
-  const quiet = (e) => { if (!e.dead) { e.dead = e.total = 0.6; e.wind = null; e.threat = null; E.world.burst(e.x, e.y - 30, 24, ["#35E6FF", "#FF3DCB", "#EAF6FF"]); } };
-  const add = (type, o) => E.foes.spawn(type, Object.assign({ side: "R", minion: true }, o));
-
   function uncanny(e, W, dt) {
-    const m = e.mem, F = E.foes;
-    e.x = W.camX + 214; e.y = W.floor[0];
+    const m = e.mem, F = E.foes, f = W.flags; e.x = W.camX + 145; e.y = W.floor[0]; e.hidden = true; e.stun = 0;
     if (!m.phase) {
-      m.phase = 1; e.hidden = true; m.open = 0;
-      add("doubleRui", { x: W.camX + 250, y: 140 }); add("doubleJoao", { x: W.camX + 290, y: 160 });
-      W.say("HIT YOUR OWN DOUBLE: X2", W.camX + 160, 72, "#FFD166", 3.5);
+      m.phase = e.hp <= TH[1] ? 3 : e.hp <= TH[0] ? 2 : 1; m.mode = "air"; m.t = m.phase === 1 ? 9 : 5; m.next = 0.8; m.n = 0; m.glitch = 0.6;
+      m.hands = [0, 1].map((i) => { const q = F.spawn("hand", { x: W.camX + (i ? 300 : 20), y: 140, minion: true }); q.mem.i = i; return q; });
     }
-    if (m.phase === 1 && e.hp <= Math.floor(e.max * FLOORS[0])) {
-      m.phase = 2; E.sfx("split"); m.glitch = 0.9; W.say("SCREEN SPLIT! BREAK THE RING LIGHTS", W.camX + 160, 72, "#35E6FF", 3);
-      for (const q of W.foes) if (q.def.double && !q.dead) q.x = E.clamp(2 * (W.camX + 160) - q.x, W.camX + 20, W.camX + 300);
-      add("ring", { x: W.camX + 34, y: 134 }); add("ring", { x: W.camX + 290, y: 134 });
-      add("fakerui", { x: W.camX + 110, y: 166 }); add("fakejoao", { x: W.camX + 210, y: 132 });
+    m.glitch = Math.max(0, m.glitch - dt);
+    if (m.beam) {
+      const q = m.beam; q.t -= dt; m.lens = q.t > 0 ? "warn" : "fire"; if (e.threat) e.threat.t = q.t;
+      if (q.t <= 0 && !q.shot) { q.shot = true; e.threat = null; E.sfx("zap"); W.impact(0.03, 2); }
+      if (q.shot) for (const h of marks(W)) if (!q.hit.has(h) && h.z < 20 && q.ys.some((y) => Math.abs(h.y - y) < 8)) { q.hit.add(h); E.hosts.damage(h, 11, h.x < e.x ? -1 : 1); }
+      if (q.t < -0.3) { m.beam = null; m.lens = null; }
     }
-    if (m.phase === 2 && e.hp <= Math.floor(e.max * FLOORS[1])) {
-      m.phase = 3; E.sfx("explode"); m.glitch = 1.2; m.spit = 3; W.say("MERGE! PIN BOTH HANDS, THEN HIT THE LENS", W.camX + 160, 72, "#FF3DCB", 4);
-      for (const q of W.foes) if (q !== e) quiet(q);
-      W.shots = [];
-      add("hand", { x: W.camX + 92, y: 146 }).mem.wait = 1; add("hand", { x: W.camX + 262, y: 160 }).mem.wait = 2.6;
+    if (m.mode === "change") { m.t -= dt; if (m.t <= 0) { m.mode = "air"; m.t = AIR[m.phase]; m.next = 0.5; } return; }
+    if (e.hp <= FLOOR(e) + 1e-6 && m.phase < 3 && !(f.L && f.L.st === "beat")) {
+      end(W); m.phase++; m.mode = "change"; m.t = 1.7; m.glitch = 1.3; m.beam = m.lens = null; e.threat = null; W.shots = []; E.sfx("split"); W.impact(0.08, 4);
+      const t = W.hosts.find((h) => !h.down) || W.hosts[0]; W.pickups.push({ type: "coffee", x: clamp(t.x + 40, W.camX + 60, W.camX + 230), y: 150, z: 0, taken: false, loot: true });
+      for (const p of W.props) if (p.kind === "deskphone") p.calls = 0;
+      return;
     }
-    m.glitch = Math.max(0, (m.glitch || 0) - dt);
-    if (m.phase < 3) return;
-    const hands = W.foes.filter((q) => q.type === "hand" && !q.dead);
-    if (m.open > 0) {
-      m.open -= dt;
-      if (m.open <= 0) { e.hidden = true; for (const q of hands) { q.mem.pin = 0; q.mem.state = "rise"; } }
-    } else if (hands.length === 2 && hands.every((q) => q.mem.pin > 0)) {
-      m.open = 5.5; e.hidden = false; E.sfx("crack"); W.say("LENS OPEN!", e.x, e.y - 112, "#FFD166", 1.6);
-    } else e.hidden = true;
-    m.spit -= dt;
-    if (m.spit <= 0 && m.open <= 0) {
-      m.spit = 2.8; const t = F.target(e);
-      if (t) { E.sfx("packet"); const dir = t.x < e.x ? -1 : 1; W.shoot({ x: e.x + dir * 40, y: t.y, h: 26, vx: dir * 80, dmg: 8, draw: speech, text: ["TRUST ME", "SEND CODE", "ACT NOW"][(Math.random() * 3) | 0] }); }
+    if (m.mode === "line") {
+      if (!f.L) { m.mode = "air"; m.t = AIR[m.phase]; m.next = 1.1; return; }
+      if (m.phase === 2 && f.L.st === "show") { m.poke -= dt; if (m.poke <= 0) { m.poke = 3.2; m.hands[0].mem.go = true; } }
+      if (m.phase === 3 && f.L.st === "show" && !m.beam && f.L.t > 1.3) { m.poke -= dt; const t = near(W, e); if (m.poke <= 0 && t) { m.poke = 3.6; beam(e, W, t, false); } }
+      return;
     }
+    const up = W.standing().length === 2 && !W.hosts.some((h) => h.getup > 0); m.t -= dt; m.next -= dt;
+    if (!up) { const d = W.hosts.find((h) => h.down); if (d && W.t - (m.sos || -9) > 6) { m.sos = W.t; W.say("STAND BY " + NAME[d.id] + " FOR 2 SECONDS TO GET HIM UP", 0, 0, E.WHITE, 2.4); } m.t = Math.max(m.t, 1.5); }
+    if (m.t <= 0) {
+      if (m.beam || m.hands.some((q) => q.mem.state !== "up")) return;
+      const c = BOSS[m.phase]; for (let i = 0; i < c.n; i++) F.spawn("copy", { x: W.camX - 60, y: 150, minion: true });
+      m.mode = "line"; m.poke = 2.4; m.glitch = 0.9; begin(W, c, true); if (m.said !== m.phase) { m.said = m.phase; W.say(RULE[m.phase], 0, 0, E.GOLD, 4); }
+      return;
+    }
+    if (m.next > 0 || m.t < 1.4) return;
+    const t = near(W, e); if (!t) return; m.next = GAP[m.phase] * (up ? 1 : 1.6); const move = MOVES[m.phase][m.n++ % MOVES[m.phase].length];
+    if (move === "hand") { m.hands[0].mem.go = true; if (m.phase === 3) m.hands[1].mem.late = 0.7; }
+    else if (move === "beam") beam(e, W, t, m.phase === 3);
+    else { const d = t.x < W.camX + 160 ? -1 : 1; E.sfx("packet"); W.shoot({ x: W.camX + (d < 0 ? 326 : -6), y: t.y, h: 28, vx: d * (96 + m.phase * 10), dmg: 10, draw: speech, text: pick(LINES) }); }
   }
-  function uncannyHit(e, h, move, dmg) { return e.hidden ? false : dmg; }
-
   function hand(e, W, dt) {
-    const m = e.mem, boss = ctl(W);
-    if (!m.state) { m.state = "hover"; m.pin = 0; e.z = 56; }
-    e.moving = false;
-    if (boss && boss.mem.open > 0) { e.hidden = true; e.z = 0; return; }
-    if (m.state === "pinned") { e.hidden = true; e.z = 0; m.pin -= dt; if (m.pin <= 0) m.state = "rise"; return; }
-    if (m.state === "rise") { e.hidden = true; e.z = Math.min(56, e.z + 90 * dt); if (e.z >= 56) { m.state = "hover"; m.wait = 1.2; } return; }
-    if (m.state === "hover") {
-      e.hidden = true; m.wait -= dt; const t = E.foes.target(e);
-      if (t) E.foes.move(e, E.clamp(t.x, W.camX + 40, W.camX + 280), t.y, 40, dt);
-      if (m.wait <= 0) { m.state = "warn"; m.wait = 0.9; e.threat = { x0: e.x - 30, x1: e.x + 30, y: e.y, d: 11, t: 0.9 }; E.sfx("warn"); }
-      return;
-    }
-    if (m.state === "warn") {
-      e.hidden = true; m.wait -= dt; if (e.threat) e.threat.t = m.wait;
-      if (m.wait <= 0) { m.state = "down"; m.wait = 3.8; e.z = 0; e.threat = null; e.hidden = false; E.sfx("slam"); W.burst(e.x, e.y - 4, 24, ["#EAF6FF", "#D4A8B8"]); for (const h of W.standing()) if (Math.abs(h.x - e.x) < 28 && Math.abs(h.y - e.y) < 11 && h.z < 20) E.hosts.damage(h, 10, h.x < e.x ? -1 : 1); }
-      return;
-    }
-    e.hidden = false; m.wait -= dt; if (m.wait <= 0) m.state = "rise";
+    const m = e.mem, b = show(W), home = W.camX + (m.i ? 296 : 22); e.stun = 0; e.hp = 999; if (!b) return;
+    if (!m.state) { m.state = "up"; e.z = 76; }
+    if (m.late > 0) { m.late -= dt; if (m.late <= 0) m.go = true; }
+    const L = W.flags.L; if (m.state !== "down" && (b.mem.mode === "change" || (L && (busy(L) || b.mem.phase !== 2)))) { m.state = "up"; m.go = false; m.late = 0; e.threat = null; }
+    if (m.state === "up") {
+      e.hidden = true; e.z = Math.min(76, e.z + 120 * dt); e.x += clamp(home - e.x, -160 * dt, 160 * dt); e.y += clamp(136 - e.y, -60 * dt, 60 * dt); e.face = m.i ? -1 : 1;
+      if (m.go) { m.go = false; m.state = "aim"; m.t = 0.7; }
+    } else if (m.state === "aim") {
+      m.t -= dt; const t = near(W, e); if (t) { e.x += clamp(t.x - e.x, -230 * dt, 230 * dt); e.y += clamp(t.y - e.y, -90 * dt, 90 * dt); }
+      if (m.t <= 0) { m.state = "warn"; m.t = 0.8; e.threat = { x0: e.x - 28, x1: e.x + 28, y: e.y, d: 11, t: 0.8 }; E.sfx("warn"); }
+    } else if (m.state === "warn") {
+      m.t -= dt; if (e.threat) e.threat.t = m.t; if (m.t < 0.12) e.z = Math.max(0, e.z - 700 * dt);
+      if (m.t <= 0) { m.state = "down"; m.t = 1.5; m.paid = false; e.z = 0; e.hidden = false; e.threat = null; E.sfx("slam"); W.impact(0.04, 3); W.burst(e.x, e.y - 4, 20, ["#EAF6FF", "#D4A8B8"]); for (const h of marks(W)) if (Math.abs(h.x - e.x) < 28 && Math.abs(h.y - e.y) < 11 && h.z < 20) E.hosts.damage(h, 12, h.x < e.x ? -1 : 1); }
+    } else { m.t -= dt; e.hidden = false; if (m.t <= 0) { m.state = "up"; e.hidden = true; } }
   }
-  function handHit(e, h, move, dmg, W) {
-    if (e.mem.state !== "down") return false;
-    e.mem.state = "pinned"; e.mem.pin = 8; E.sfx("block"); W.say("PINNED!", e.x, e.y - 30, "#C6FF3D", 0.9); W.burst(e.x, e.y - 10, 14, ["#C6FF3D", "#EAF6FF"]);
-    return 0;
+  function handHit(e, h, move, dmg, W) {                                     // a small slap back: it never carries the show over a phase line
+    const m = e.mem, b = show(W); if (m.state !== "down" || m.paid || move === "special" || !b) return false;
+    m.paid = true; m.t = 0.25; const n = Math.min(1, b.hp - FLOOR(b) - 1); if (n > 0 && !helper(W.hosts[h.i])) E.foes.hurt(b, n, 0, false); W.say("OW!", e.x, e.y - 30, E.LIME, 0.7); return 0;
   }
-  function handUnder(e, g, x, y) {
-    const warn = e.mem.state === "warn", blink = Math.floor(E.world.t * 12) % 2;
-    E.oval(x, Math.round(e.y), 26, 5, warn && blink ? "rgba(255,61,90,.6)" : "rgba(3,4,10,.5)");
-    if (warn) E.ctext("!", x, Math.round(e.y) - 16, "#FFD166", 2);
-  }
-  function handOver(e, g, x, y) {
-    if (e.mem.state === "pinned") { E.R(x - 1, y - 30, 3, 14, "#C6FF3D"); E.R(x - 5, y - 32, 11, 5, "#C6FF3D"); E.ctext(Math.ceil(e.mem.pin) + "S", x, y - 40, "#C6FF3D"); }
-    if (e.mem.state === "down" && Math.floor(E.world.t * 8) % 2) E.ctext("HIT!", x, y - 30, "#FFD166");
-  }
+  function handUnder(e, g, x) { const s = e.mem.state, warn = s === "warn"; if (s !== "up") E.oval(x, Math.round(e.y), 26, 6, warn && Math.floor(W0.t * 12) % 2 ? "rgba(255,61,90,.75)" : warn ? "rgba(255,61,90,.4)" : "rgba(3,4,10,.5)"); if (warn) E.ctext("!", x, Math.round(e.y) - 16, "#FFD166", 2); }
 
-  function double(e, W, dt) {
-    const d = e.def, m = e.mem, F = E.foes;
-    let t = hostBy(W, other(d.copies)); if (!t || t.down) t = F.target(e); if (!t) return;
-    if (m.n == null) { m.n = 0; m.talk = d.copies === "rui" ? 1 : 3.5; }
-    m.talk -= dt; if (m.talk < -2) { m.talk = 3.5; m.n++; }
-    const dx = t.x - e.x, dy = t.y - e.y; e.face = dx < 0 ? -1 : 1;
-    if (e.cool <= 0 && onScreen(W, e)) {
-      if (Math.abs(dx) < d.reach && Math.abs(dy) < 10) return F.windup(e, 0.6, () => { e.cool = 1.9; E.sfx("punch"); F.strike(e, d.reach, d.dmg); }, F.ahead(e, d.reach));
-      if (Math.abs(dy) < 7 && Math.abs(dx) > 90) return F.windup(e, 0.7, () => { e.cool = 2.8; E.sfx("packet"); W.shoot({ x: e.x + e.face * 16, y: e.y, h: 30, vx: e.face * 84, dmg: 8, draw: speech, text: ["FAKE", "NEWS", "QUOTE"][m.n % 3] }); });
-    }
-    F.move(e, E.clamp(t.x - e.face * (d.reach - 12), W.camX + 24, W.camX + 296), t.y, d.speed, dt);
-  }
-  function doubleHit(e, h, move, dmg, W) {
-    const lit = W.foes.some((q) => q.type === "ring" && !q.dead);
-    let n = h.id === e.def.copies || move === "special" ? dmg * (move === "special" ? 1 : 2) : dmg;
-    if (lit) n = Math.max(1, Math.floor(n / 2));
-    const v = feed(W, n);
-    if (v > 0) W.say("-" + Math.round(v * 10) / 10 + (lit ? " GLARE" : ""), e.x, e.y - 74, h.id === e.def.copies ? COL[h.id] : "#EAF6FF", 0.5);
-    return 0;
-  }
-  function doubleOver(e, g, x, y, W) {
-    if (e.dead) return;
-    const p = Math.floor(W.t * 6) % 2;
-    E.R(x - 3, y - 40, 7, 7, "#05070D"); E.R(x - 2, y - 39, 5, 5, p ? "#FFF6E0" : COL[e.def.copies]);           // core: the colour of the host it copies
-    if (e.mem.talk < 0) caption(x, Math.max(52, y - 86), NAME[e.def.copies] + " (FAKE)", QUOTES[e.def.copies][e.mem.n % 3], false);
-  }
-
-  function uncannyDrawTop(W, g) {
-    const b = W.foes.find((e) => e.type === "uncanny"); if (!b || !b.mem.glitch) return;
-    for (let i = 0; i < 14; i++) { const y = (i * 37 + Math.floor(W.t * 60) * 11) % 160 + 10; g.drawImage(g.canvas, 0, y, 320, 5, (i % 2 ? 1 : -1) * Math.round(b.mem.glitch * 16), y, 320, 5); E.R(0, y, 320, 1, i % 2 ? "#35E6FF" : "#FF3DCB"); }
-  }
-
-  /* ---------- props and hazards of this level ---------- */
-  const box = (x, y, w, h, c) => { E.R(x - 1, y - 1, w + 2, h + 2, "#05070D"); E.R(x, y, w, h, c); };
+  /* ---------- props ---------- */
+  const box = (x, y, w, h, c) => { R(x - 1, y - 1, w + 2, h + 2, "#05070D"); R(x, y, w, h, c); };
   Object.assign(window.PROPS, {
-    cubicle: { name: "CUBICLE WALL", hp: 5, hw: 14, tall: 34, mat: "card", bits: ["#6A5CA8", "#3B3560", "#FFE27A"], draw: (x, f, s) => { box(x - 14, f - 34, 28, 34, "#4A4478"); E.R(x - 14, f - 34, 28, 2, "#9A8CD8"); for (let i = 4; i < 26; i += 7) E.R(x - 14 + i, f - 28, 1, 26, "#3B3560"); box(x - 8, f - 28, 8, 7, "#FFE27A"); if (s > 0) box(x + 3, f - 22, 6, 9, "#1C1830"); if (s > 1) box(x - 10, f - 14, 10, 9, "#1C1830"); } },
-    chair: { name: "SWIVEL CHAIR", hp: 3, hw: 9, tall: 27, mat: "metal", heavy: true, bits: ["#C0283A", "#4A557C"], draw: (x, f) => { box(x - 7, f - 28, 6, 17, "#C0283A"); box(x - 7, f - 13, 16, 5, "#E2403A"); E.R(x, f - 8, 3, 5, "#8A97DE"); box(x - 8, f - 3, 18, 2, "#4A557C"); E.R(x - 8, f - 1, 3, 2, "#05070D"); E.R(x + 7, f - 1, 3, 2, "#05070D"); } },
-    deskphone: { name: "DESK PHONE", hp: 6, hw: 10, tall: 22, mat: "metal", bits: ["#35E6FF", "#14486A", "#EAF6FF"], draw: (x, f, s, t) => { box(x - 9, f - 12, 18, 2, "#C98A55"); E.R(x - 7, f - 10, 2, 10, "#8A5A34"); E.R(x + 5, f - 10, 2, 10, "#8A5A34"); box(x - 7, f - 19, 14, 7, "#1C74A8"); for (let i = 0; i < 6; i++) E.R(x - 4 + (i % 3) * 3, f - 17 + (i / 3 | 0) * 2, 2, 1, "#EAF6FF"); const r = E.world.flags.ring && E.world.flags.ring.t > 0 && Math.floor(t * 16) % 2; box(x - 9, f - 23 - (r ? 2 : 0), 18, 3, "#2EA6DE"); if (r) E.ctext("RING", x, f - 34, "#FFD166"); } },
-    watercooler: { name: "WATER COOLER", hp: 3, hw: 8, tall: 38, mat: "glass", explode: "foam", bits: ["#6CD4F8", "#EAF6FF", "#C9D4FF"], draw: (x, f, s, t) => { box(x - 7, f - 20, 14, 20, "#C9D4FF"); E.R(x - 4, f - 15, 8, 5, "#4A557C"); box(x - 6, f - 36, 12, 15, "#35A0C8"); E.R(x - 4, f - 34, 2, 11, "#BFEFFF"); E.R(x - 6, f - 29 + Math.round(Math.sin(t * 3)), 12, 1, "#BFEFFF"); if (s > 0) E.R(x + 2, f - 30, 1, 9, "#FFFFFF"); } },
+    cubicle: { name: "CUBICLE WALL", hp: 5, hw: 14, tall: 34, mat: "card", bits: ["#6A5CA8", "#3B3560", "#FFE27A"], draw: (x, f, s) => { box(x - 14, f - 34, 28, 34, "#4A4478"); R(x - 14, f - 34, 28, 2, "#9A8CD8"); for (let i = 4; i < 26; i += 7) R(x - 14 + i, f - 28, 1, 26, "#3B3560"); box(x - 8, f - 28, 8, 7, "#FFE27A"); if (s > 0) box(x + 3, f - 22, 6, 9, "#1C1830"); if (s > 1) box(x - 10, f - 14, 10, 9, "#1C1830"); } },
+    deskphone: { name: "DESK PHONE", verb: "CALL", hp: 99, hw: 11, tall: 22, mat: "metal", bits: ["#35E6FF", "#14486A", "#EAF6FF"], draw: (x, f, s, t, p) => {
+      const L = W0.flags.L, dead = p && p.calls > 0, r = L && L.ring > 0 && dead, live = !dead && L && L.st === "show"; box(x - 9, f - 12, 18, 2, "#C98A55"); R(x - 7, f - 10, 2, 10, "#8A5A34"); R(x + 5, f - 10, 2, 10, "#8A5A34");
+      box(x - 7, f - 19, 14, 7, dead ? "#3A4064" : "#1C74A8"); for (let i = 0; i < 6; i++) R(x - 4 + (i % 3) * 3, f - 17 + (i / 3 | 0) * 2, 2, 1, dead ? "#6F86A8" : "#EAF6FF");
+      if (dead && !r) { box(x - 12, f - 5, 14, 3, "#4A557C"); for (let i = 0; i < 6; i++) R(x - 7 + i % 2, f - 13 + i, 1, 1, "#8A97DE"); } else box(x - 9, f - 23 - (r ? Math.floor(t * 16) % 2 * 2 : 0), 18, 3, "#2EA6DE");
+      if (r) E.ctext("RING", x, f - 34, E.GOLD); else if (live && Math.floor(t * 3) % 2) { R(x - 1, f - 31, 3, 3, E.LIME); R(x - 3, f - 34, 7, 3, E.LIME); } } },
   });
-  const envelope = (x, y) => { box(x - 7, y - 9, 14, 9, "#EDE6D8"); for (let i = 0; i < 6; i++) { E.R(x - 6 + i, y - 8 + i * 0.7, 1, 1, "#8A7A5A"); E.R(x + 5 - i, y - 8 + i * 0.7, 1, 1, "#8A7A5A"); } E.R(x - 1, y - 5, 3, 3, "#C0283A"); };
-  const drawMail = (g, W, h, x) => {
-    if (x < -40 || x > 360 || h.state === "off") return;
-    const u = h.clock % h.period, on = h.state === "on", drop = on ? 0 : 70 + Math.sin(u * 9) * 3;
-    E.oval(x, h.y, h.w / 2, 4, !on && Math.floor(W.t * 12) % 2 ? "rgba(255,61,90,.55)" : "rgba(3,4,10,.45)");
-    for (let i = 0; i < 6; i++) envelope(x - 10 + (i * 9) % 22, h.y - drop - ((i * 13) % 34) + (on ? (i % 3) * 3 : 0));
-    if (!on) E.ctext("MAIL BOMB", x, h.y - 16, "#FFD166");
-  };
-  const drawMusic = (g, W, h, x) => {
-    if (x < -90 || x > 400 || h.state === "off") return;
-    for (let i = 0; i < 9; i++) { const o = (((i * 37 - W.t * 60) % h.w) + h.w) % h.w, nx = x - h.w / 2 + o, ny = 100 + (i * 29) % 62 + Math.sin(W.t * 6 + i) * 4, c = i % 2 ? "#FFD166" : "#35E6FF"; E.R(nx, ny, 4, 3, c); E.R(nx + 3, ny - 8, 1, 9, c); E.R(nx + 4, ny - 8, 3, 2, c); }
-    E.ctext("PLEASE HOLD", x, 96, "#FFD166");
-  };
-  const mail = (x, y, phase) => ({ type: "mail", x, y, w: 30, d: 10, period: 4, phase, warn: 1.2, on: 0.4, dmg: 9, draw: drawMail });
+  function phones(W) {
+    const L = W.flags.L;
+    for (const p of W.props) {
+      if (p.kind !== "deskphone") continue; if (p.seen == null) { p.seen = p.hp; p.calls = p.calls || 0; }
+      if (p.hp >= p.seen) continue; p.hp = p.seen = 99;
+      if (p.calls > 0) { W.say("LINE IS DEAD", p.x, p.y - 44, E.WHITE, 0.9); continue; }
+      if (!L || L.st !== "show") { W.say("NO ANSWER", p.x, p.y - 44, E.WHITE, 0.9); continue; }
+      p.calls = 1; L.ring = 7; L.t = Math.max(L.t, 7); E.sfx("ready"); W.say("CALLING BACK: ONLY COPIES PICK UP", 0, 0, E.GOLD, 2.4); W.stats.calls = (W.stats.calls || 0) + 1;
+    }
+    for (const h of W.hosts) if (h.cpu) { const s = h.ai.skip || (h.ai.skip = new Set()); for (const p of W.props) if (p.kind === "deskphone") s.add(p); }   // the partner leaves the phones to you
+  }
 
-  const voiceDef = { art: "v2-voice", label: "VOICE CLONE", cve: "VOICE CLONE", col: "#FF8A80", hp: 6, speed: 26, hw: 12, tall: 64, reach: 40, dmg: 8, windup: 0.6, cool: 1.8, think: voice, onHit: voiceHit, under: shadow, over: voiceOver };
-  const fakeDef = (id) => ({ art: "v2-fake" + id, copies: id, label: "FAKE " + NAME[id], col: "#35E6FF", hp: 1, speed: 40, hw: 12, tall: 66, reach: 38, dmg: 5, think: fake });
-  const doubleDef = (id) => ({ art: "v2-fake" + id, copies: id, double: true, label: "THE UNCANNY HOUR", cve: "DEEPFAKE", col: "#35E6FF", boss: true, hp: 999, speed: 30, hw: 14, tall: 66, reach: 38, dmg: 7, think: double, onHit: doubleHit, over: doubleOver });
+  /* ---------- the computers ---------- */
+  function guide(h, W) {
+    const L = W.flags.L; if (!L || L.st === "wait") return null;
+    if (L.who === h) return L.puppet ? { x: h.x, y: h.y, tol: 9 } : null;
+    if (L.seek !== h) return null;
+    if (L.st === "rush" && L.spots && L.spots[0]) { const s = L.spots[0], d = s.x > W.camX + 160 ? -1 : 1; return { x: clamp(s.x + d * 46, W.camX + 16, W.camX + 304), y: h.y, tol: 6 }; }
+    if (L.st !== "show") return { x: h.x, y: h.y, tol: 9 };
+    const e = W.foes.find((e) => !e.dead && !e.hidden && (e.type === "voice" || e.type === "twin") && !(e.downT > 0) && Math.abs(e.x - h.x) < 46 && Math.abs(e.y - h.y) < 14);
+    if (e) { const s = h.x < e.x ? -1 : 1; return { x: e.x + s * 26, y: e.y, tol: 6, face: -s, act: "punch", wait: 0.35 }; }
+    if (L.clock < (L.cfg.spot ? 4.5 : 1)) return { x: h.x, y: h.y, tol: 9 };
+    if (!L.plan || (L.plan.e && L.plan.e.dead)) { const c = L.figs.filter((f) => f.e && !f.e.dead).sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x)); L.plan = rnd() < 0.92 ? c[0] : L.figs[0]; }
+    const f = L.plan; if (!f) return null; const s = h.x < f.x ? -1 : 1; return { x: f.x + s * 25, y: f.y, tol: 5, face: -s, act: "punch", wait: 0.5 };
+  }
+
+  /* ---------- drawing ---------- */
+  const pool = (x, y) => { E.oval(x + 7, y, 34, 8, "#6E5A4C"); E.oval(x + 7, y, 29, 6, "#B89A72"); };
+  /* a person's shadow thrown on the lit floor, away from the lamp: legs, body, head */
+  function thrown(x, y) { const c = "#1A1022"; E.oval(x, y, 12, 2, c); for (let i = 0; i < 24; i++) R(x + 4 + i, y - 1 - i * 0.1, 1, i < 9 ? 3 : 5, c); E.oval(x + 31, y - 1, 4, 3, c); }
+  const reset = (W) => { const f = W.flags; if (f.L) release(W, f.L); Object.assign(f, { L: null, told: {}, turn: 0, noMarks: false, wave: -1, ko: null }); for (const p of W.pickups) if (p.lineup) { p.hidden = false; p.lineup = false; } };
+  let veil = null;
 
   if (!E.ORDER.includes("v2-hold")) E.ORDER.splice(3, 0, "v2-hold");
+  const C = { type: "copy", delay: 0.1 }, foe = (type, side, delay) => ({ type, side, delay });
   STAGE("v2-hold", {
-    title: "4 PLEASE HOLD",
-    subtitle: "NOBODY HERE IS WHO THEY SAY",
+    title: "4 PLEASE HOLD", subtitle: "NOBODY HERE IS WHO THEY SAY", platforms: [],
     types: {
-      voice: voiceDef,
-      fakerui: fakeDef("rui"), fakejoao: fakeDef("joao"),
-      deskbot: { art: "v2-deskbot", label: "HELPFUL DESK BOT", cve: "DESK BOT", col: "#FFD166", hp: 4, speed: 34, hw: 11, tall: 34, think: deskbot, under: shadow },
-      uncanny: { art: "v2-anchor", label: "THE UNCANNY HOUR", cve: "", col: "#FF3DCB", boss: true, hp: 75, hw: 46, tall: 108, depth: 48, think: uncanny, onHit: uncannyHit, death: (b, W) => { for (const q of W.foes) if (q !== b) quiet(q); W.shots = []; } },
-      doubleRui: doubleDef("rui"), doubleJoao: doubleDef("joao"),
-      ring: { art: "v2-ring", label: "RING LIGHT", cve: "RING LIGHT", col: "#FFF6D0", hp: 4, hw: 11, tall: 60, noThrow: true, think: (e) => { e.stun = 0; }, under: shadow },
-      hand: { art: "v2-hand", label: "THE UNCANNY HOUR", cve: "", col: "#D4A8B8", boss: true, hp: 999, hw: 22, tall: 24, depth: 13, think: hand, onHit: handHit, under: handUnder, over: handOver },
+      copy: { art: "v2-copyjoao", label: "COPY", cve: "", col: "#35E6FF", hp: 999, hw: 12, tall: 66, noBar: true, noThrow: true, noSpecial: true, fixture: true, leave: true, speed: 0, think: () => {}, spawn: (e) => { e.hidden = true; e.x = W0.camX - 60; }, onHit: copyHit, over: copyOver },
+      voice: { art: "v2-voice", label: "VOICE CLONE", cve: "VOICE CLONE", col: "#FF8A80", hp: 6, speed: 28, hw: 12, tall: 64, reach: 40, dmg: 7, windup: 0.6, cool: 1.6, think: fighter, under: shadow },
+      twin: { art: "v2-copyrui", label: "COPY", cve: "", col: "#35E6FF", hp: 5, speed: 34, hw: 12, tall: 66, reach: 38, dmg: 7, windup: 0.6, cool: 1.5, sound: "punch", noBar: true, think: fighter, spawn: (e, W) => { e.def.art = "v2-copy" + (W.hosts.find((h) => !h.cpu) || W.hosts[0]).id; e.mem.beat = rnd() * 1.5; } },
+      uncanny: { art: "v2-anchor", label: "THE UNCANNY HOUR", cve: "", col: "#FF3DCB", boss: true, noSoak: true, noSpecial: true, hp: HP, checkpoints: TH, hw: 46, tall: 108, depth: 48, think: uncanny, onHit: () => false, death: (b, W) => { end(W); for (const q of W.foes) if (q !== b && !q.dead) { q.dead = q.total = 0.6; q.wind = null; q.threat = null; W.burst(q.x, q.y - 30, 20, GLITCH); } W.shots = []; } },
+      hand: { art: "v2-hand", label: "", cve: "", col: "#D4A8B8", boss: true, noSoak: true, noSpecial: true, leave: true, hp: 999, hw: 22, tall: 24, depth: 13, think: hand, onHit: handHit, under: handUnder },
     },
     sections: [
-      { at: 110, text: "A CALL IN YOUR FRIEND'S VOICE? HIT IT", waves: [["voice"], ["voice", "voice"]] },
-      { at: 450, text: "MAIL BOMB! THEN THE HELPFUL PHONE CALL", waves: [["voice", "voice"], ["deskbot", "voice", "voice"]] },
-      { at: 780, text: "SPOT THE FAKE: NO SHADOW", waves: [["voice", "fakerui", "fakejoao"], ["voice", "fakerui", "voice", "fakejoao"]] },
-      { at: 1110, text: "HANG UP. HIT A PHONE TO CALL BACK", waves: [["voice", "voice", "fakejoao"], [{ type: "voice", side: "L", delay: 0.2 }, { type: "voice", side: "R", delay: 0.4 }, { type: "voice", side: "L", delay: 0.9 }, { type: "voice", side: "R", delay: 1.2 }, { type: "deskbot", side: "R", delay: 2 }, { type: "voice", side: "L", delay: 2.6 }]] },
+      // 1: one copy, standing, plenty of time. Then three, and the lights cut after every hit
+      { at: 110, text: "ONE IS YOUR FRIEND: ONLY HE HAS A SHADOW", waves: [[C], [C, C, C]] },
+      // 2: they change places while you walk up to them; phones to call back
+      { at: 450, text: "THEY CHANGE PLACES. HIT A PHONE TO CALL BACK", waves: [[C, C, C, C]] },
+      // 3: a real fight around the line-up, and the copies have learnt to fake a shadow
+      { at: 780, text: "COPIES FAKE A SHADOW, BUT IT BLINKS", waves: [[C, C, C, foe("voice", "L", 1.6), foe("voice", "R", 2.6), foe("voice", "R", 6), foe("voice", "L", 9)]] },
+      // 4: one slow light shows the shadows a few at a time: watch, remember, then hit. Copies of the player hit back meanwhile
+      { at: 1110, text: "ONE MOVING LIGHT: WATCH, REMEMBER, THEN HIT", waves: [[C, C, foe("twin", "R", 4)], [C, C, C, foe("twin", "L", 3), foe("twin", "R", 9)]] },
       { at: 1440, boss: "uncanny", text: "THE SHOW, WITH SOMEONE ELSE HOSTING" },
     ],
-    hazards: [
-      mail(530, 142, 0), mail(600, 164, 1.3), mail(690, 140, 2.6),
-      { type: "wind", x: 930, w: 120, push: -28, period: 7, on: 2.5, draw: drawMusic },
-      { type: "wind", x: 1240, w: 110, push: -28, period: 6.5, on: 2.2, phase: 3, draw: drawMusic },
-    ],
+    hazards: [],
     props: [
-      { kind: "chair", x: 190, y: 140 }, { kind: "cubicle", x: 262, y: 134, drop: "coffee" }, { kind: "monitor", x: 352, y: 166 }, { kind: "keyboard", x: 396, y: 148 },
-      { kind: "parcel", x: 505, y: 168, drop: "coffee" }, { kind: "deskphone", x: 572, y: 134 }, { kind: "parcel", x: 650, y: 166, drop: "firewall" }, { kind: "vending", x: 725, y: 134 },
-      { kind: "chair", x: 855, y: 168 }, { kind: "watercooler", x: 940, y: 134, drop: "coffee" }, { kind: "cubicle", x: 1035, y: 168, drop: "patch" }, { kind: "mic", x: 1075, y: 150 },
-      { kind: "deskphone", x: 1170, y: 134 }, { kind: "watercooler", x: 1300, y: 134 }, { kind: "extinguisher", x: 1345, y: 168, drop: "health" }, { kind: "cubicle", x: 1400, y: 140, drop: "coffee" },
-      { kind: "chair", x: 1500, y: 170 }, { kind: "mic", x: 1545, y: 164 },
+      { kind: "cubicle", x: 262, y: 134, drop: "coffee" }, { kind: "parcel", x: 396, y: 164, drop: "coffee" },
+      { kind: "deskphone", x: 540, y: 131 }, { kind: "deskphone", x: 672, y: 131 }, { kind: "vending", x: 772, y: 134 },
+      { kind: "deskphone", x: 900, y: 131 }, { kind: "cubicle", x: 1082, y: 140, drop: "health" }, { kind: "parcel", x: 1104, y: 166, drop: "firewall" },
+      { kind: "deskphone", x: 1190, y: 131 }, { kind: "cubicle", x: 1410, y: 138, drop: "health" }, { kind: "parcel", x: 1424, y: 166, drop: "coffee" },
+      { kind: "deskphone", x: 1500, y: 131 },
     ],
-    pickups: [
-      { type: "coffee", x: 690, on: true }, { type: "backup", x: 1130, on: true }, { type: "coffee", x: 930, y: 160 },
-      { type: "health", x: 1455, y: 168 }, { type: "coffee", x: 1750, y: 168 },
-    ],
-    update: (W, dt) => {
-      if (W.flags.ring) W.flags.ring.t -= dt;
-      for (const p of W.props) if (p.kind === "deskphone" && p.state === "idle" && p.hp < (p.seen == null ? window.PROPS.deskphone.hp : p.seen)) {
-        p.seen = p.hp; W.flags.ring = { x: p.x, y: E.clamp(p.y + 8, W.floor[0], W.floor[1]), t: 3 }; E.sfx("ready"); W.say("CALLING BACK... THEY ALL ANSWER", p.x, p.y - 44, "#FFD166", 1.6);
-        for (const e of W.foes) if (!e.dead && (e.type === "voice" || e.type.startsWith("fake"))) { e.wind = null; e.threat = null; e.mem.call = 0; }
-      }
+    pickups: [{ type: "coffee", x: 448, y: 150 }, { type: "coffee", x: 758, y: 160 }, { type: "backup", x: 1096, y: 152 }],
+    hitHost, guide,
+    lostTitle: (W) => W.flags.ko && "YOU KNOCKED OUT " + W.flags.ko,
+    onAttack: (h) => { const L = W0.flags.L; return !(L && ((L.puppet && L.who === h && L.st !== "wait") || L.st === "cut" || L.st === "beat")); },   // in the dark nobody swings
+    start: reset, retry: reset,
+    update(W, dt) {
+      const f = W.flags; if (!f.told) reset(W);
+      const s = W.section, k = W.locked && s && !s.boss ? W.sIdx * 10 + W.wIdx : -1;
+      if (k !== f.wave) { f.wave = k; if (k === 1) W.say("LIGHTS CUT AFTER EVERY HIT. LOOK AGAIN", 0, 0, E.GOLD, 2.8); if (k === 31) W.say("THEY SWAP IN THE DARK. KEEP YOUR EYES ON HIM", 0, 0, E.GOLD, 3); }
+      if (k >= 0 && !f.L && copies(W).length) begin(W, PLAN[W.sIdx][W.wIdx], false);
+      lineup(W, dt); phones(W);
+      const L = f.L; if (L && L.st === "show" && k === 0 && L.clock > 5 && !L.found) tell(W, "help", "NO SHADOW ON THE FLOOR? A COPY. PUNCH IT", E.GOLD, 3);
+      if (L && !L.puppet && L.st === "show" && !L.hail) { L.hail = true; W.say(NAME[L.seek.id] + " PICKS. " + NAME[L.who.id] + ": THEY COPY YOUR STEPS", 0, 0, E.WHITE, 3); }
     },
-    retry: (W) => { W.flags.ring = null; },
-    drawTop: uncannyDrawTop,
+    draw(W, g, cam) {
+      const L = W.flags.L, b = show(W);
+      if (L && L.st !== "wait") {
+        R(0, 0, 320, 180, "rgba(5,4,14,.66)"); if (L.st === "cut" || L.st === "rush") return;
+        const s = L.seek, sx = Math.round(s.x - cam), sy = Math.round(s.y), spot = L.cfg.spot;
+        const put = (x, y, on, copy) => ({ x: Math.round(x - cam), y: Math.round(y), lit: lit(W, L, x), on, copy });
+        const all = L.figs.filter((q) => !q.e || !q.e.dead).map((q) => put(q.x, q.y, shadowOn(W, L, q), !!q.e)); if (!s.down) all.push(put(s.x, s.y, true));
+        for (const e of W.foes) if (e.type === "twin" && !e.dead && !(e.downT > 0)) all.push(put(e.x, e.y, !spot && (W.t + e.mem.beat) % 1.5 > 0.55));
+        if (spot) { const x = Math.round(lightX(L)); E.oval(x, 150, 50, 29, "#6E5A4C"); E.oval(x, 150, 45, 26, "#B89A72"); } else for (const q of all) pool(q.x, q.y);
+        for (const q of all) { if (q.on && q.lit) thrown(q.x, q.y); if (q.copy && (q.on || !q.lit)) E.oval(q.x, q.y, 13, 2, "rgba(3,4,10,.6)"); }   // the engine draws this small one under the real host
+        if (!s.down) for (const q of [-1, 1]) { R(sx + q * 15 - 1, sy - 1, 3, 3, s.col); R(sx + q * 12 - 2, sy + 2, 5, 1, s.col); }
+      }
+      if (b && b.mem.beam && b.mem.beam.t > 0) { const on = Math.floor(W.t * 12) % 2; for (const y of b.mem.beam.ys) { R(0, y - 7, 320, 15, on ? "rgba(255,61,90,.4)" : "rgba(255,61,90,.2)"); R(0, y - 7, 320, 1, "#FF3D5A"); R(0, y + 7, 320, 1, "#FF3D5A"); } }
+    },
+    drawTop(W, g, cam) {
+      const L = W.flags.L, b = show(W);
+      if (b && b.mem.beam && b.mem.beam.t <= 0) for (const y of b.mem.beam.ys) { R(0, y - 22, 320, 26, "rgba(255,246,224,.35)"); R(0, y - 14, 320, 9, "#FFF6E0"); R(0, y - 16, 320, 2, "#FF3DCB"); R(0, y - 5, 320, 2, "#35E6FF"); }
+      if (L && L.cfg.spot && (L.st === "show" || L.st === "beat")) {           // everything outside the light sinks into the dark
+        const x = Math.round(lightX(L)); g.fillStyle = "rgba(5,4,14,.6)"; g.beginPath(); g.rect(0, 0, 320, 180); g.moveTo(x - 14, 0); g.lineTo(x - 48, 146); g.lineTo(x - 48, 180); g.lineTo(x + 48, 180); g.lineTo(x + 48, 146); g.lineTo(x + 14, 0); g.closePath(); g.fill("evenodd");
+        g.fillStyle = "rgba(255,226,150,.10)"; g.beginPath(); g.moveTo(x - 14, 0); g.lineTo(x - 48, 146); g.lineTo(x - 48, 180); g.lineTo(x + 48, 180); g.lineTo(x + 48, 146); g.lineTo(x + 14, 0); g.fill();
+      }
+      if (L && (L.st === "cut" || L.st === "rush")) {                         // darkness, with a little light around the player
+        if (!veil) { veil = document.createElement("canvas"); veil.width = 320; veil.height = 180; }
+        const v = veil.getContext("2d"), keep = E.g; v.globalAlpha = 1; v.globalCompositeOperation = "source-over"; v.clearRect(0, 0, 320, 180); v.fillStyle = "rgba(5,4,14,.96)"; v.fillRect(0, 0, 320, 180); v.globalCompositeOperation = "destination-out"; E.g = v;
+        for (const h of W.standing()) if (h === L.seek || !L.puppet) { const x = Math.round(h.x - cam), y = Math.round(h.y - h.z - 30); v.globalAlpha = 0.45; E.oval(x, y, 34, 46, "#000"); v.globalAlpha = 1; E.oval(x, y, 26, 39, "#000"); }
+        E.g = keep; g.drawImage(veil, 0, 0);
+        for (let i = 0; i < 5; i++) R((i * 97 + Math.floor(W.t * 30) * 41) % 300, 20 + (i * 53 + Math.floor(W.t * 24) * 29) % 140, 20 + (i * 13) % 40, 1, i % 2 ? "#35E6FF" : "#FF3DCB");
+      }
+      if (L && L.st === "rush") {
+        const art = window.ENEMIES["v2-copy" + L.who.id];
+        if (L.spots) for (const s of L.spots) {
+          const u = clamp(L.t / 0.78, 0, 1), x = Math.round(s.x - cam), y = Math.round(s.y); g.globalAlpha = Math.floor(W.t * 12) % 2 ? 0.6 : 0.35; E.oval(x, y, 25, 9, "#FF3D5A"); g.globalAlpha = 1; E.oval(x, y, Math.round(25 * u), Math.round(9 * u), "rgba(255,209,102,.55)");
+          for (const d of [-1, 1]) { g.globalAlpha = 0.35 + 0.5 * (1 - u); art.draw(g, "walk", Math.floor(W.t * 12), x + d * (34 + u * 70), y, -d); g.globalAlpha = 1; }
+          if (W.standing().some((h) => (h === L.seek || !L.puppet) && Math.abs(s.x - h.x) < 25 && Math.abs(s.y - h.y) < 13)) E.ctext("MOVE!", clamp(x, 16, 304), y - 82, E.GOLD);
+        } else if (L.lunge) for (const s of L.lunge.spots) for (const d of [-1, 1]) art.draw(g, "attack", 2, Math.round(s.x - cam) + d * 24, Math.round(s.y), -d);
+      }
+      if (L && L.st === "show") {
+        const u = clamp(L.t / L.cfg.patience, 0, 1), hot = L.t < 2.4, w = 90; R(114, 52, w + 2, 5, E.INK); R(115, 53, w * u, 3, hot && Math.floor(W.t * 10) % 2 ? "#FF3D5A" : hot ? "#FF9AA4" : "#35E6FF");   // how long they will wait
+        const n = L.size, c = copies(W).length; for (let i = 0; i < n; i++) { R(210 + i * 7, 51, 6, 7, E.INK); R(211 + i * 7, 52, 4, 5, i < n - c ? E.LIME : "#4A557C"); }
+        if (L.cfg.talk) {                                                     // everybody says something at once: stacked so nobody covers anybody
+          const put = [];
+          for (const q of L.figs.filter((q) => !q.e || !q.e.dead).sort((a, b) => a.x - b.x)) {
+            const tw = E.textW(q.line) + 6, x = Math.round(clamp(q.x - cam - tw / 2, 2, 318 - tw)), hit = (y) => put.some((p) => x < p.x + p.w + 2 && x + tw + 2 > p.x && Math.abs(p.y - y) < 12), want = clamp(Math.round(q.y - 82), 60, 92);
+            const y = [0, -12, 12, -24, 24].map((d) => want + d).find((y) => y >= 60 && !hit(y)) || want; put.push({ x, y, w: tw });
+            R(q.x - cam, y + 10, 1, Math.max(0, q.y - 69 - y - 10), "#EAF6FF"); R(x, y, tw, 11, "#EAF6FF"); R(x + 1, y + 1, tw - 2, 9, "#14142A"); E.text(q.line, x + 3, y + 3, "#FFF6E0");
+          }
+        }
+      }
+      if (b && b.mem.glitch > 0) for (let i = 0; i < 14; i++) { const y = (i * 37 + Math.floor(W.t * 60) * 11) % 160 + 10; g.drawImage(g.canvas, 0, y * E.SS, 320 * E.SS, 5 * E.SS, (i % 2 ? 1 : -1) * Math.round(b.mem.glitch * 14), y, 320, 5); R(0, y, 320, 1, i % 2 ? "#35E6FF" : "#FF3DCB"); }
+    },
+    bossBar(W) {
+      const b = show(W); if (!b) return true; R(78, 36, 164, 13, "rgba(5,7,13,.8)"); E.ctext(b.def.label, 160, 38, b.def.col); R(82, 45, 156, 2, "#1C2940"); R(82, 45, Math.max(0, 156 * b.hp / b.max), 2, b.hurt > 0 ? "#FFFFFF" : b.def.col); for (const t of TH) R(82 + 156 * t / HP, 44, 1, 4, "#EAF6FF"); return true;
+    },
   });
 })();
 
@@ -11052,12 +12686,15 @@ window.EKit || (window.EKit = (function () {
     if (anim === "die") return { dissolve: [0, 0.1, 0.35, 0.6, 0.85][f], flash: f === 0 };
     return { flash: anim === "hurt" && f === 0, shadow: air || dive ? 0 : 13 };
   });
+  /* a hole in the floor: painted under the actors by the stage, so the actor itself is empty */
+  window.ENEMIES["v2-webfarm-hole"] = { name: "Hole", anims: { idle: 1, die: 1 }, draw() {} };
 })();
 
 ;
 /* enemies/v2-webfarm-elephpant.js */
 /* Twin Trunk: a two-headed hosting-room elephant, one head at each end, patched with circuit boards and plasters.
    Original design (needs the EKit from enemies/).
+   Body and heads are baked apart, so a head can swell, shake and change ends.
    anim = "<body>_<left head>_<right head>": body stand|rear|run, head i(dle) in(hale) sp(it) hu(rt) dz(azed) dn (down). */
 (function () {
   const HIDE = ["#141438", "#27286A", "#3E429A", "#5C64BC", "#8088D4", "#AEB6EE"],
@@ -11072,7 +12709,8 @@ window.EKit || (window.EKit = (function () {
   };
   const plaster = (S, x, y, dx, dy) => { S.tube([[x - dx, y - dy, 2.2], [x + dx, y + dy, 2.2]], TAN); S.on(x, y, "#7A5A44"); S.on(x + 1, y + 1, "#7A5A44"); };
 
-  function head(S, s, st, f, bodyY) {                 // s = -1 left, +1 right
+  function head(S, s, id, st, f) {                 // s = -1 left end, +1 right end; id 0 = the hoarder, 1 = the one that lets go
+    const bodyY = 0;
     const down = st === "dn", ramp = down ? DEAD : HIDE;
     const P = {                                       // head centre, trunk points (outward x, y)
       i: [44, -60, [[56, -52], [66, -38], [64, -22 + (f % 2) * 2], [70 + (f % 2), -18]]],
@@ -11086,19 +12724,19 @@ window.EKit || (window.EKit = (function () {
     S.tube([[X(24), -54 + bodyY, 15], [X(hx - 4), hy + 2, 13]], ramp);        // neck
     S.ball(X(hx - 14), hy - 2, 12, down ? 12 : 19, down ? DEAD : BRICK, { rot: s * (down ? 0.9 : st === "in" ? -0.35 : 0.25) });   // far ear, a quilt square
     S.ball(X(hx), hy, 17, 17, ramp);
-    patch(S, [[X(hx - 12), hy - 8], [X(hx - 2), hy - 13], [X(hx + 1), hy - 4], [X(hx - 9), hy - 1]], down ? DEAD : s < 0 ? PCB : STEEL);
+    patch(S, [[X(hx - 12), hy - 8], [X(hx - 2), hy - 13], [X(hx + 1), hy - 4], [X(hx - 9), hy - 1]], down ? DEAD : !id ? PCB : STEEL);
     if (st === "in") S.ball(X(hx + 4), hy + 7, 9, 8, ramp);
     const tr = [[X(hx + 9), hy + 4, 8]].concat(P[2].map((p, i) => [X(p[0]), p[1] + bodyY, 6.5 - i * 0.8]));
     S.tube(tr, ramp);
     for (let i = 1; i < 4; i++) S.line(tr[i][0] - 3, tr[i][1] - 2, tr[i][0] + 3, tr[i][1] + 2, "#1C1E50", true);
     const tip = tr[tr.length - 1];
     S.disc(tip[0], tip[1], st === "in" ? 6 : 3, st === "in" ? 7 : 3, "#1C0A08");
-    if (st === "in") { S.disc(tip[0], tip[1], 3, 4, s < 0 ? "#FF8A2A" : "#35E6FF"); for (let k = 0; k < 9; k++) S.glow(tip[0] + s * (6 + ((k * 7 + f * 5) % 20)), tip[1] - 9 + (k * 5) % 19, s < 0 ? "#FFD166" : "#9AF4FF"); }
+    if (st === "in") { S.disc(tip[0], tip[1], 3, 4, !id ? "#FF8A2A" : "#35E6FF"); for (let k = 0; k < 9; k++) S.glow(tip[0] + s * (6 + ((k * 7 + f * 5) % 20)), tip[1] - 9 + (k * 5) % 19, !id ? "#FFD166" : "#9AF4FF"); }
     // semicolon tusk
     const tx = X(hx + 12), ty = hy + 11;
     S.ball(tx + s * 2, ty - 1, 2.6, 2.6, IVORY); S.tube([[tx + s * 2, ty + 5, 2.8], [tx + s * 5, ty + 10, 2], [tx + s * 10, ty + 11, 0.6]], IVORY);
     // eye
-    const ex = X(hx + 6), ey = hy - 4, glow = s < 0 ? "#FF8A2A" : "#35E6FF";
+    const ex = X(hx + 6), ey = hy - 4, glow = !id ? "#FF8A2A" : "#35E6FF";
     S.disc(ex, ey, 4, 4, "#14080A");
     if (st === "hu" || down || st === "dz") { S.line(ex - 2, ey - 2, ex + 2, ey + 2, "#FFF4EC"); S.line(ex + 2, ey - 2, ex - 2, ey + 2, "#FFF4EC"); }
     else { S.disc(ex + s, ey, 2.4, 2.6, st === "in" || st === "sp" ? glow : "#FFF4EC"); S.disc(ex + s * 2, ey + 1, 1, 1.4, "#14080A"); S.px(ex, ey - 1, "#FFFFFF"); }
@@ -11107,9 +12745,9 @@ window.EKit || (window.EKit = (function () {
     if (st === "dz") { S.tube([[X(hx + 4), hy + 14, 3], [X(hx + 8), hy + 21, 2.4]], ["#8A2A40", "#D04A68", "#FF8AA0"]); plaster(S, X(hx), hy - 13, 6, 0); S.halo(X(hx), hy - 13, 10, "#FFD166", 0.25); for (let k = 0; k < 3; k++) { const a = f * 1.57 + k * 2.09; S.spark(X(hx) + Math.cos(a) * 16, hy - 20 + Math.sin(a) * 5, "#FFD166"); } }
     else plaster(S, X(hx - 1), hy - 12, 4, s * 2);
     // near ear
-    S.poly([[X(hx - 8), hy - 8], [X(hx - 22), hy - 14], [X(hx - 24), hy + 4], [X(hx - 14), hy + 16], [X(hx - 5), hy + 6]], down ? DEAD : s < 0 ? LABEL : BRICK, { v: 0.6, g: 0.5 });
+    S.poly([[X(hx - 8), hy - 8], [X(hx - 22), hy - 14], [X(hx - 24), hy + 4], [X(hx - 14), hy + 16], [X(hx - 5), hy + 6]], down ? DEAD : !id ? LABEL : BRICK, { v: 0.6, g: 0.5 });
     for (let k = 0; k < 5; k++) S.line(X(hx - 20), hy - 8 + k * 5, X(hx - 18), hy - 6 + k * 5, "#FFF4EC", true);
-    if (s < 0) {                                    // left head wears a memory stick: it hoards until it runs out
+    if (!id) {                                    // left head wears a memory stick: it hoards until it runs out
       S.poly([[X(hx - 13), hy - 14], [X(hx + 11), hy - 17], [X(hx + 10), hy - 27], [X(hx - 14), hy - 24]], down ? DEAD : PCB, { v: 0.7 });
       for (let k = 0; k < 4; k++) S.rect(X(hx - 9 + k * 5) - 1, hy - 23 - (k >> 1), 3, 4, "#06080C");
       for (let k = 0; k < 11; k++) S.px(X(hx - 12 + k * 2), hy - 15 - (k >> 2), "#FFD166");
@@ -11129,8 +12767,9 @@ window.EKit || (window.EKit = (function () {
     }
   }
 
-  function draw(S, body, l, r, f) {
-    const y = body === "rear" ? -14 : body === "run" ? [0, -3, 0, -3][f] : [0, -1, -2, -1][f];
+  const lift = (body, f) => (body === "rear" ? -14 : body === "run" ? [0, -3, 0, -3][f % 4] : [0, -1, -2, -1][f % 4]);
+  function trunk(S, body, f) {
+    const y = lift(body, f);
     legs(S, body, f, y, true);
     S.ball(0, -52 + y, 38, 30, HIDE);
     patch(S, [[-27, -68 + y], [-8, -78 + y], [-3, -60 + y], [-22, -52 + y]], LABEL);
@@ -11142,19 +12781,28 @@ window.EKit || (window.EKit = (function () {
     S.text("PHP", -20, -69 + y, "#14102A"); S.text(";;", 7, -71 + y, "#C6FF3D");
     for (let k = 0; k < 3; k++) if ((f + k) % 3) S.glow(10 + k * 4, -63 + y, ["#C6FF3D", "#35E6FF", "#FF4A55"][k]);
     for (let i = 0; i < 9; i++) S.rect(-20 + i * 5, -83 + y + Math.abs(i - 4), 2, 4, "#8A97DE");       // heatsink fins
-    head(S, -1, l, f, y); head(S, 1, r, f, y);
     legs(S, body, f, y, false);
   }
-
-  const anims = { idle: 4, die: 8 };
-  for (const b of ["stand", "rear", "run"]) for (const l of ["i", "in", "sp", "hu", "dz", "dn"]) for (const r of ["i", "in", "sp", "hu", "dz", "dn"]) anims[b + "_" + l + "_" + r] = 4;
-  EKit.define("v2-webfarm-elephpant", { cve: "CVE-2026-109618", name: "Twin Trunk", anims, rim: "#FF9A5E", bits: ["#8088D4", "#2CB86A", "#FFD860", "#E85AC0"], shadow: 58 }, (S, anim, f) => {
-    if (anim === "idle") { draw(S, "stand", "i", "i", f); return; }
-    if (anim === "die") { draw(S, "stand", "dn", "dn", 0); return { dissolve: [0, 0, 0.12, 0.25, 0.4, 0.55, 0.72, 0.9][f], flash: f === 0 }; }
-    const [b, l, r] = anim.split("_"); draw(S, b, l, r, f);
+  const FADE = [0, 0, 0.12, 0.25, 0.4, 0.55, 0.72, 0.9], bits = ["#8088D4", "#2CB86A", "#FFD860", "#E85AC0"];
+  EKit.define("v2-webfarm-trunk", { anims: { stand: 4, rear: 4, run: 4, die: 8 }, rim: "#FF9A5E", bits, shadow: 58 }, (S, anim, f) => {
+    trunk(S, anim === "die" ? "stand" : anim, anim === "die" ? 0 : f); if (anim === "die") return { dissolve: FADE[f], flash: f === 0 };
   });
-  const art = window.ENEMIES["v2-webfarm-elephpant"], d = art.draw;
-  art.draw = (g, anim, frame, x, y) => d(g, anim, frame, x, y, 1);        // never mirrored: a head at each end
+  const heads = {}; for (const e of ["L", "R"]) for (const id of [0, 1]) { for (const st of ["i", "in", "sp", "hu", "dz", "dn"]) heads[e + id + "_" + st] = 4; heads[e + id + "_die"] = 8; }
+  EKit.define("v2-webfarm-head", { anims: heads, rim: "#FF9A5E", bits, shadow: 0 }, (S, anim, f) => {
+    const st = anim.slice(3), die = st === "die"; head(S, anim[0] === "L" ? -1 : 1, +anim[1], die ? "dn" : st, die ? 0 : f); return die ? { shadow: 0, dissolve: FADE[f], flash: f === 0 } : { shadow: 0 };
+  });
+  /* anim = "<body>_<left head>_<right head>". look: which head stands left, and how swollen each end is (0 to 1) */
+  const art = window.ENEMIES["v2-webfarm-elephpant"] = { cve: "CVE-2026-109618", name: "Twin Trunk", anims: { idle: 4, die: 8 }, look: null,
+    draw(g, anim, frame, x, y) {
+      const die = anim === "die", n = die ? 8 : 4, [b, l, r] = die ? ["die", "die", "die"] : anim === "idle" ? ["stand", "i", "i"] : anim.split("_"), k = art.look || { flip: 0, big: [0, 0] }, f = ((frame % n) + n) % n;
+      window.ENEMIES["v2-webfarm-trunk"].draw(g, b, f, x, y, 1);
+      for (const s of [0, 1]) {
+        const id = k.flip ? 1 - s : s, big = k.big[s] || 0, z = 1 + big * 0.5, dir = s ? 1 : -1, jig = big > 0.45 && !die ? Math.round(Math.sin(performance.now() / 22 + s) * big * 2.6) : 0;
+        g.save(); g.translate(Math.round(x) + dir * 26 + jig, Math.round(y) - 54 + (die ? 0 : lift(b, f))); g.scale(z, z); g.imageSmoothingEnabled = false;
+        window.ENEMIES["v2-webfarm-head"].draw(g, (s ? "R" : "L") + id + "_" + (s ? r : l), f, -dir * 26, 54, 1); g.restore();
+      }
+    } };
+  for (const b of ["stand", "rear", "run"]) for (const l of ["i", "in", "sp", "hu", "dz", "dn"]) for (const r of ["i", "in", "sp", "hu", "dz", "dn"]) art.anims[b + "_" + l + "_" + r] = 4;
 })();
 
 ;
@@ -11163,8 +12811,8 @@ window.EKit || (window.EKit = (function () {
    All art in code, deterministic. */
 (function () {
   const VW = 320, WW = 1700, FLOOR = [130, 174];
-  const GAPS = [{ x: 700, w: 44 }, { x: 1060, w: 40 }];
-  const PLATFORMS = [{ x: 250, y: 108, w: 40 }, { x: 262, y: 94, w: 24 }, { x: 560, y: 102, w: 64 }, { x: 905, y: 108, w: 40 }, { x: 1200, y: 100, w: 64 }];
+  const GAPS = [{ x: 700, w: 44 }, { x: 1236, w: 40 }];
+  const PLATFORMS = [{ x: 250, y: 108, w: 40 }, { x: 262, y: 94, w: 24 }, { x: 560, y: 102, w: 64 }, { x: 905, y: 108, w: 40 }, { x: 1112, y: 108, w: 44 }];
   const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
   const layer = (w, paint) => { const c = document.createElement("canvas"); c.width = w; c.height = 180; const old = E.g; E.g = c.getContext("2d"); paint(w); E.g = old; return c; };
@@ -11276,12 +12924,22 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* stages/v2-webfarm.js */
-/* Level "Web Host": PHP2Shell. Gameplay only; art in levels/v2-webfarm.js and enemies/v2-webfarm-*.js.
-   Level mechanic: a runaway server cart rolls down a lane. Jump it or change lane; it flattens pests too. */
+/* Level "Web Host": PHP2Shell, a pair of flaws where fixing one is not enough. Art in levels/ and enemies/v2-webfarm-*.js.
+   Level mechanic: web shells pour from two holes in the server floor. Punch one shut and it reopens after about 10 s,
+   unless the other is shut too. Clear a path, then commit: run between them, or wait until the partner is ready.
+   Boss: Twin Trunk, two heads on one memory. Hitting one swells the other; keep them level, bring both down together. */
 (function () {
   const { clamp } = E;
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
   const INK = "#05070D", PARTS = ["#C9D4FF", "#8A97DE", "#44527C", "#35E6FF"];
+  const helper = (h) => E.hosts.helper(h), pair = (W) => W.hosts.every((h) => !h.cpu), auto = (W) => W.hosts.every((h) => h.cpu);
+  const NAMES = ["RUI", "JOÃO"];
+  const sgn = (v) => (v < 0 ? -1 : 1);
+  /* one hint at a time, and never the same one twice in a row */
+  function coach(W, text, every = 8, col = E.GOLD) {
+    const c = W.flags.coach; if (!c || auto(W) || W.hint || W.t - (c[text] == null ? -99 : c[text]) < every) return;
+    c[text] = W.t; W.say(text, 0, 0, col, 2.6);
+  }
 
   /* ---------- server room props (registered here, art in code) ---------- */
   Object.assign(window.PROPS, {
@@ -11297,11 +12955,119 @@ window.EKit || (window.EKit = (function () {
   window.PROPS["v2-rail"] = { name: "RACK RAIL", weapon: true, hp: 1, hw: 12, tall: 10, mat: "metal", dmg: 3, reach: 54, uses: 7, bits: ["#8A97DE", "#C9D4FF"], inHand: rail,
     draw: (x, f) => { E.oval(x, f - 1, 16, 2, "rgba(3,4,10,.6)"); rail(x - 12, f - 5, 1, 0); if (Math.floor(E.world.t * 3) % 2) R(x + 6, f - 13, 3, 1, "#FFF6B0"); } };
 
+
+  /* ---------- the holes ---------- */
+  const NEED = [4, 5, 5, 5], HOLD = [8.5, 9.5, 10, 10.5], HOLD2 = [5, 5.5, 6, 6];        // hits to shut one; seconds it stays shut (HOLD2: two people)
+  const CAP = [2, 2, 2, 3], EVERY = [6.5, 7.5, 7.5, 7.5], LATE = [3, 3.5, 4, 4], WINDOW = 5, LOADED = 0.78;   // shells alive; seconds between shells; seconds the partner needs to get ready
+  const by = (list, W) => list[Math.min(W.sIdx, 3)];
+  const alone = (W) => W.standing().length < 2;                                // the partner is down: a little more time, fewer shells
+  const most = (W) => by(CAP, W) + (pair(W) && W.sIdx ? 1 : 0) - (alone(W) && W.sIdx ? 1 : 0), need = (W) => by(NEED, W) + (pair(W) && W.sIdx ? 2 : 0);
+  const holes = (W) => W.foes.filter((e) => e.def.hole && !e.dead), real = (W) => holes(W).filter((e) => !e.def.decoy);
+  const isShut = (e) => e.mem.state === "shut", isOpen = (e) => e.mem.state === "open";
+  const shells = (W) => W.foes.filter((e) => e.type === "v2-webshell" && !e.dead);
+  const fresh = (W) => Object.assign(W.flags, { coach: {}, lids: [], mate: { at: null, r: 0, win: 0 }, guards: 0, tries: 0 });
+
+  function dig(e) { e.mem = { x: e.x, y: e.y, state: "open", push: 0, pushT: 0, left: 0, hold: 1, spit: E.world.sIdx ? 3 + Math.random() * 1.6 : 1.2 + Math.random() * 1.6, hot: 0, t: 0, x0: e.x, dir: 1, big: 0 }; e.entered = true; }
+  const built = (e, W) => clamp(1 - e.mem.spit / by(EVERY, W), 0, 1);           // pressure under an open hole, 0 to 1
+  function pour(e, W, n = 1, extra = 0) {
+    for (let i = 0; i < n && shells(W).length < most(W) + extra; i++) {
+      const t = E.foes.target(e), side = t && t.x < e.x ? -1 : 1;                                // on the side you come from
+      const s = E.foes.spawn("v2-webshell", { x: clamp(e.x + side * (6 + i * 26), W.camX + 20, W.camX + 300), y: clamp(e.y + 1, W.floor[0], W.floor[1]), minion: true });
+      s.entered = true; s.mem = { mode: "peek", left: 0.25 };
+    }
+  }
+  /* a hole blowing open: whoever stands on it is thrown off */
+  function blow(e, W, dmg) {
+    E.sfx("explode"); W.impact(0.03, 3); W.burst(e.x, e.y - 8, 34, ["#C6FF3D", "#8A94C0", "#FFFFFF"]);
+    for (const h of W.standing()) if (Math.abs(h.x - e.x) < 32 && Math.abs(h.y - e.y) < 14 && h.z < 16) { const d = h.x < e.x ? -1 : 1; E.hosts.damage(h, dmg, d); h.x = clamp(h.x + d * 16, W.camX + 12, W.camX + 308); }
+  }
+  function reopen(e, W) { const m = e.mem; m.state = "open"; m.push = 0; m.hot = 1.3; m.spit = by(EVERY, W); e.hidden = false; W.flags.tries++; W.stats.reopened = (W.stats.reopened || 0) + 1; blow(e, W, 6); pour(e, W, 1); }
+
+  function hole(e, W, dt) {
+    const m = e.mem; m.t += dt; e.cool = 1; m.hot = Math.max(0, m.hot - dt); if (!m.hot) m.jam = 0;
+    if (e.def.crawl && isOpen(e)) { m.x += m.dir * 13 * dt; if (Math.abs(m.x - m.x0) > 30) m.dir = sgn(m.x0 - m.x); }
+    if (m.to) { const d = m.to - m.x; m.x += clamp(d, -110 * dt, 110 * dt); if (Math.abs(d) < 1) { m.x = m.x0 = m.to; m.to = null; } }
+    e.x = m.x; e.y = m.y; e.face = -1; e.hurt = 0; e.stun = 0;
+    if (isShut(e)) {
+      e.hidden = true; const guard = W.foes.find((q) => q.mem.pry === e && q.mem.mode === "pry" && !q.dead);
+      m.pried = !!guard; const was = m.left; m.left -= dt * (guard ? 2.4 : 1);
+      if (Math.ceil(was) !== Math.ceil(m.left) && m.left < 3) E.sfx("warn");
+      if (m.left <= 0) reopen(e, W);
+      return;
+    }
+    e.hidden = !!m.to;
+    if (m.slam != null && (m.slam -= dt) <= 0) { m.slam = null; shut(e, W, null); return; }
+    if ((m.pushT -= dt) < 0 && m.push > 0) m.push = Math.max(0, m.push - 2.5 * dt);
+    if (e.def.decoy) return;                                   // the false one never spits
+    m.spit -= dt; m.big = clamp(1 - m.spit / 0.8, 0, 1); const room = shells(W).length < most(W);
+    if (m.spit <= 0) { if (room) { m.spit = by(EVERY, W); E.sfx("slam"); pour(e, W); } else m.spit = 0; }   // no room: it stays loaded
+  }
+  function shut(e, W, h) {
+    const m = e.mem, f = W.flags;
+    if (e.def.decoy) {                                         // it was never one of the two
+      E.sfx("boss"); W.say("FALSE HOLE!", e.x, e.y - 50, "#FF9AA4", 1.4); m.push = 0; m.hot = 1.6; blow(e, W, 8); pour(e, W, 2, 2);
+      for (const q of real(W)) if (isShut(q)) reopen(q, W);
+      const all = holes(W), at = all.map((q) => q.mem.to || q.mem.x0), k = 1 + ((Math.random() * (all.length - 1)) | 0);   // and they change places
+      all.forEach((q, i) => { q.mem.to = at[(i + k) % at.length]; q.mem.push = 0; }); coach(W, "THE FALSE HOLE NEVER SPITS SHELLS. WATCH FIRST", 6, E.WHITE); return;
+    }
+    f.first = true; m.state = "shut"; m.hold = m.left = pair(W) && W.standing().length > 1 ? by(HOLD2, W) : by(HOLD, W) + (alone(W) ? 3 : 0); m.push = 0; m.slam = null; e.hidden = true;
+    E.sfx("slam"); E.sfx("metal"); W.impact(0.06, 3); W.burst(e.x, e.y - 4, 20, PARTS); W.stats.shut = (W.stats.shut || 0) + 1;
+    if (real(W).every(isShut)) return;
+    // what cannot come up here comes up there: the open hole pours whatever it has built up
+    for (const q of real(W)) if (isOpen(q) && q.mem.slam == null) { const p = built(q, W), n = p < 0.45 ? 0 : p < LOADED || alone(W) || !W.sIdx ? 1 : 2; if (n) { q.mem.spit = by(EVERY, W); E.sfx("slam"); pour(q, W, n, n); if (W.sIdx) coach(W, "SHUT ONE WHEN THE OTHER IS EMPTY, OR IT POURS OUT", 12, E.WHITE); } }
+    W.say("SHUT!", e.x, e.y - 56, E.LIME, 0.9);
+    if (h && f.mate.at) {                                      // the partner answers only if he was ready
+      if (f.mate.r >= 1) f.mate.at.mem.slam = 0.45; else if (f.mate.r > 0.25) W.say("NOT READY!", f.mate.at.x, f.mate.at.y - 66, E.PINK, 1.2);
+      f.mate.r = 0;
+    }
+    if (h && W.sIdx < 2) coach(W, "IT REOPENS! RUN AND SHUT THE OTHER ONE TOO", 14);
+  }
+  function holeHit(e, h, move, dmg, W) {
+    const m = e.mem; if (helper(h) || move === "special" || isShut(e)) return false;
+    const early = () => { const q = W.flags.mate; q.r = Math.max(0, Math.min(q.r, 1) - 0.4); };   // punching a hole that cannot be shut yet throws the partner off
+    if (m.hot > 0) { early(); if (m.jam > 0) { m.hot = Math.max(m.hot, 1); coach(W, "TOO HOT. STOP PUNCHING UNTIL THE STEAM IS GONE", 8, E.WHITE); } E.sfx("miss"); return false; }
+    if (shells(W).some((q) => q.mem.mode !== "dig" && Math.abs(q.x - e.x) < 32 && Math.abs(q.y - e.y) < 14)) { E.sfx("miss"); coach(W, "A SHELL IS IN THE WAY. CLEAR IT FIRST", 15, E.WHITE); return false; }
+    if (m.last === h && W.t - m.lastT < 0.12) return false;
+    if (W.sIdx && !e.def.decoy && built(e, W) >= LOADED) {      // loaded, about to spit: it goes off in your face, costs the other lid 3 s, and stays too hot to touch
+      m.last = h; m.lastT = W.t; m.push = 0;
+      if (!W.flags.told) { W.flags.told = true; e.mem.pushT = 0; E.sfx("warn"); W.say("CAREFUL!", e.x, e.y - 50, "#FF9AA4", 1.1); W.say("3 RED LIGHTS: ABOUT TO BLOW. WAIT, THEN PUNCH", 0, 0, E.WHITE, 3); return false; }   // the first one is only a warning
+      early(); m.hot = m.jam = 2.2; m.spit = by(EVERY, W); blow(e, W, 11); pour(e, W, 1, 1); W.stats.blown = (W.stats.blown || 0) + 1;
+      W.say("BLOWBACK!", e.x, e.y - 50, "#FF9AA4", 1.1); for (const q of real(W)) if (isShut(q)) q.mem.left -= 3;
+      coach(W, "3 RED LIGHTS: ABOUT TO BLOW. WAIT, THEN PUNCH", 7, E.WHITE); return false;
+    }
+    m.last = h; m.lastT = W.t; m.push += Math.min(2, Math.max(1, Math.round(dmg))); m.pushT = 1.5;
+    E.sfx("block"); W.burst(e.x, e.y - 6, 7, ["#C9D4FF", "#8A97DE", "#FFF6B0"]); W.impact(0.03, 1);
+    if (m.push >= need(W)) shut(e, W, h);
+    return false;
+  }
+  function seal(W) {
+    const list = real(W); if (!list.length || !list.every(isShut)) return;
+    E.sfx("ready"); E.sfx("explode"); W.impact(0.12, 5); W.stats.sealed = (W.stats.sealed || 0) + 1;
+    for (const e of list) { W.flags.lids.push({ x: e.x, y: e.y }); W.burst(e.x, e.y - 10, 40, [E.LIME, E.GOLD, "#FFFFFF"]); }
+    const mid = list.reduce((n, e) => n + e.x, 0) / list.length; W.say("BOTH SHUT!", mid, 84, E.LIME, 1.6);
+    for (const e of [...W.foes]) if (!e.dead) E.foes.kill(e);
+    let x = mid; while (W.gapAt(x)) x += 8;
+    if (W.wIdx) W.pickups.push({ type: W.sIdx === 3 ? "health" : "coffee", x, y: 152, z: 0, taken: false }); W.flags.guards = 0;
+  }
+
+  /* the partner beside a person: walks to the other hole when you stand at one, gets ready late, and answers your shut with his.
+     He never shuts one on his own. */
+  function mate(W, dt) {
+    const f = W.flags, j = W.hosts.find(helper), m = f.mate; if (!j || !W.locked) { m.at = null; m.r = 0; return; }
+    const p = W.hosts[1 - j.i], open = real(W).filter((e) => isOpen(e) && e.mem.slam == null);
+    const yours = !p.down && open.find((e) => Math.abs(e.x - p.x) < 52 && Math.abs(e.y - p.y) < 20), at = yours ? open.find((e) => e !== yours) || null : null;
+    if (at !== m.at && at) { m.at = at; m.r = 0; } else if (!at) { m.r -= dt * 0.8; if (m.r <= 0) { m.at = null; m.r = 0; } return; }
+    if (m.r < 1 && yours.mem.push >= 2 && W.sIdx < 3) { return; }      // punching away before he is ready only holds him up
+    if (j.down || j.hurt > 0) return;                         // a hit pauses him, it does not start him over
+    if (m.r >= 1) { if ((m.win -= dt) <= 0) m.r = 0.3; return; }
+    if (Math.abs(j.x - at.x) < 40 && Math.abs(j.y - at.y) < 12) { m.r += dt / by(LATE, W); if (m.r >= 1) { m.r = 1; m.win = WINDOW; E.sfx("ready"); coach(W, NAMES[j.i] + " IS READY. SHUT YOURS NOW", 9, E.PINK); } }
+  }
+
   /* ---------- pests ---------- */
   function shell(e, W, dt) {
     const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
     if (m.mode == null) { m.mode = "dig"; m.left = 1.6; }
-    m.left -= dt;
+    m.left -= dt; if (e.x < W.camX + 14 || e.x > W.camX + 306) { e.moving = true; e.x += (e.x < W.camX + 160 ? 60 : -60) * dt; }
     if (m.mode === "dig") {                                   // tunnelling: cannot be hit
       e.hidden = true; e.anim = "dig"; e.animFrame = Math.floor(e.clock * 8) % 4;
       const tx = clamp(t.x - t.face * 30, W.camX + 24, W.camX + 296);
@@ -11309,11 +13075,11 @@ window.EKit || (window.EKit = (function () {
       if ((m.left <= 0 && !W.gapAt(e.x)) || (Math.abs(e.x - tx) < 5 && Math.abs(e.y - t.y) < 5 && m.left < 0.8 && !W.gapAt(e.x))) { m.mode = "peek"; m.left = 0.7; E.sfx("warn"); e.threat = { x0: e.x - 24, x1: e.x + 24, y: e.y, d: 10, t: 0.7 }; }
     } else if (m.mode === "peek") {
       e.hidden = true; e.anim = "peek"; e.animFrame = Math.floor(e.clock * 14) % 4; if (e.threat) e.threat.t = m.left;
-      if (m.left <= 0) { m.mode = "up"; m.left = 3.2; e.hidden = false; e.threat = null; e.anim = null; e.cool = 0.9; e.face = t.x < e.x ? -1 : 1; E.sfx("slam"); W.burst(e.x, e.y - 4, 18, ["#59628A", "#8A94C0", "#C6FF3D"]); for (const h of W.standing()) if (Math.abs(h.x - e.x) < 20 && Math.abs(h.y - e.y) < 10 && h.z < 14) E.hosts.damage(h, 8, h.x < e.x ? -1 : 1); }
+      if (m.left <= 0) { m.mode = "up"; m.left = 3.4; e.hidden = false; e.threat = null; e.anim = null; e.cool = 0.9; e.face = t.x < e.x ? -1 : 1; E.sfx("slam"); W.burst(e.x, e.y - 4, 18, ["#59628A", "#8A94C0", "#C6FF3D"]); for (const h of W.standing()) if (Math.abs(h.x - e.x) < 20 && Math.abs(h.y - e.y) < 10 && h.z < 14) E.hosts.damage(h, W.sIdx ? 7 : 4, h.x < e.x ? -1 : 1); }
     } else {
       e.hidden = false; e.anim = null; e.face = t.x < e.x ? -1 : 1;
-      if (Math.abs(t.x - e.x) < 34 && Math.abs(t.y - e.y) < 10) { if (e.cool <= 0) F.windup(e, 0.55, () => { e.cool = 1.6; E.sfx("punch"); F.strike(e, 36, 8); }, F.ahead(e, 36)); }
-      else F.move(e, t.x - e.face * 24, t.y, 24, dt);
+      if (Math.abs(t.x - e.x) < 34 && Math.abs(t.y - e.y) < 10) { if (e.cool <= 0) F.windup(e, 0.6, () => { e.cool = 1.6; E.sfx("punch"); F.strike(e, 36, W.sIdx ? 7 : 4); }, F.ahead(e, 36)); }
+      else F.move(e, t.x - e.face * 24, t.y, 26, dt);
       if (m.left <= 0 && !e.wind) { m.mode = "dig"; m.left = 1.8; }
     }
   }
@@ -11321,148 +13087,263 @@ window.EKit || (window.EKit = (function () {
     const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
     if (m.mode == null) { m.mode = "fly"; m.left = 1.4; e.z = 34; }
     m.left -= dt;
-    if (m.mode === "fly") {
-      e.need = "jumpkick"; e.anim = null; e.face = t.x < e.x ? -1 : 1; e.z += (34 + Math.sin(e.clock * 4) * 3 - e.z) * Math.min(1, dt * 4);
+    if (e.def.guard && m.mode !== "dive" && m.mode !== "peck") {     // guards: a shut lid comes first
+      const lid = real(W).filter((q) => isShut(q) && !W.foes.some((o) => o !== e && !o.dead && o.mem.pry === q)).sort((a, b) => Math.abs(a.x - e.x) - Math.abs(b.x - e.x))[0];
+      if (!lid) { if (m.pry) { m.pry = null; m.mode = "fly"; m.left = 1.2; } }
+      else if (!(m.off > 0)) {
+        if (m.pry !== lid) { m.pry = lid; m.mode = "go"; e.wind = null; e.threat = null; }
+        const x = lid.x + (e.x < lid.x ? -4 : 4), near = Math.abs(e.x - x) < 5 && Math.abs(e.y - lid.y) < 5;
+        if (m.mode === "go") { e.need = "jumpkick"; e.anim = null; e.face = sgn(lid.x - e.x); F.move(e, x, lid.y + 1, 72, dt); e.moving = true; if (near) { m.mode = "pry"; E.sfx("crack"); W.say("PRYING!", lid.x, lid.y - 44, "#FF9AA4", 1); coach(W, "A GUARD IS PRYING IT OPEN. HIT THE GUARD", 9); } }
+        else if (m.mode === "pry") { e.need = null; e.z = Math.max(0, e.z - 90 * dt); e.anim = "peck"; e.animFrame = Math.floor(e.clock * 10) % 4; }
+        return;
+      }
+    }
+    m.off = Math.max(0, (m.off || 0) - dt);
+    if (m.mode === "fly" || m.mode === "go" || m.mode === "pry") {
+      m.mode = "fly"; e.need = "jumpkick"; e.anim = null; e.face = t.x < e.x ? -1 : 1; e.z += (34 + Math.sin(e.clock * 4) * 3 - e.z) * Math.min(1, dt * 4);
       F.move(e, clamp(t.x - e.face * 76, W.camX + 24, W.camX + 296), t.y, 44, dt);
       if (m.left <= 0 && e.x > W.camX + 16 && e.x < W.camX + 304 && Math.abs(t.y - e.y) < 8) F.windup(e, 0.65, () => { m.mode = "dive"; m.left = 0.75; E.sfx("dash"); }, F.ahead(e, 130));
     } else if (m.mode === "dive") {
       e.anim = "dive"; e.z = Math.max(8, e.z - 90 * dt); e.x += e.face * 150 * dt;
-      for (const h of W.standing()) if (Math.abs(h.x - e.x) < 14 && Math.abs(h.y - e.y) < 10 && h.z < 24) E.hosts.damage(h, 8, e.face);
+      for (const h of W.standing()) if (Math.abs(h.x - e.x) < 14 && Math.abs(h.y - e.y) < 10 && h.z < 24) E.hosts.damage(h, 7, e.face);
       if (m.left <= 0) { m.mode = "peck"; m.left = 2.4; }
-    } else {                                                  // landed to peck: the opening
+    } else {                                                  // landed to paint: the opening
       e.need = null; e.z = Math.max(0, e.z - 60 * dt); e.anim = "peck"; e.animFrame = Math.floor(e.clock * 6) % 4;
       if (m.left <= 0) { m.mode = "fly"; m.left = 1.8; }
     }
   }
-  const defacerHit = (e) => { if (e.mem.mode === "dive") { e.mem.mode = "peck"; e.mem.left = 1.5; } };
+  const defacerHit = (e) => { const m = e.mem; if (m.mode === "dive") { m.mode = "peck"; m.left = 1.5; } else if (m.mode === "pry" || m.mode === "go") { m.mode = "peck"; m.left = 1.6; m.pry = null; m.off = 2.6; } };
 
   /* ---------- Twin Trunk ---------- */
-  const HEAD = 130, NAME = ["OOM", "FREED"], COL = ["#FF8A2A", "#35E6FF"];
-  const headX = (e, i) => e.x + (i ? 1 : -1) * 48;
-  const phase = (e) => (e.mem.heads.some((h) => h.down) || e.hp <= e.max * 0.35 ? 3 : e.hp <= e.max * 0.68 ? 2 : 1);
+  const TOP = 45, LINE = [30, 15, 0], LIMIT = [10, 8, 7];            // life of each head; where each phase stops; how far apart they may drift; seconds to drop the second
+  /* by difficulty. drift: how much further apart the heads may get; hit: a host's blows; cap: the most one blow takes; fall: seconds to drop
+     the second head; wipe: what a burst undoes (nothing, a little of the emptier head, or all of the lead and more); back: life of a head that gets up */
+  const RULES = { easy: { drift: 1.8, hit: 1.5, cap: 5, fall: 16, wipe: 0, back: 2 }, mid: { drift: 1.4, hit: 1.2, cap: 4, fall: 12, wipe: 2, back: 3 }, high: { drift: 1.1, hit: 1, cap: 3, fall: 8, wipe: 4, back: 5 }, apocalypse: { drift: 1, hit: 1, cap: 3, fall: 7, wipe: 9, back: 5 } };
+  const rule = () => RULES[E.diff.now.id];
+  const NAME = ["OOM", "FREED"], COL = ["#FF8A2A", "#35E6FF"], VOID = "#FF2050";
+  const headX = (e, s) => e.x + (s ? 1 : -1) * 56;
+  const idAt = (m, s) => (m.flip ? 1 - s : s), sideOf = (m, id) => (m.flip ? 1 - id : id);
+  const anyDown = (m) => m.down[0] > 0 || m.down[1] > 0;
+  const limit = (W, m) => LIMIT[m.p - 1] * rule().drift * (pair(W) ? 0.65 : 1);
+  /* -1: the left head is full, 1: the right one is. m.over = blows wasted on a head that is already empty for this phase */
+  const lean = (W, m) => { const l = idAt(m, 0), r = 1 - l; return anyDown(m) ? 0 : clamp((m.h[r] - m.h[l] + m.over * (m.overId === l ? 1 : -1)) / limit(W, m), -1, 1); };
+  const look = () => window.ENEMIES["v2-webfarm-elephpant"].look;
 
-  function setup(e) {
-    e.mem.heads = [{ hp: HEAD, down: false, hurt: 0 }, { hp: HEAD, down: false, hurt: 0 }];
-    Object.assign(e.mem, { mode: "walk", left: 1.6, n: 0, bales: [], side: 0, revive: 0, rain: 3, p: 1 });
-    e.anim = "stand_i_i"; e.animFrame = 0;
+  function setup(e) { e.anim = "stand_i_i"; e.animFrame = 0; e.mem = { mode: "walk", left: 1.6 }; window.ENEMIES["v2-webfarm-elephpant"].look = { flip: 0, big: [0, 0] }; }
+  function begin(e) {                                          // on the first step, when a checkpoint has set its life
+    const p = e.hp > 2 * LINE[0] ? 1 : e.hp > 2 * LINE[1] ? 2 : 3;
+    Object.assign(e.mem, { h: [e.hp / 2, e.hp / 2], down: [0, 0], hurt: [0, 0], p, over: 0, overId: 0, flip: 0, n: 0, bales: [], side: 0, rain: 3, under: [0, 0], waves: [] });
   }
   function go(e, mode, left) { e.mem.mode = mode; e.mem.left = left; e.threat = null; }
+  const sync = (e) => { e.hp = Math.max(0.01, e.mem.h[0] + e.mem.h[1]); };
 
   function start(e, W, t) {
-    const m = e.mem, p = phase(e), near = t.x < e.x ? 0 : 1, up = m.heads[near].down ? 1 - near : near;
-    m.n++; m.side = up;
-    if (p > 1 && m.n % 3 === 0) {                              // charge: paws, then barrels down the lane
-      m.dir = t.x < e.x ? -1 : 1; go(e, "paw", 0.9); E.sfx("warn");
-      e.threat = { x0: m.dir < 0 ? W.camX : e.x, x1: m.dir < 0 ? e.x : W.camX + 320, y: e.y, d: 15, t: 0.9 };
-      W.say("CHARGE! CHANGE LANE", e.x, 68, E.GOLD, 0.9);
-    } else if (m.n % 3 === 2 || m.heads[near].down) {
-      go(e, "rear", 1.0); E.sfx("warn"); e.threat = { x0: e.x - 150, x1: e.x + 150, y: e.y, d: 90, t: 1, jump: true };
-      W.say("STOMP! JUMP", e.x, 68, E.GOLD, 0.9);
+    const m = e.mem, s = t.x < e.x ? 0 : 1; m.n++; m.side = s;
+    if (m.p > 1 && m.n % 3 === 1) {                            // charge: out one side, turns round out there, comes back the other way about
+      m.dir = s ? 1 : -1; m.lane = e.y; go(e, "paw", 1); E.sfx("warn");
+      e.threat = { x0: W.camX, x1: W.camX + 320, y: e.y, d: 15, t: 1 }; W.say("CHARGE!", e.x, 74, E.GOLD, 0.9);
+    } else if (m.n % 3 === 2) {
+      go(e, "rear", 1); E.sfx("warn"); e.threat = { x0: e.x - 150, x1: e.x + 150, y: e.y, d: 90, t: 1, jump: true };
+      W.say("STOMP! JUMP", e.x, 74, E.GOLD, 0.9);
     } else {
-      go(e, up ? "aim" : "suck", up ? 0.9 : 1.6); E.sfx("warn");
-      W.say(up ? "USE AFTER FREE" : "OUT OF MEMORY", headX(e, up), e.y - 88, COL[up], 1.2);
-      e.threat = { x0: up ? e.x + 40 : e.x - 170, x1: up ? e.x + 170 : e.x - 40, y: e.y, d: 12, t: up ? 0.9 : 1.6 };
-      m.lane = e.y;
+      const id = idAt(m, s); go(e, id ? "aim" : "suck", id ? 0.95 : 1.4); E.sfx("warn"); m.lane = e.y;
+      e.threat = { x0: s ? e.x + 40 : e.x - 170, x1: s ? e.x + 170 : e.x - 40, y: e.y, d: 12, t: m.left };
     }
   }
-  const orb = (W, e, side, y, text) => W.shoot({ x: e.x + (side ? 1 : -1) * 74, y, h: 26, vx: (side ? 1 : -1) * 92, dmg: 9, kind: "bubble",
-    draw: (g, x, yy, p) => { const c = COL[side]; if (side) { g.globalAlpha = 0.55; E.oval(x - 8, yy, 5, 4, c); g.globalAlpha = 1; E.oval(x, yy, 7, 6, "#0A3040"); E.oval(x, yy, 5, 4, c); R(x - 3, yy - 2, 2, 2, INK); R(x + 1, yy - 2, 2, 2, INK); E.ctext("FREE", x, yy - 14, c); }
+  const orb = (W, e, side, y, id) => W.shoot({ x: e.x + (side ? 1 : -1) * 78, y, h: 26, vx: (side ? 1 : -1) * 92, dmg: 10, kind: "bubble",
+    draw: (g, x, yy, p) => { const c = COL[id]; if (id) { g.globalAlpha = 0.55; E.oval(x - 8, yy, 5, 4, c); g.globalAlpha = 1; E.oval(x, yy, 7, 6, "#0A3040"); E.oval(x, yy, 5, 4, c); R(x - 3, yy - 2, 2, 2, INK); R(x + 1, yy - 2, 2, 2, INK); E.ctext("FREE", x, yy - 14, c); }
       else { R(x - 8, yy - 7, 16, 14, INK); for (let j = 0; j < 3; j++) { const o = (j + Math.floor(p.clock * 12)) % 3; R(x - 7 + o, yy - 6 + j * 5, 13, 3, "#158048"); for (let i = 0; i < 4; i++) R(x - 6 + o + i * 3, yy - 6 + j * 5, 2, 1, "#06080C"); R(x - 6 + o, yy - 4 + j * 5, 11, 1, "#FFD166"); } E.ctext("OOM", x, yy - 15, c); } } });
 
+
+  const spit = (W, e, s, y) => { orb(W, e, s, y, idAt(e.mem, s)); E.sfx("packet"); };
+
+  /* a full head bursts: a wave across the whole room. On easy nothing is undone; harder settings give some life back */
+  function burst(e, W, id) { const m = e.mem; m.full = id; go(e, "burst", 1); E.sfx("boss"); W.shots = []; W.say("OUT OF MEMORY!", headX(e, sideOf(m, id)), 78, "#FF9AA4", 1); W.say("TOO FULL! JUMP THE WAVE, THEN HIT BOTH SIDES", 0, 0, "#FF9AA4", 2.6); W.stats.bursts = (W.stats.bursts || 0) + 1; }
+  function pop(e, W) {
+    const m = e.mem, x = headX(e, sideOf(m, m.full)), top = m.p === 1 ? TOP : LINE[m.p - 2], w = rule().wipe, o = 1 - m.full;
+    if (w > 5) m.h[0] = m.h[1] = Math.min(top, Math.max(m.h[0], m.h[1]) + 3); else m.h[o] = Math.min(m.h[m.full], m.h[o] + w);
+    m.over = 0; sync(e); m.waves.push({ x, t: 0, hit: new Set() }); E.sfx("explode"); W.impact(0.08, 6); W.burst(x, e.y - 56, 70, [COL[m.full], "#FFF6B0", VOID]); go(e, "walk", 1.5);
+  }
+
   function elephpant(e, W, dt) {
-    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
-    const lo = W.camX + 108, hi = W.camX + 212;
-    if (e.x > W.camX + 222) { if (!m.in) e.x -= 70 * dt; else e.x = W.camX + 222; } else { m.in = true; e.x = Math.max(e.x, W.camX + 90); }   // both heads stay on screen
+    const F = E.foes, m = e.mem; if (!m.h) begin(e);
+    const t = F.target(e); if (!t) return;
+    const lo = W.camX + 112, hi = W.camX + 176, away = m.mode === "out" || m.mode === "turn" || m.mode === "back";
+    if (!away) { if (!m.in && e.x > hi) { e.x -= 70 * dt; e.moving = true; } else m.in = true; if (m.in) e.x = clamp(e.x, lo - 20, hi + 20); }
     m.left -= dt; if (e.threat) e.threat.t = m.left;
-    for (const h of m.heads) h.hurt = Math.max(0, h.hurt - dt);
-    const p = phase(e);
-    if (p > m.p) { m.p = p; E.sfx("split"); W.say(p === 2 ? "PATCHES BURSTING" : "DROP THE OTHER HEAD!", e.x, 84, E.PINK, 1.6); W.burst(e.x, e.y - 50, 50, ["#FFD860", "#8088D4", "#E85AC0"]);
-      for (const side of ["L", "R"]) F.spawn(p === 2 ? "v2-defacer" : "v2-webshell", { side, minion: true, hp: 4 }); }
+    m.hurt = m.hurt.map((v) => Math.max(0, v - dt));
 
-    // a felled head reboots unless the other follows it
-    const d = m.heads.findIndex((h) => h.down);
-    if (d >= 0) { m.revive -= dt; if (m.revive <= 0) { const h = m.heads[d]; h.down = false; h.hp = HEAD * 0.3; e.hp += h.hp; E.sfx("revive"); W.say("HEAD REBOOTED!", headX(e, d), e.y - 80, COL[d], 1.6); } }
+    if (m.p < 3 && Math.max(m.h[0], m.h[1]) <= LINE[m.p - 1] + 1e-6 && !away) {   // both reached the line together
+      m.h = [LINE[m.p - 1], LINE[m.p - 1]]; sync(e);            // exactly on the checkpoint, no rounding left over
+      m.p++; m.over = 0; W.shots = []; E.sfx("split"); W.impact(0.1, 4); W.burst(e.x, e.y - 50, 50, ["#FFD860", "#8088D4", "#E85AC0"]); go(e, "change", 1.5); m.n = 0; m.told = false;
+      W.pickups.push({ type: "coffee", x: clamp(t.x + (t.x < e.x ? 20 : -20), W.camX + 50, W.camX + 240), y: clamp(t.y, 134, 168), z: 0, taken: false });
+      for (const side of ["L", "R"]) F.spawn(m.p === 2 ? "v2-defacer" : "v2-webshell", { side, minion: true, hp: 3 });
+    }
+    if (!m.told && m.in) { m.told = true; W.say(["HIT ONE HEAD AND THE OTHER SWELLS. KEEP THEM LEVEL", "LESS ROOM NOW, AND EACH CHARGE SWAPS THE HEADS", "WEAR BOTH DOWN, THEN DROP BOTH WITHIN " + rule().fall + " SECONDS"][m.p - 1], 0, 0, E.GOLD, 3.6); }
 
-    if (m.mode === "walk") {
-      F.move(e, clamp(t.x < e.x ? t.x + 100 : t.x - 100, lo, hi), t.y, p === 3 ? 34 : 24, dt);
-      if (m.left <= 0 && m.in) start(e, W, t);
-    } else if (m.mode === "suck") {                            // left head: vacuum, then spit what it swallowed
-      for (const h of W.standing()) if (h.x < headX(e, 0) && Math.abs(h.y - m.lane) < 16 && h.z < 30) h.x = Math.min(headX(e, 0) - 34, h.x + 34 * dt);
-      if (Math.random() < dt * 18) W.fx.push({ x: headX(e, 0) - 40 - Math.random() * 90, y: m.lane - 20 - Math.random() * 20, vx: 120, vy: 0, life: 0.4, col: PARTS[(Math.random() * 3) | 0] });
-      if (m.left <= 0) { orb(W, e, 0, m.lane); E.sfx("packet"); go(e, "spit", p === 3 ? 1.1 : 0.6); m.more = p === 3 ? 1 : 0; }
-    } else if (m.mode === "aim") {                             // right head: freed memory comes back, twice
-      if (m.left <= 0) { orb(W, e, 1, m.lane); E.sfx("packet"); go(e, "spit", 0.8); m.more = p === 1 ? 1 : 2; }
-    } else if (m.mode === "spit") {
-      if (m.left <= 0) { if (m.more > 0) { m.more--; orb(W, e, m.side, m.side ? t.y : m.lane); E.sfx("packet"); m.left = 0.6; } else go(e, "walk", p === 3 ? 1 : 1.7); }
-    } else if (m.mode === "rear") {
-      if (m.left <= 0) {
-        E.sfx("slam"); m.ring = 0; W.burst(e.x, e.y, 60, ["#59628A", "#C9D4FF", "#FFF6B0"]);
-        for (const h of W.standing()) if (Math.abs(h.x - e.x) < 150 && h.z < 10 && !h.plat) E.hosts.damage(h, 11, h.x < e.x ? -1 : 1);
-        go(e, "daze", p === 3 ? 2.4 : 3); W.say("DAZED: HIT THE HEADS X2", e.x, 68, E.LIME, 1.8);
-      }
-    } else if (m.mode === "daze") {
-      if (m.left <= 0) go(e, "walk", 1);
-    } else if (m.mode === "paw") {
-      if (m.left <= 0) { go(e, "charge", 1.2); E.sfx("dash"); m.hit = new Set(); }
-    } else if (m.mode === "charge") {
-      e.x = clamp(e.x + m.dir * 170 * dt, W.camX + 90, W.camX + 222); E.props.smash(e.x + m.dir * 40, e.y, 30, m.hit, m.dir);
-      if (Math.random() < dt * 30) W.fx.push({ x: e.x - m.dir * 40, y: e.y - 4, vx: -m.dir * 40, vy: -40, life: 0.4, col: "#8A94C0" });
-      for (const h of W.standing()) if (!m.hit.has(h) && Math.abs(h.x - e.x) < 66 && Math.abs(h.y - e.y) < 13 && h.z < 30) { m.hit.add(h); E.hosts.damage(h, 13, m.dir); }
-      if (m.left <= 0 || e.x === W.camX + 90 || e.x === W.camX + 222) { E.sfx("slam"); go(e, "daze", 2.2); W.say("TANGLED IN CABLES", e.x, 68, E.LIME, 1.4); }
+    const d = m.down.findIndex((v) => v > 0);
+    if (d >= 0) {
+      const was = m.down[d]; m.down[d] -= dt; if (Math.ceil(was) !== Math.ceil(m.down[d])) E.sfx("warn");
+      if (m.down[d] <= 0) { m.down[d] = 0; { const n = rule().back; m.h[d] = n; if (n >= 5) m.h[1 - d] = Math.max(n, m.h[1 - d]); } m.over = 0; sync(e); E.sfx("revive"); W.say("REBOOTED!", headX(e, sideOf(m, d)), e.y - 80, COL[d], 1.6); W.say("IT GOT UP. KNOCK IT DOWN AGAIN, THEN RUN TO THE OTHER", 0, 0, E.WHITE, 2.6); W.stats.reboots = (W.stats.reboots || 0) + 1; go(e, "walk", 1); }
+      else if (m.mode !== "limp" && !away) { go(e, "limp", 1.3); m.side = 1 - sideOf(m, d); }
     }
 
+    if (m.mode === "walk") {
+      F.move(e, clamp(t.x < e.x ? t.x + 88 : t.x - 88, lo, hi), clamp(t.y, 142, 166), m.p === 3 ? 30 : 22, dt);
+      if (m.left <= 0 && m.in) start(e, W, t);
+    } else if (m.mode === "suck") {                            // the hoarder: vacuum, then spit what it swallowed
+      const s = m.side ? 1 : -1, hx = headX(e, m.side);
+      for (const h of W.standing()) if ((h.x - hx) * s > 0 && Math.abs(h.y - m.lane) < 16 && h.z < 30) h.x -= s * Math.min(34 * dt, Math.max(0, Math.abs(h.x - hx) - 18));
+      if (Math.random() < dt * 18) W.fx.push({ x: hx + s * (40 + Math.random() * 90), y: m.lane - 20 - Math.random() * 20, vx: -s * 120, vy: 0, life: 0.4, col: PARTS[(Math.random() * 3) | 0] });
+      if (m.left <= 0) { spit(W, e, m.side, m.lane); go(e, "spit", 0.7); m.more = m.p === 3 ? 1 : 0; }
+    } else if (m.mode === "aim") {                             // the other one: freed memory comes back, twice
+      if (m.left <= 0) { spit(W, e, m.side, m.lane); go(e, "spit", 0.7); m.more = m.p === 1 ? 1 : 2; }
+    } else if (m.mode === "spit") {
+      if (m.left <= 0) { if (m.more > 0) { m.more--; spit(W, e, m.side, e.y); m.left = 0.7; } else go(e, "walk", [1.9, 1.5, 1.3][m.p - 1]); }
+    } else if (m.mode === "rear") {
+      if (m.left <= 0) {
+        E.sfx("slam"); W.impact(0.05, 5); m.ring = 0; W.burst(e.x, e.y, 60, ["#59628A", "#C9D4FF", "#FFF6B0"]);
+        for (const h of W.standing()) if (Math.abs(h.x - e.x) < 150 && h.z < 10 && !h.plat) E.hosts.damage(h, 12, h.x < e.x ? -1 : 1);
+        go(e, "daze", 2.4);
+      }
+    } else if (m.mode === "daze" || m.mode === "change") { if (m.left <= 0) go(e, "walk", 0.8); }
+    else if (m.mode === "burst") { if (m.left <= 0) pop(e, W); }
+    else if (m.mode === "limp") { if (m.left <= 0) { spit(W, e, m.side, e.y); m.left = 2.1; } }
+    else if (m.mode === "paw") { if (m.left <= 0) { const th = e.threat; go(e, "out", 9); e.threat = th; E.sfx("dash"); m.hit = new Set(); } }
+    else if (m.mode === "out" || m.mode === "back") {
+      const v = m.mode === "out" ? m.dir : -m.dir; e.entered = false; e.moving = true; e.x += v * 210 * dt; if (e.threat) e.threat.t = 0.3; E.props.smash(e.x + v * 40, e.y, 30, m.hit, v);
+      if (Math.random() < dt * 30) W.fx.push({ x: e.x - v * 40, y: e.y - 4, vx: -v * 40, vy: -40, life: 0.4, col: "#8A94C0" });
+      for (const h of W.standing()) if (!m.hit.has(h) && Math.abs(h.x - e.x) < 62 && Math.abs(h.y - e.y) < 13 && h.z < 30) { m.hit.add(h); E.hosts.damage(h, 16, v); }
+      if (m.mode === "out" && Math.abs(e.x - W.camX - 160) > 262) { go(e, "turn", 0.9); m.flip = m.flip ? 0 : 1; e.threat = { x0: W.camX, x1: W.camX + 320, y: e.y, d: 15, t: 0.9 }; E.sfx("warn"); }
+      else if (m.mode === "back" && (e.x - (W.camX + 144)) * v >= 0) { e.entered = true; E.sfx("slam"); go(e, "daze", 2.4); W.say("HEADS SWAPPED!", e.x, 74, E.LIME, 1.4); }
+    } else if (m.mode === "turn") { e.entered = false; e.moving = true; if (m.left <= 0) { const th = e.threat; go(e, "back", 9); e.threat = th; m.hit = new Set(); E.sfx("dash"); } }
+
+    // nobody may camp under the belly
+    W.hosts.forEach((h, i) => { const u = !h.down && !away && Math.abs(h.x - e.x) < 26 && Math.abs(h.y - e.y) < 14 && h.z <= 4; m.under[i] = u ? m.under[i] + dt : 0; if (m.under[i] > 1.2) { m.under[i] = 0; const v = h.x < e.x ? -1 : 1; E.sfx("kick"); E.hosts.damage(h, 8, v); h.x += v * 26; } });
+    // the burst wave: jump it
+    for (const w of m.waves) {
+      w.t += dt; const r = w.t * 170;
+      for (const h of W.standing()) {
+        const dx = Math.abs(h.x - w.x) - r;
+        if (h.cpu && dx > 0 && dx < 38 && !(w.said || (w.said = new Set())).has(h)) { w.said.add(h); if (Math.random() < 0.85) E.hosts.jump(h); }
+        if (!w.hit.has(h) && Math.abs(dx) < 7 && h.z < 11 && !h.plat) { w.hit.add(h); E.hosts.damage(h, 18, h.x < w.x ? -1 : 1); }
+      }
+    }
+    m.waves = m.waves.filter((w) => w.t < 1.9);
+
     // phase 3: drives fall from the overhead tray
-    if (p === 3 && (m.rain -= dt) <= 0) { m.rain = 2.4; m.bales.push({ x: clamp(t.x + (Math.random() - 0.5) * 60, W.camX + 24, W.camX + 296), y: t.y, t: 0 }); E.sfx("warn"); }
-    for (const b of m.bales) { b.t += dt; if (b.t >= 1.1 && !b.done) { b.done = true; E.sfx("slam"); W.burst(b.x, b.y - 4, 20, PARTS); for (const h of W.standing()) if (Math.abs(h.x - b.x) < 15 && Math.abs(h.y - b.y) < 9 && h.z < 20) E.hosts.damage(h, 8, h.x < b.x ? -1 : 1); } }
+    if (m.p === 3 && !anyDown(m) && m.mode !== "change" && (m.rain -= dt) <= 0) { m.rain = 4.5; m.bales.push({ x: clamp(t.x + (Math.random() - 0.5) * 50, W.camX + 24, W.camX + 296), y: t.y, t: 0 }); E.sfx("warn"); }
+    for (const b of m.bales) { b.t += dt; if (b.t >= 1.1 && !b.done) { b.done = true; E.sfx("slam"); W.burst(b.x, b.y - 4, 20, PARTS); for (const h of W.standing()) if (Math.abs(h.x - b.x) < 15 && Math.abs(h.y - b.y) < 9 && h.z < 20) E.hosts.damage(h, 13, h.x < b.x ? -1 : 1); } }
     m.bales = m.bales.filter((b) => !b.done);
     if (m.ring != null && (m.ring += dt) > 0.5) m.ring = null;
-    e.face = 1;
-    steer(e, W);
+    if (Math.abs(lean(W, m)) > 0.6 && m.mode !== "burst") coach(W, "NEARLY FULL! HIT THE SWOLLEN HEAD", 9);
+    e.face = 1; e.need = null; pose(e, W, dt);
   }
-  /* which animation the two ends show, and how the CPU partner should flank */
-  function steer(e, W) {
-    const m = e.mem, b = m.mode === "rear" ? "rear" : m.mode === "charge" || (m.mode === "walk" && e.moving) ? "run" : "stand";
-    const st = (i) => { const h = m.heads[i]; if (h.down) return "dn"; if (h.hurt > 0) return "hu"; if (m.mode === "daze") return "dz"; if (m.mode === "paw") return "in"; if (m.side === i) { if (m.mode === "suck" || m.mode === "aim") return "in"; if (m.mode === "spit") return "sp"; } return "i"; };
+  function pose(e, W, dt) {
+    const m = e.mem, run = m.mode === "out" || m.mode === "back" || (m.mode === "walk" && e.moving), b = m.mode === "rear" ? "rear" : run ? "run" : "stand", l = lean(W, m);
+    const st = (s) => { const id = idAt(m, s); if (m.down[id] > 0) return "dn"; if (m.hurt[id] > 0) return "hu"; if (m.mode === "daze" || m.mode === "change") return "dz"; if (m.mode === "paw" || (m.mode === "burst" && m.full === id)) return "in"; if (m.side === s) { if (m.mode === "suck" || m.mode === "aim" || (m.mode === "limp" && m.left < 0.7)) return "in"; if (m.mode === "spit") return "sp"; } return "i"; };
     e.anim = b + "_" + st(0) + "_" + st(1); e.animFrame = Math.floor(e.clock * (b === "run" ? 9 : 5)) % 4;
-    const down = m.heads.findIndex((h) => h.down);
-    if (down >= 0) { e.face = down === 0 ? -1 : 1; e.need = "behind"; } else e.need = null;   // art ignores face
+    const k = look(); k.flip = m.flip;
+    for (const s of [0, 1]) { const to = m.mode === "burst" && idAt(m, s) === m.full ? 1.25 + Math.sin(W.t * 40) * 0.12 : Math.max(0, s ? l : -l); k.big[s] += (to - k.big[s]) * Math.min(1, dt * 9); }
   }
-  function headHit(e, h, move, dmg, W, behind) {
-    const m = e.mem; if (!m.heads) return false;
-    const hurtHead = (i, n) => {
-      const hd = m.heads[i]; if (hd.down || n <= 0) return 0;
-      const open = m.mode === "daze" || m.mode === "spit" || (move === "throw" && m.mode !== "walk");     // plastered over unless it is open
-      if (!open) { n *= 0.3; if (m.said == null || W.t - m.said > 3) { m.said = W.t; W.say("PATCHED OVER: WAIT FOR AN OPENING", e.x, 68, E.WHITE, 1.2); } }
-      let v = Math.min(hd.hp, n); hd.hp -= v; hd.hurt = 0.18;
-      if (hd.hp <= 0) { hd.down = true; m.revive = 20; E.sfx("down"); W.say(NAME[i] + " HEAD DOWN!", headX(e, i), e.y - 76, COL[i], 1.8); W.burst(headX(e, i), e.y - 50, 40, [COL[i], "#FFF6B0"]); }
-      if (hd.down && m.heads[1 - i].down) v = e.hp;                                // no rounding crumbs
-      return v;
-    };
-    if (move === "special") return hurtHead(0, dmg / 3) + hurtHead(1, dmg / 3) || false;
-    let i = h.x < e.x ? 0 : 1;
-    if (m.heads[i].down) { E.sfx("block"); if (m.said == null || W.t - m.said > 2) { m.said = W.t; W.say("THAT ONE IS DOWN: OTHER END", e.x, 68, E.WHITE, 1); } return false; }
-    if (move === "throw" && m.side === i && (m.mode === "suck" || m.mode === "aim")) { go(e, "daze", 3.5); dmg += 3; E.sfx("crack"); W.say("IT CHOKED!", headX(e, i), e.y - 100, E.GOLD, 1.6); }
-    if (m.mode === "daze") dmg *= 2;
-    return hurtHead(i, dmg);
+
+  function headHit(e, h, move, dmg, W) {
+    const m = e.mem; if (!m.h || !m.in || m.mode === "burst" || m.mode === "change" || m.mode === "turn") return false;
+    const floor = LINE[m.p - 1], still = (text) => { E.sfx("block"); if (!h.cpu) coach(W, text, 4, E.WHITE); return false; };
+    if (move === "special") {                                  // a special shakes both alike: it helps, it never tips or finishes them
+      let sum = 0; for (const id of [0, 1]) if (!(m.down[id] > 0)) { const v = clamp(m.h[id] - Math.max(floor, m.p === 3 ? 2 : 0), 0, dmg / 2); m.h[id] -= v; m.hurt[id] = 0.2; sum += v; } return sum || false;
+    }
+    if (Math.abs(h.x - e.x) < 28) return still("THE HIDE IS TOO THICK. HIT A HEAD");
+    const id = idAt(m, h.x < e.x ? 0 : 1), o = 1 - id;
+    if (m.down[id] > 0) return still("THAT ONE IS DOWN. RUN TO THE OTHER END");
+    if (helper(h)) { dmg *= 0.6; if (anyDown(m) ? m.h[id] - dmg < 1 : m.h[id] <= m.h[o] + 0.5 || m.h[id] - dmg < floor + (m.p === 3 ? 3 : 0)) return false; }   // it wears a head down, the player finishes it
+    else dmg *= rule().hit;
+    dmg = Math.min(dmg, rule().cap) * (pair(W) ? 0.36 : 1);
+    const v = Math.min(dmg, m.h[id] - floor);
+    if (m.overId !== id) { m.over = 0; m.overId = id; }
+    m.over += dmg - v; m.h[id] -= v; m.hurt[id] = 0.18; W.stats.headhits = (W.stats.headhits || 0) + 1;
+    for (let k = 0; k < 3; k++) W.fx.push({ x: headX(e, sideOf(m, id)), y: e.y - 74 - k * 3, vx: (sideOf(m, o) ? 1 : -1) * (170 + k * 30), vy: -30, life: 0.55, col: COL[id] });   // what it loses flies to the other
+    if (m.p === 3 && m.h[id] <= 1e-6) {
+      if (anyDown(m)) return e.hp;                             // both: done
+      const x = headX(e, sideOf(m, id)); m.h[id] = 0; m.down[id] = rule().fall; m.over = 0; E.sfx("down"); W.impact(0.08, 4); W.say(NAME[id] + " DOWN!", x, e.y - 76, COL[id], 1.4); W.burst(x, e.y - 50, 40, [COL[id], "#FFF6B0"]); coach(W, "RUN! DROP THE OTHER HEAD TOO", 3, E.LIME); return v;
+    }
+    const tip = m.h[o] - m.h[id] + m.over; if (tip < limit(W, m) * 0.6) m.red = null; else if (m.red == null) m.red = W.t;   // a burst always has 0.7 s of warning first
+    if (!anyDown(m) && tip >= limit(W, m) && (pair(W) || W.t - m.red > 0.7)) burst(e, W, o);
+    else if (v <= 0 && !h.cpu) coach(W, "THIS HEAD IS DONE. GO ROUND AND HIT THE OTHER ONE", 3, E.LIME);
+    return v;
   }
   function under(e, g, x, y, W) {
-    const m = e.mem; if (!m.bales || e.dead) return;
-    if (m.mode === "paw" || m.mode === "charge") for (let i = 0; i < 5; i++) { const ax = x + m.dir * (90 + i * 18) - (m.mode === "charge" ? m.dir * 40 : 0); if (Math.floor(W.t * 8 - i) % 3) E.ctext(m.dir < 0 ? "<" : ">", ax, y - 4, "#FF3D5A", 2); }
-    if (m.mode === "suck" || m.mode === "aim") { const s = m.side ? 1 : -1; for (let i = 0; i < 90; i += 12) R(x + s * (70 + i), m.lane, 7, 1, COL[m.side]); }
+    const m = e.mem; if (!m.bales || e.dead) return; const b = Math.floor(W.t * 8);
+    if (m.mode === "paw" || m.mode === "turn" || m.mode === "out" || m.mode === "back") {   // the whole lane, and which way it comes
+      const v = m.mode === "turn" || m.mode === "back" ? -m.dir : m.dir; g.globalAlpha = 0.3; R(0, y - 13, 320, 26, "#FF3D5A"); g.globalAlpha = 1;
+      for (let i = 0; i < 11; i++) if ((b - i * v + 99) % 3) E.ctext(v < 0 ? "<" : ">", 10 + i * 30, y - 4, "#FFD166", 2);
+    }
+    if (m.mode === "suck" || m.mode === "aim") { const s = m.side ? 1 : -1, c = COL[idAt(m, m.side)]; g.globalAlpha = 0.3; R(s > 0 ? x + 60 : 0, m.lane - 9, s > 0 ? 330 : x - 60, 18, c); g.globalAlpha = 1; for (let i = 0; i < 90; i += 12) R(x + s * (70 + i), m.lane, 7, 1, c); }
+    if (m.mode === "rear") { g.globalAlpha = b % 2 ? 0.35 : 0.15; R(x - 150, W.floor[0], 300, 50, "#FF3D5A"); g.globalAlpha = 1; }
   }
   function over(e, g, x, y, W) {
-    const m = e.mem; if (!m.bales) return;
+    const m = e.mem; if (!m.bales || e.dead) return; const b = Math.floor(W.t * 10) % 2;
     if (m.ring != null) { const r = 20 + m.ring * 280; for (const s of [-1, 1]) { R(x + s * r - 3, y - 7, 6, 8, "#FFF6B0"); R(x + s * (r - 9) - 2, y - 4, 4, 5, "#8A97DE"); } }
-    for (const b of m.bales) { const bx = Math.round(b.x - W.camX), h = Math.max(0, 1 - b.t / 1.1) * 150; E.oval(bx, b.y, 6 + b.t * 6, 3, Math.floor(W.t * 10) % 2 ? "rgba(255,74,85,.6)" : "rgba(3,4,10,.5)"); window.PROPS["v2-drivebox"].draw(bx, b.y - h, 0); }
+    for (const q of m.bales) { const bx = Math.round(q.x - W.camX), h = Math.max(0, 1 - q.t / 1.1) * 150; E.oval(bx, q.y, 6 + q.t * 6, 3, b ? "rgba(255,74,85,.6)" : "rgba(3,4,10,.5)"); window.PROPS["v2-drivebox"].draw(bx, q.y - h, 0); }
+    for (const w of m.waves) for (const s of [-1, 1]) { const wx = Math.round(w.x + s * w.t * 170 - W.camX); for (let i = 0; i < 6; i++) { const hh = Math.max(3, 17 - i * 3 + Math.sin(W.t * 30 + i) * 2), px = wx - s * i * 5; g.globalAlpha = 1 - i * 0.14; for (let j = 0; j < 5; j++) R(px - 3, W.floor[0] + 4 + j * 10 - hh, 6, hh, i ? (i % 2 ? "#FF7A3A" : VOID) : "#FFFFFF"); g.globalAlpha = 1; } }
+    if (m.mode === "out" || m.mode === "turn" || m.mode === "back" || !m.in) return;
+    // the scale on its back: a beam that tips to the heavy head
+    const l = lean(W, m), a = Math.abs(l), c = m.mode === "burst" ? (b ? VOID : "#FFFFFF") : a < 0.45 ? E.LIME : a < 0.75 ? E.GOLD : b ? VOID : "#FF9A2E", by = Math.max(66, y - 94) + (m.mode === "rear" ? -6 : 0);
+    if (!anyDown(m)) {
+      for (let i = -44; i <= 44; i++) { const q = by + Math.round((i / 44) * l * 11); R(x + i, q - 2, 1, 5, INK); R(x + i, q - 1, 1, 3, c); }
+      R(x - 2, by - 5, 5, 12, INK); R(x - 1, by - 4, 3, 10, "#FFFFFF");
+      for (const s of [0, 1]) { const id = idAt(m, s), full = clamp(0.5 + (s ? l : -l) / 2, 0, 1), px = x + (s ? 44 : -44), py = by + Math.round((s ? 1 : -1) * l * 11), r = Math.round(3 + full * 5); E.oval(px, py, r + 1, r + 1, INK); E.oval(px, py, r, r, full > 0.85 && b ? "#FFFFFF" : COL[id]); }
+      if (a > 0.35 && m.mode !== "burst" && b) E.ctext("V", headX(e, l > 0 ? 1 : 0) - W.camX, y - 96, c, 2);
+    } else {
+      const id = m.down[0] > 0 ? 0 : 1; E.ctext(String(Math.ceil(m.down[id])), headX(e, sideOf(m, id)) - W.camX, y - 60, b ? E.WHITE : "#FF9AA4", 3);
+      if (b) E.ctext("V", headX(e, sideOf(m, 1 - id)) - W.camX, y - 96, E.LIME, 2);
+    }
+  }
+  function bossBar(W, g, e) {
+    const m = e.mem; if (!m.h) return false; R(78, 36, 164, 13, "rgba(5,7,13,.85)"); E.ctext("TWIN TRUNK  PHP2SHELL", 160, 37, "#FFB45E");
+    for (const s of [0, 1]) {
+      const id = idAt(m, s), x = s ? 163 : 81, w = 76, u = m.h[id] / TOP; R(x, 44, w, 4, "#1C2940"); R(s ? x : x + w - w * u, 44, w * u, 4, m.hurt[id] > 0 ? "#FFFFFF" : COL[id]);
+      for (const k of [1, 2]) R(s ? x + (w * k) / 3 : x + w - (w * k) / 3, 43, 1, 6, k === 3 - m.p ? "#FFFFFF" : "#6F86A8");
+    }
+    return true;
+  }
+
+  /* ---------- the computer players ---------- */
+  function guide(h, W, partner) {
+    const b = W.foes.find((e) => e.def.boss && !e.dead);
+    if (b) return bossGuide(h, W, partner, b);
+    if (!W.locked) return null;
+    const pest = W.foes.find((e) => !e.dead && !e.hidden && !e.def.hole && Math.abs(e.x - h.x) < 44 && Math.abs(e.y - h.y) < 15); if (pest) return null;
+    const stand = (e, act, wait) => { const s = h.x < e.x ? -1 : 1, x = clamp(e.x + s * 22, W.camX + 16, W.camX + 304); return { x, y: e.y, tol: 4, face: -s, act, wait }; };
+    if (helper(h)) { const at = W.flags.mate.at; return at && at.mem.slam == null ? stand(at) : null; }
+    const list = real(W).sort((a, c) => a.x - c.x), open = list.filter(isOpen); if (!open.length) return null;
+    const pry = W.foes.find((e) => !e.dead && e.mem.mode === "pry"); if (pry && h.i) return { x: pry.x + sgn(h.x - pry.x) * 26, y: pry.y, tol: 5, face: sgn(pry.x - h.x), act: "punch", wait: 0.3 };
+    const mine = list[h.i ? list.length - 1 : 0], one = open.length < list.length, at = one ? open[0] : mine;
+    if (one && at !== mine && Math.abs(partner.x - at.x) < Math.abs(h.x - at.x) && !partner.down) return stand(mine);
+    const there = Math.abs(h.x - at.x) < 34 && Math.abs(h.y - at.y) < 9, other = list.find((e) => e !== at); h.ai.held = there ? (h.ai.held || 0) + 1 / 60 : 0;
+    const set = one || partner.down || (other && Math.abs(partner.x - other.x) < 36 && Math.abs(partner.y - other.y) < 10) || h.ai.held > 5;
+    return stand(at, set ? "punch" : null, 0.28);
+  }
+  function bossGuide(h, W, partner, e) {
+    const m = e.mem; if (!m.h) return null; const away = ["out", "turn", "back"].includes(m.mode), bx = away ? W.camX + 144 : e.x;
+    if (W.foes.some((q) => q !== e && !q.dead && !q.hidden && Math.abs(q.x - h.x) < 38 && Math.abs(q.y - h.y) < 14)) return null;
+    let s = helper(h) ? (partner.x < bx ? 1 : 0) : h.i, hit;
+    const dn = m.down.findIndex((v) => v > 0);
+    if (helper(h)) { const id = idAt(m, s); hit = dn < 0 && m.h[id] > m.h[1 - id] + 0.5; if (dn >= 0) { s = sideOf(m, 1 - dn); hit = m.h[1 - dn] > 2; } }
+    else {
+      if (dn >= 0) s = sideOf(m, 1 - dn); else if (partner.down) s = lean(W, m) > 0 ? 1 : 0;
+      const id = idAt(m, s), a = m.h[id], o = m.h[1 - id]; hit = dn >= 0 || (a >= o - 1.5 && !(m.p === 3 && a <= 2.5 && o > 4));
+    }
+    return { x: clamp(bx + (s ? 1 : -1) * 72, W.camX + 18, W.camX + 302), y: clamp(e.y + (helper(h) ? 4 : 0), W.floor[0], W.floor[1]), tol: 6, face: s ? -1 : 1, act: hit && !away ? "punch" : null, wait: helper(h) ? 1.5 : 0.35 };
   }
 
   /* ---------- the runaway server cart ---------- */
+  const LANE = 153, carted = (W) => W.locked && !W.flags.boss && (W.sIdx === 1 || (W.sIdx === 3 && W.wIdx === 1));
   function cart(W, dt, h) {
-    if (W.flags.boss || W.sIdx < 1) { h.run = null; return; }
+    if (!carted(W)) { h.run = null; return; }
     if (!h.run) {
-      if (!W.locked || (h.next -= dt) > 0) return;
-      const t = W.standing()[0]; if (!t) return;
-      h.run = { y: clamp(t.y, W.floor[0] + 8, W.floor[1] - 6), x: W.camX + 380, warn: 1.7, hit: new Set() }; h.next = 9; E.sfx("warn"); return;
+      if ((h.next -= dt) > 0 || !real(W).length) return;
+      h.run = { y: LANE, x: W.camX + 380, warn: 1.5, hit: new Set() }; h.next = 3.2; E.sfx("warn"); return;
     }
     const r = h.run;
     if (r.warn > 0) { r.warn -= dt; r.x = W.camX + 380; if (r.warn <= 0) E.sfx("dash"); }
@@ -11472,7 +13353,7 @@ window.EKit || (window.EKit = (function () {
       if (a.cpu && r.warn <= 0 && Math.abs(a.y - r.y) < 12 && dx > 0 && dx < 52) E.hosts.jump(a);
       if (r.warn <= 0 && !r.hit.has(a) && Math.abs(dx) < 16 && Math.abs(a.y - r.y) < 9 && a.z < 12 && !a.plat) { r.hit.add(a); E.hosts.damage(a, 10, -1); }
     }
-    if (r.warn <= 0) for (const e of W.foes) if (!e.dead && !e.hidden && !r.hit.has(e) && Math.abs(e.x - r.x) < 22 && Math.abs(e.y - r.y) < 11 && (e.z || 0) < 14) { r.hit.add(e); E.foes.hurt(e, 6, -1, true); }
+    if (r.warn <= 0) for (const e of W.foes) if (!e.dead && !e.hidden && !e.def.hole && !r.hit.has(e) && Math.abs(e.x - r.x) < 22 && Math.abs(e.y - r.y) < 11 && (e.z || 0) < 14) { r.hit.add(e); E.foes.hurt(e, 6, -1, true); }
     if (r.x < W.camX - 50) h.run = null;
   }
   function drawCart(g, W, h) {
@@ -11494,58 +13375,112 @@ window.EKit || (window.EKit = (function () {
     for (let k = 0; k < 6; k++) { const u = (W.t * 7 + k / 6) % 1; R(x - 16 + u * 8 + k * 7, y - 1 - Math.sin(u * 3.14) * 4, 1, 1, "#FFF6B0"); }
   }
 
+
+  /* ---------- drawing the holes ---------- */
+  function lid(x, y, col) {                                    // a steel floor plate bolted over it
+    E.oval(x, y, 21, 6, INK); E.oval(x, y - 1, 20, 5, "#44527C"); E.oval(x, y - 2, 19, 4, "#8A97DE"); R(x - 13, y - 5, 26, 1, "#C9D4FF");
+    for (const [a, b] of [[-14, -2], [14, -2], [-7, 1], [7, 1], [0, -5]]) R(x + a, y + b, 2, 1, INK); R(x - 6, y - 2, 13, 1, col);
+  }
+  function drawHole(W, e, x) {
+    const m = e.mem, y = Math.round(e.y), t = W.t, fake = e.def.decoy;
+    if (isShut(e)) { const last = m.left < 1.3, jig = last ? Math.round(Math.sin(t * 60) * 2) : 0; if (last) E.oval(x, y, 28, 9, Math.floor(t * 12) % 2 ? "rgba(255,61,90,.6)" : "rgba(255,209,102,.25)"); lid(x + jig, y - Math.abs(jig), E.LIME); return; }
+    const glow = fake ? "#7A86B0" : "#C6FF3D", b = m.big || 0;
+    if (b > 0) E.oval(x, y, 26, 8, Math.floor(t * 14) % 2 ? "rgba(255,61,90,.5)" : "rgba(255,209,102,.3)");
+    for (let i = 0; i < 9; i++) { const a = i * 0.7 + 0.2; R(x + Math.cos(a) * 21 - 2, y + Math.sin(a) * 7 - 1, 5, 2, i % 2 ? "#8A94C0" : "#59628A"); }   // torn tiles round the rim
+    E.oval(x, y, 20, 6, INK); E.oval(x, y + 1, 17, 4, fake ? "#141A30" : "#12240A");
+    for (let k = 0; k < 4; k++) { const u = Math.floor(t * (16 + k * 6) + k * 9) % 24; R(x - 12 + u, y - 1 + k, 3, 1, k % 2 ? glow : fake ? "#3A4672" : "#4A7A1C"); }
+    if (!fake) for (let i = 0; i < 5; i++) { const u = (t * 0.9 + i / 5) % 1; R(x - 10 + i * 5 + Math.sin(t * 3 + i) * 2, y - 2 - u * (16 + b * 16), 1, 3, "rgba(198,255,61," + (0.8 * (1 - u)).toFixed(2) + ")"); }
+    if (m.hot > 0) for (let i = 0; i < 12; i++) { const u = (t * 2.6 + i / 12) % 1; E.oval(Math.round(x + Math.sin(i * 5) * 12), Math.round(y - u * 46), 2 + (u * 3 | 0), 2, "rgba(230,240,255," + (0.6 * (1 - u) * Math.min(1, m.hot)).toFixed(2) + ")"); }
+    if (b > 0.2) { const q = Math.round(y - 3 - b * 5); E.oval(x, q, 9, 3, "#2E1456"); R(x - 4, q - 1, 3, 2, "#C6FF3D"); R(x + 3, q - 1, 3, 2, "#C6FF3D"); }
+  }
+  function drawSigns(W, x, e) {
+    const m = e.mem, y = Math.round(e.y), q = W.flags.mate, blink = Math.floor(W.t * 8) % 2, ly = y > 156 ? y - 16 : y + 9;   // the lights stay clear of the hint strip
+    if (isShut(e)) {                                           // the clock on a shut hole
+      const u = clamp(m.left / m.hold, 0, 1), c = m.pried || m.left < 1.5 ? (blink ? "#FF3D5A" : "#FFFFFF") : m.left < 3 ? E.GOLD : E.LIME, ty = y - 32;
+      R(x - 14, ty - 5, 29, 21, INK); R(x - 13, ty - 4, 27, 19, "#10182C"); E.ctext(String(Math.max(1, Math.ceil(m.left))), x + 1, ty - 2, c, 2); R(x - 11, ty + 10, 23, 3, "#2A3458"); R(x - 11, ty + 10, 23 * u, 3, c); R(x, ty + 16, 1, 9, c);
+      return;
+    }
+    if (!e.def.decoy && W.sIdx) {                              // what it has built up: green, yellow, then three blinking red
+      const p = built(e, W), n = p >= LOADED ? 3 : p > 0.45 ? 2 : p > 0.05 ? 1 : 0, c = n > 2 ? (blink ? "#FFFFFF" : "#FF3D5A") : n > 1 ? E.GOLD : E.LIME, l2 = m.push > 0.2 ? (y > 156 ? ly - 8 : ly + 6) : ly;
+      for (let i = 0; i < 3; i++) { R(x - 15 + i * 10, l2, 10, 6, INK); R(x - 14 + i * 10, l2 + 1, 8, 4, i < n ? c : "#2A3458"); }
+      if (n > 2) { R(x - 11, y - 33, 23, 9, INK); E.ctext("WAIT", x, y - 31, blink ? "#FFFFFF" : "#FF3D5A"); }
+    }
+    if (W.sIdx === 0 && !W.flags.first) E.ctext("V", x, y - 70 + (blink ? 2 : 0), E.LIME, 2);
+    if (m.push > 0.2) { const n = need(W); R(x - n * 4 - 1, ly, n * 8 + 1, 5, INK); for (let i = 0; i < n; i++) R(x - n * 4 + i * 8, ly + 1, 7, 3, i < Math.ceil(m.push) ? "#FFFFFF" : "#2A3458"); }
+    if (q && q.at === e && (q.r > 0.02 || m.slam != null)) {   // how ready the partner is
+      const full = q.r >= 1 || m.slam != null; R(x - 17, y - 76, 35, 5, INK); R(x - 16, y - 75, 33 * (full ? 1 : q.r), 3, full ? (blink ? "#FFFFFF" : E.PINK) : "#9A2A78"); if (full) E.ctext("READY", x, y - 84, blink ? "#FFFFFF" : E.PINK);
+    }
+    if (real(W).some(isShut) && !holes(W).some((o) => o.def.decoy) && m.slam == null) { const v = y - 70 + (blink ? 2 : 0); E.ctext("V", x, v, E.GOLD, 2); E.ctext("THIS ONE", x, v - 9, E.GOLD); }
+  }
+
+  const HOLE = { art: "v2-webfarm-hole", label: "HOLE", col: "#C6FF3D", hp: 99, hw: 0, tall: 14, speed: 0, depth: 12, fixture: true, noThrow: true, noBar: true, noSpecial: true, leave: true, hole: true, spawn: dig, think: hole, onHit: holeHit };
   STAGE("v2-webfarm", {
     level: "v2-webfarm",
     title: "5 WEB HOST",
-    subtitle: "PHP2SHELL IS LOOSE IN THE SERVER ROOM",
+    subtitle: "PHP2SHELL: TWO HOLES. FIXING ONE IS NOT ENOUGH",
     paintGaps: false,
     types: {
-      "v2-webshell": { art: "v2-webfarm-shell", label: "WEB SHELL", cve: "WEB SHELL", col: "#C6FF3D", hp: 7, hw: 13, tall: 50, think: shell, spawn: (e) => { e.hidden = true; e.anim = "dig"; e.mem = {}; } },
+      "v2-hole": HOLE, "v2-hole-crawl": Object.assign({}, HOLE, { crawl: true }), "v2-hole-false": Object.assign({}, HOLE, { decoy: true, col: "#7A86B0" }),
+      "v2-webshell": { art: "v2-webfarm-shell", label: "WEB SHELL", cve: "WEB SHELL", col: "#C6FF3D", hp: 5, hw: 13, tall: 50, think: shell, onHit: (e, h, move, dmg) => (helper(h) ? dmg / 0.6 : dmg), spawn: (e) => { e.hidden = true; e.anim = "dig"; e.mem = {}; } },
       "v2-defacer": { art: "v2-webfarm-defacer", label: "DEFACE BOT", cve: "DEFACE BOT", col: "#35E6FF", hp: 5, hw: 13, tall: 32, flying: true, noThrow: true, think: defacer, onHit: defacerHit },
-      "v2-elephpant": { noSoak: true, art: "v2-webfarm-elephpant", label: "TWIN TRUNK", cve: "PHP2SHELL", col: "#FFB45E", hp: HEAD * 2, hw: 50, tall: 92, depth: 17, boss: true, spawn: setup, think: elephpant, onHit: headHit, under, over },
+      "v2-guard": { art: "v2-webfarm-defacer", label: "GUARD", cve: "GUARD", col: "#FF7CE0", hp: 6, hw: 13, tall: 32, flying: true, noThrow: true, guard: true, think: defacer, onHit: defacerHit },
+      "v2-elephpant": { noSoak: true, art: "v2-webfarm-elephpant", label: "TWIN TRUNK", cve: "PHP2SHELL", col: "#FFB45E", hp: TOP * 2, checkpoints: [2 * LINE[0], 2 * LINE[1]], hw: 50, tall: 92, depth: 17, boss: true, spawn: setup, think: elephpant, onHit: headHit, under, over },
     },
     sections: [
-      { at: 100, text: "WEB SHELLS HIDE UNDER THE FLOOR", waves: [["v2-webshell"], ["v2-webshell", "v2-webshell"]] },
-      { at: 420, text: "RUNAWAY CART: JUMP IT OR DODGE", waves: [["v2-defacer"], ["v2-webshell", "v2-defacer"], ["v2-webshell", "v2-webshell"]] },
-      { at: 780, text: "DEFACE BOTS ARE OPEN WHEN PAINTING", waves: [["v2-defacer", "v2-defacer"], ["v2-webshell", "v2-webshell", "v2-defacer"]] },
-      { at: 1100, text: "BAIT THEM INTO THE CART'S PATH", waves: [["v2-webshell", "v2-defacer"], ["v2-webshell", "v2-webshell", "v2-defacer", "v2-defacer"]] },
-      { at: 1380, boss: "v2-elephpant", text: "TWO HEADS. BOTH MUST FALL" },
+      // 1: slow shells, short distance, six seconds; then further apart and in different lanes
+      { at: 100, text: "SHELLS POUR FROM TWO HOLES. PUNCH BOTH SHUT", waves: [[{ type: "v2-hole", x: 174, y: 152, delay: 0.1 }, { type: "v2-hole", x: 282, y: 152, delay: 0.1 }], [{ type: "v2-hole", x: 172, y: 140, delay: 0.6 }, { type: "v2-hole", x: 318, y: 166, delay: 0.6 }]] },
+      // 2: one hole on each side of the cart's lane
+      { at: 420, text: "RUNAWAY CART BETWEEN THE HOLES. CROSS BEHIND IT", waves: [[{ type: "v2-hole", x: 504, y: 136, delay: 0.1 }, { type: "v2-hole", x: 606, y: 169, delay: 0.1 }], [{ type: "v2-hole", x: 486, y: 169, delay: 0.6 }, { type: "v2-hole", x: 640, y: 137, delay: 0.6 }]] },
+      // 3: a false third hole; then one that crawls
+      { at: 780, text: "THREE HOLES, ONE IS FALSE. IT NEVER SPITS SHELLS", waves: [[{ type: "v2-hole", x: 852, y: 140, delay: 0.1 }, { type: "v2-hole-false", x: 926, y: 166, delay: 0.1, minion: true }, { type: "v2-hole", x: 1000, y: 140, delay: 0.1 }], [{ type: "v2-hole", x: 850, y: 166, delay: 0.6 }, { type: "v2-hole-crawl", x: 978, y: 140, delay: 0.6 }]] },
+      // 4: over a gap, with guards that pry the lids; then all of it
+      { at: 1100, text: "GUARDS PRY THE LIDS OPEN. DEAL WITH THEM FIRST", waves: [[{ type: "v2-hole", x: 1176, y: 152, delay: 0.1 }, { type: "v2-hole", x: 1316, y: 152, delay: 0.1 }, { type: "v2-guard", side: "R", delay: 1, minion: true }], [{ type: "v2-hole", x: 1172, y: 168, delay: 0.6 }, { type: "v2-hole", x: 1320, y: 137, delay: 0.6 }, { type: "v2-guard", side: "L", delay: 1.4, minion: true }]] },
+      { at: 1380, boss: "v2-elephpant", text: "TWO HEADS, ONE MEMORY. KEEP THEM LEVEL" },
     ],
     hazards: [
       { id: "cart", type: "custom", x: 0, next: 2, run: null, update: cart, draw: (g, W, h) => drawCart(g, W, h) },
-      { type: "vent", style: "steam", x: 640, y: 160, w: 26, d: 9, period: 3.8, dmg: 9 },
-      { type: "vent", style: "zap", x: 990, y: 142, w: 24, d: 9, period: 4.2, phase: 1.5, dmg: 9 },
+      { type: "vent", style: "zap", x: 926, y: 150, w: 24, d: 8, period: 4.2, phase: 1.5, dmg: 8 },
     ],
     props: [
-      { kind: "v2-drivebox", x: 180, y: 140, drop: "coffee" }, { kind: "v2-rail", x: 228, y: 164 }, { kind: "server", x: 350, y: 136, drop: "patch" },
-      { kind: "v2-drivebox", x: 500, y: 168 }, { kind: "gas", x: 640, y: 136 }, { kind: "drum", x: 815, y: 138, drop: "coffee" },
-      { kind: "powerbox", x: 870, y: 134 }, { kind: "v2-drivebox", x: 985, y: 168, drop: "health" }, { kind: "server", x: 1150, y: 136, drop: "firewall" },
-      { kind: "crowbar", x: 1236, y: 166 }, { kind: "v2-drivebox", x: 1300, y: 140, drop: "coffee" },
-      { kind: "v2-drivebox", x: 1420, y: 136, drop: "health" }, { kind: "v2-drivebox", x: 1668, y: 138 }, { kind: "v2-rail", x: 1500, y: 170 }, { kind: "v2-drivebox", x: 1600, y: 170, drop: "patch" },
+      { kind: "v2-drivebox", x: 122, y: 140, drop: "coffee" }, { kind: "v2-rail", x: 228, y: 168 }, { kind: "server", x: 372, y: 136, drop: "patch" },
+      { kind: "v2-drivebox", x: 550, y: 168 }, { kind: "gas", x: 684, y: 166 }, { kind: "drum", x: 806, y: 168, drop: "coffee" },
+      { kind: "powerbox", x: 1052, y: 166 }, { kind: "v2-drivebox", x: 1056, y: 140, drop: "health" }, { kind: "server", x: 1396, y: 136, drop: "firewall" },
+      { kind: "crowbar", x: 1214, y: 170 }, { kind: "v2-drivebox", x: 1374, y: 166, drop: "coffee" },
+      { kind: "v2-drivebox", x: 1420, y: 136, drop: "coffee" }, { kind: "v2-drivebox", x: 1668, y: 138 }, { kind: "v2-drivebox", x: 1600, y: 170, drop: "patch" },
     ],
     pickups: [
-      { type: "coffee", x: 274, on: true }, { type: "firewall", x: 590, on: true }, { type: "coffee", x: 925, on: true },
-      { type: "backup", x: 1232, on: true }, { type: "coffee", x: 1400, y: 158 },
+      { type: "coffee", x: 274, on: true }, { type: "firewall", x: 590, on: true }, { type: "coffee", x: 760, y: 150 }, { type: "coffee", x: 925, on: true },
+      { type: "backup", x: 1134, on: true }, { type: "coffee", x: 1400, y: 158 },
     ],
-    retry: (W) => { const h = W.hazards.find((h) => h.id === "cart"); h.run = null; h.next = 2; },
-    drawTop: (W, g) => {
-      const e = W.foes.find((e) => e.def.boss && !e.dead); if (!e || !e.mem.heads) return;
-      e.mem.heads.forEach((h, i) => {
-        const x = i ? 196 : 82; R(x - 4, 50, 52, 14, "rgba(5,7,13,.75)"); R(x - 1, 51, 44, 4, INK); R(x, 52, 42 * h.hp / HEAD, 2, COL[i]);
-        E.text(h.down ? "REBOOT " + Math.ceil(e.mem.revive) : i ? "109619 FREED" : "109618 OOM", x - (i ? 4 : 2), 57, h.down ? E.DIM : COL[i]);
-      });
+    guide, bossBar,
+    start: fresh,
+    retry(W) { const h = W.hazards.find((h) => h.id === "cart"), lids = (W.flags.lids || []).filter((l) => l.x < W.camX); h.run = null; h.next = 2; fresh(W); W.flags.lids = lids; },
+    update(W, dt) {
+      const f = W.flags; if (!f.coach) fresh(W);
+      if (!W.locked || f.boss) return;
+      for (const e of holes(W)) { e.x = e.mem.x; e.stun = 0; e.hp = e.max; }                 // nothing thrown or falling shifts a hole
+      W.foes = W.foes.filter((e) => !e.def.hole).concat(W.foes.filter((e) => e.def.hole));      // a shell in front takes the punch meant for the hole
+      mate(W, dt); seal(W);
+      if (W.sIdx === 3 && real(W).length && !W.foes.some((e) => e.def.guard) && !W.queue.length && (f.guards += dt) > (W.wIdx ? 9 : 11)) { f.guards = 0; E.foes.spawn("v2-guard", { side: Math.random() < 0.5 ? "L" : "R", minion: true }); }
+      if (W.sIdx === 1 && W.wIdx === 0 && real(W).length) coach(W, "3 RED LIGHTS: ABOUT TO BLOW. WAIT, THEN PUNCH", 60, E.WHITE);
+      if (W.sIdx === 0 && W.wIdx === 0 && f.tries === 1) coach(W, "STAND BY ONE AND " + NAMES[1 - Math.max(0, W.hosts.findIndex((h) => !h.cpu))] + " GOES TO THE OTHER, OR RUN", 30);
     },
+    draw(W, g, cam) {
+      for (const l of W.flags.lids || []) { const x = Math.round(l.x - cam); if (x > -30 && x < 350) lid(x, Math.round(l.y), E.LIME); }
+      if (carted(W)) for (const y of [LANE - 9, LANE + 9]) for (let i = 0; i < 320; i += 16) R(i, y, 9, 1, "rgba(255,209,102,.55)");   // the cart's lane
+      for (const e of holes(W)) { const x = Math.round(e.x - cam); if (x > -30 && x < 350) drawHole(W, e, x); }
+    },
+    drawTop(W, g, cam) { for (const e of holes(W)) { const x = Math.round(e.x - cam); if (x > -30 && x < 350) drawSigns(W, x, e); } },
   });
 })();
 
 ;
 /* enemies/v2-roastery-foes.js */
-/* Back-office small fry: crashed app, "=" padding, garbled Base64 gunner, web shell, memory link. Original art on EKit. */
+/* Back-office small fry: crashed app, "=" padding, garbled Base64 gunner, web shell, and the armoured app. Original art on EKit. */
 (function () {
   const PAPER = ["#1C2032", "#4A5270", "#8A94B4", "#C4CCE4", "#E8ECF8", "#FFFFFF"],
         PAD = ["#2A1A04", "#6E4A0C", "#B07C14", "#E8B028", "#FFD166", "#FFF0B0"],
         B64 = ["#06140E", "#0E3A28", "#176A44", "#27A060", "#58D888", "#B0FFD0"],
-        BRASS = ["#3A2408", "#6E4812", "#A8741C", "#E0A832", "#FFDD7A"],
         STEEL = ["#12152A", "#2A3052", "#505A88", "#8690BC", "#C4CCEC", "#F4F7FF"],
         DARK = ["#0C0A12", "#1C1826", "#302A3E"];
   const feet = (S, a, f, x, y) => { const s = a === "walk" ? Math.sin(f / 6 * 6.28) * 5 : 0; S.tube([[-x, y, 2], [-x - 2 + s, -1, 1.5]], DARK); S.tube([[x, y, 2], [x + 2 - s, -1, 1.5]], DARK); S.box(-x - 6 + s, -3, 8, 3, DARK); S.box(x - 2 - s, -3, 8, 3, DARK); };
@@ -11567,18 +13502,41 @@ window.EKit || (window.EKit = (function () {
     return { flash: a === "hurt" && f === 0 };
   });
 
-  /* padding: an oversized "=" on little legs; the top bar claps down to hit */
-  EKit.define("v2pad", { name: "PADDING", anims: { idle: 4, walk: 6, attack: 6, hurt: 2, die: 5 }, rim: "#FFF0B0", bits: PAD, shadow: 13, tall: 40 }, (S, a, f) => {
-    const die = a === "die", k = die ? f : 0, hop = a === "walk" ? [0, -4, -6, -4, 0, -1][f] : a === "idle" ? [0, -1, -2, -1][f] : 0;
-    const x = a === "attack" ? [-2, -4, 3, 8, 6, 1][f] : a === "hurt" ? -5 : 0, gap = a === "attack" ? [6, 12, 6, -1, 0, 4][f] : 4;
-    if (!die) feet(S, a, f, 6, -13 + hop);
+  /* padding: an oversized "=" on little legs. It throws its own top bar (throw), then runs about as a "-" (bare) until it grows back */
+  EKit.define("v2pad", { name: "PADDING", anims: { idle: 4, walk: 6, throw: 4, bare: 6, attack: 6, hurt: 2, die: 5 }, rim: "#FFF0B0", bits: PAD, shadow: 13, tall: 40 }, (S, a, f) => {
+    const die = a === "die", bare = a === "bare", k = die ? f : 0, hop = a === "walk" || bare ? [0, -4, -6, -4, 0, -1][f] : a === "idle" ? [0, -1, -2, -1][f] : 0;
+    const x = a === "throw" ? [-2, -4, -6, -7][f] : a === "hurt" ? -5 : 0;
+    if (!die) feet(S, bare ? "walk" : a, f, 6, -13 + hop);
     S.box(x - 16 - k * 3, -24 + hop + k * 3, 32, 11, PAD, { bevel: 2 });
-    const y = -35 - gap + hop + k * 6;
+    const eyes = (ex, y, w) => { for (const e of [0, 9]) { S.rect(ex + e, y, 4, 4, "#FFFFFF"); S.rect(ex + e + w, y + 1, 2, 2, "#08060F"); } };
+    if (bare) {                                               // one bar left, eyes wide, a stub growing back
+      eyes(x, -21 + hop, f % 2 ? 0 : 2); S.rect(x - 9 + f, -27 + hop, 10, 1, "#FFF0B0"); S.rect(x - 14, -32 + hop - (f % 3), 1, 3, "#FFF0B0"); S.rect(x + 14, -31 + hop - ((f + 1) % 3), 1, 3, "#FFF0B0");
+      return {};
+    }
+    if (a === "throw") {                                      // bar lifted high and tipped back, ready to go
+      const y = -40 - f * 4; S.tube([[x - 8, -24, 2], [x - 10, y + 8, 2]], DARK); S.tube([[x + 8, -24, 2], [x + 6, y + 8, 2]], DARK);
+      S.box(x - 18 - f * 2, y, 32, 11, PAD, { bevel: 2 }); S.halo(x - 2 - f * 2, y + 5, 18, "#FFD166", 0.12 + f * 0.05); eyes(x, -21, 2);
+      return {};
+    }
+    const y = -35 - (a === "attack" ? [6, 12, 6, -1, 0, 4][f] : 4) + hop + k * 6;
     S.box(x - 16 + k * 4, y, 32, 11, PAD, { bevel: 2 });
-    for (const ex of [0, 9]) { S.rect(x + k * 4 + ex, y + 4, 4, 4, "#FFFFFF"); S.rect(x + k * 4 + ex + 2, y + 5, 2, 2, "#08060F"); }
+    eyes(x + k * 4, y + 4, 2);
     S.line(x - 1, y + 1, x + 4, y + 3, "#08060F"); S.line(x + 14, y + 1, x + 9, y + 3, "#08060F");
-    if (a === "attack" && f === 3) for (let i = 0; i < 3; i++) S.gline(x + 19, -30 + i * 6, x + 30, -33 + i * 9, "#FFF0B0");
     return { flash: a === "hurt" && f === 0, dissolve: die ? [0, 0.1, 0.3, 0.55, 0.8][f] : 0 };
+  });
+
+  /* the same app, frozen shut in a steel case: no face, no give. A returned "=" cracks it */
+  EKit.define("v2iron", { name: "ARMOURED APP", anims: { idle: 4, walk: 6, attack: 6, hurt: 2, die: 5 }, rim: "#C4CCEC", bits: STEEL, shadow: 15, tall: 44 }, (S, a, f) => {
+    const hop = a === "walk" ? [0, -1, -1, 0, -1, -1][f] : 0, x = a === "attack" ? [-4, -8, -8, 9, 7, 2][f] : a === "hurt" ? -2 : 0, y = -40 + hop + (a === "attack" && f === 3 ? 4 : 0);
+    feet(S, a, f, 7, -11);
+    S.box(x - 18, y, 36, 31, STEEL, { bevel: 3 }); S.rect(x - 13, y + 5, 26, 17, "#0B0F1E");
+    for (const [u, v] of [[-16, 2], [13, 2], [-16, 26], [13, 26]]) { S.rect(x + u, y + v, 3, 3, "#F4F7FF"); S.rect(x + u + 1, y + v + 1, 2, 2, "#2A3052"); }
+    S.rect(x - 12, y + 6, 24, 3, "#5A2030"); for (let i = 0; i < 4; i++) S.rect(x - 13 + i * 7, y + 5, 2, 17, "#505A88");           // bars over a dead screen
+    S.rect(x - 7, y + 13, 4, 2, "#FF4A55"); S.rect(x + 4, y + 13, 4, 2, "#FF4A55");
+    S.box(x - 5, y + 21, 10, 9, STEEL, { bevel: 1 }); S.rect(x - 1, y + 24, 2, 3, "#0B0F1E");                                     // lock
+    const r = a === "attack" ? [0, -5, -5, 10, 8, 2][f] : 0; S.box(x - 24, y + 12, 7, 11, STEEL, { bevel: 1 }); S.box(x + 17 + r, y + 11 - (a === "attack" && f < 3 ? 7 : 0), 9, 13, STEEL, { bevel: 2 });
+    if (a === "attack" && f === 3) for (let i = 0; i < 3; i++) S.gline(x + 38, y + 10 + i * 5, x + 47, y + 8 + i * 7, "#C4CCEC");
+    return { flash: a === "hurt" && f === 0, dissolve: a === "die" ? [0, 0.2, 0.4, 0.6, 0.85][f] : 0 };
   });
 
   /* a garbled Base64 string: stacked character blocks that spit "=" */
@@ -11611,18 +13569,6 @@ window.EKit || (window.EKit = (function () {
     if (hot && f >= 2) S.spark(17, -26, "#C6FF3D");
     return { flash: a === "hurt" && f === 0, dissolve: die ? [0, 0.2, 0.4, 0.6, 0.85][f] : 0 };
   });
-
-  /* chain link: idle = unlit, attack = lit, walk = done */
-  EKit.define("v2link", { name: "LINK", anims: { idle: 2, attack: 4, walk: 2, hurt: 2, die: 5 }, rim: null, bits: BRASS, shadow: 10, tall: 44 }, (S, a, f) => {
-    const lit = a === "attack", done = a === "walk", c = lit ? BRASS : done ? ["#0E2A18", "#1C5A30", "#2BB36A", "#7CF0A8", "#D8FFE8"] : ["#14121E", "#242036", "#3A3454", "#544C76", "#6E669A"], y = -26 - (lit ? [0, -1, -2, -1][f] : 0);
-    if (lit) S.halo(0, y, 20, "#FFD166", 0.22);
-    S.box(-11, y - 14, 22, 28, c, { bevel: 2 }); S.rect(-7, y - 10, 14, 20, "#08060F");
-    for (let i = 0; i < 4; i++) S.rect(-5, y - 8 + i * 5, 10, 3, lit ? "#FFD166" : done ? "#7CF0A8" : "#3A3454");
-    for (let i = 0; i < 3; i++) { S.rect(-14, y - 9 + i * 8, 3, 2, c[4]); S.rect(11, y - 9 + i * 8, 3, 2, c[4]); }
-    S.tube([[0, y + 16, 2], [0, -2, 2]], DARK); S.box(-8, -3, 16, 3, DARK);
-    if (lit) { S.spark(-11, y - 12, "#FFF3B0"); S.spark(12, y + 9 - f * 3, "#FFF3B0"); }
-    return { dissolve: a === "die" ? [0, 0.2, 0.4, 0.6, 0.85][f] : 0 };
-  });
 })();
 
 ;
@@ -11651,6 +13597,7 @@ window.EKit || (window.EKit = (function () {
     if (a === "leap") { by = -24; lean = [8, 8, 2, -4][f]; hand = [30, [-84, -96, -92, -66][f]]; ang = [-0.9, -1.3, -0.9, 0][f]; back = [-44, -60]; }
     if (a === "land") { by = [-6, -9, -13, -16][f]; hand = [44, -24 - f * 5]; ang = 0.5; }
     if (a === "slash") { const K = [[-4, -92, -2.2], [-14, -98, -2.6], [44, -56, 0], [46, -26, 0.7], [42, -32, 0.4]][f]; hand = [K[0], K[1]]; ang = K[2]; lean = [-7, -10, 10, 13, 6][f]; mad = true; }
+    if (a === "wind") { const K = [[16, -74, -1.7], [-8, -66, -2.55]][f]; hand = [K[0], K[1]]; ang = K[2]; lean = [-5, -11][f]; back = [-44, -46]; mad = true; }   // arm drawn right back, both rails over the shoulder
     if (a === "plant") { by = [-14, -10, -7, -9, -14][f]; lean = [4, 8, 12, 10, 4][f]; hand = [44, [-50, -30, -16, -18, -34][f]]; ang = 0.9; }
     if (a === "spit") { lean = [-5, -9, 9][f]; hand = [34, -26]; ang = 0.5; mouth = f + 1; mad = true; }
     if (a === "stuck") { by = -9 + (f === 1 ? 1 : 0); lean = [9, 11, 10][f]; hand = [44, -8]; ang = 0.1; open = 1; back = [-38, -12]; }
@@ -11694,7 +13641,7 @@ window.EKit || (window.EKit = (function () {
     if (a === "die" && f > 1) for (let i = 0; i < 40; i++) S.glow((EKit.hash(i, 8) - 0.5) * f * 24, -20 - EKit.hash(8, i) * f * 12, i % 2 ? "#35E6FF" : "#FFD166");
     return out;
   }
-  EKit.define("v2reaper", { name: "BAD DECODER", boss: true, anims: { idle: 4, walk: 4, crouch: 3, leap: 4, land: 4, slash: 5, plant: 5, spit: 3, stuck: 3, attack: 5, hurt: 2, die: 8 }, rim: "#FFB43D", bits: ["#35456C", "#5068A0", "#E8B028", "#FFD166"], shadow: 36, tall: 100 },
+  EKit.define("v2reaper", { name: "BAD DECODER", boss: true, anims: { idle: 4, walk: 4, crouch: 3, leap: 4, land: 4, slash: 5, wind: 2, plant: 5, spit: 3, stuck: 3, attack: 5, hurt: 2, die: 8 }, rim: "#FFB43D", bits: ["#35456C", "#5068A0", "#E8B028", "#FFD166"], shadow: 36, tall: 100 },
     (S, a, f) => pose(S, a === "attack" ? "slash" : a, f));
 })();
 
@@ -11821,82 +13768,240 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* stages/v2-roastery.js */
-/* The Back Office (Java4Shell). Level mechanic: stray "=" signs can be batted back.
-   Boss: the Bad Decoder (3 phases), the server rack running the decoder. It spits "=" signs and its memory drawer jams open. */
+/* The Back Office (Java4Shell). Bugs throw stray "=" signs; a punch sends one back. Armour breaks under ordinary blows, and a
+   returned "=" breaks it at once. On high and apocalypse a buffer also fills with every "=" that lands, and floods the floor.
+   Boss: the Bad Decoder, a rally. It bats the "=" back faster each time; win the rally and its memory drawer jams open. */
 (function () {
-  const W0 = E.world, R = (x, y, w, h, c) => E.R(x, y, w, h, c), clamp = E.clamp;
-  const HALF = [1, 41, 21];                                 // hp where phase 2 and 3 begin: 40, 20
+  const W0 = E.world, R = (x, y, w, h, c) => E.R(x, y, w, h, c), clamp = E.clamp, sgn = (v) => (v < 0 ? -1 : 1);
   const boss = (W) => W.foes.find((e) => e.def.boss && !e.dead);
+  const helper = (h) => E.hosts.helper(h), human = (W) => W.hosts.some((h) => !h.cpu);
+  const players = (W) => W.hosts.filter((h) => !h.down && !helper(h));      // who may rally: people, or both computers when nobody plays
+  const mid = (W) => (W.floor[0] + W.floor[1]) / 2, lane = (W, y) => clamp(y, W.floor[0] + 3, W.floor[1] - 3);
+  /* by difficulty. seek: a returned sign finds the nearest armour by itself; still: seconds without a swing that make a punch clean;
+     plate: how much armour takes before it breaks; buffer: the flood and the restarts of section 3 are in play;
+     reach, jam: a wider swing and a longer opening in the boss rally; plan: its three phases */
+  const HARD = [null, { need: 2, v: [92, 116], twins: 0, shift: 0, serve: 1.1 }, { need: 3, v: [96, 124, 150], twins: 1, shift: 17, serve: 0.95 }, { need: 4, v: [100, 126, 148, 166], twins: 1, shift: 20, serve: 0.85 }];
+  const MILD = [null, { need: 1, v: [84], twins: 0, shift: 0, serve: 1.3 }, { need: 2, v: [88, 104], twins: 0, shift: 0, serve: 1.2 }, { need: 3, v: [92, 108, 124], twins: 0, shift: 0, serve: 1.1 }];
+  const SOFT = [null, { need: 1, v: [76], twins: 0, shift: 0, serve: 1.4 }, { need: 1, v: [84], twins: 0, shift: 0, serve: 1.4 }, { need: 2, v: [84, 96], twins: 0, shift: 0, serve: 1.3 }];
+  const RULES = {
+    easy: { seek: true, still: 0, plate: 4, buffer: false, reach: 1.5, jam: 3, plan: SOFT }, mid: { seek: true, still: 0.12, plate: 6, buffer: false, reach: 1.25, jam: 1.5, plan: MILD },
+    high: { seek: false, still: 0.28, plate: 10, buffer: true, reach: 1, jam: 0, plan: HARD }, apocalypse: { seek: false, still: 0.28, plate: 14, buffer: true, reach: 1, jam: 0, plan: HARD } };
+  const rule = () => RULES[E.diff.now.id], plated = (e) => !e.dead && !e.hidden && e.mem.iron;
+  const CAP = 6, REST = 0.35;                                                // buffer size; pause a swing costs in a rally
 
-  /* ---------- "=" signs ---------- */
-  function eqGlyph(x, y, s, col) { for (const dy of [-3 * s, s]) { R(x - 4 * s - 1, y + dy - 1, 8 * s + 2, 2 * s + 2, E.INK); R(x - 4 * s, y + dy, 8 * s, 2 * s, col); R(x - 4 * s, y + dy, 8 * s, 1, "#FFFFFF"); } }
-  const drawEq = (g, x, y, p) => { const flick = Math.floor(p.clock * 14) % 2; for (let i = 1; i < 4; i++) R(x - Math.sign(p.vx) * (6 + i * 5), y + ((i + flick) % 2) * 3 - 1, 3, 1, "#FFD166"); eqGlyph(x, y + Math.round(Math.sin(p.clock * 18)), 1, flick ? "#C6FF3D" : "#FFD166"); };
-  const spitEq = (W, x, y, dir, dmg, speed = 82) => W.shoot({ x, y, vx: dir * speed, h: 26, dmg, eq: true, draw: drawEq });
+  /* ---------- signs ---------- */
+  const HEAT = ["#FFD166", "#FF9A2E", "#FF4A35", "#FF2050"], TWIN = "#FF7CE0";   // yellow, orange, red, red hot; a doubled sign is pink
+  function eqGlyph(x, y, s, col, edge = E.INK) { for (const dy of [-3 * s, s]) { R(x - 4 * s - 1, y + dy - 1, 8 * s + 2, 2 * s + 2, edge); R(x - 4 * s, y + dy, 8 * s, 2 * s, col); R(x - 4 * s, y + dy, 8 * s, 1, "#FFFFFF"); } }
+  const twin = (x, y, s, edge) => { eqGlyph(x - 5 * s, y, s, TWIN, edge); eqGlyph(x + 5 * s, y, s, TWIN, edge); };
+  const drawEq = (g, x, y, p) => { const flick = Math.floor(p.clock * 14) % 2; for (let i = 1; i < 4; i++) R(x - sgn(p.vx) * (6 + i * 5), y + ((i + flick) % 2) * 3 - 1, 3, 1, "#FFD166"); eqGlyph(x, y + Math.round(Math.sin(p.clock * 18)), 1, flick ? "#C6FF3D" : "#FFD166"); };
+  const drawTwin = (g, x, y, p) => { for (let i = 1; i < 4; i++) R(x - sgn(p.vx) * (10 + i * 5), y + 4, 3, 1, TWIN); twin(x, y, 1); if (Math.floor(p.clock * 6) % 2) E.ctext("^", x, y - 14, TWIN); };
+  const spitEq = (W, x, y, dir, dmg, speed = 82, dbl) => W.shoot({ x, y, vx: dir * speed, h: dbl ? 18 : 26, dmg, eq: true, dbl: !!dbl, life: 9, draw: dbl ? drawTwin : drawEq });
 
-  /* a falling stray "=": shadow and flash warn, then it lands. The engine runs the timing and the damage. */
-  const stray = (x, y, phase) => ({ x, y, w: 24, d: 9, h: 20, period: 4.6, phase, warn: 1.1, on: 0.3, dmg: 9,
+  /* one tone per return, higher each time */
+  const beep = (f) => () => { const ac = E.audio.ac; if (!ac) return; const at = ac.currentTime; for (const [m, d] of [[1, 0], [1.5, 0.06]]) { const o = ac.createOscillator(), v = ac.createGain(); o.type = "square"; o.frequency.value = f * m; v.gain.setValueAtTime(0.09, at + d); v.gain.exponentialRampToValueAtTime(0.001, at + d + 0.13); o.connect(v); v.connect(ac.destination); o.start(at + d); o.stop(at + d + 0.14); } };
+  [330, 440, 587, 784].forEach((f, i) => (E.audio.SFX["rally" + i] = beep(f)));
+  E.audio.SFX.rallytwin = beep(196);
+
+  /* ---------- the buffer ---------- */
+  function fill(W, n, x, y) { const f = W.flags; if (!rule().buffer) { f.buf = 0; return; } f.buf = clamp(f.buf + n, 0, CAP); f.lit = 0.4; if (n > 0 && x != null) f.drops.push({ x, y, t: 0 }); }
+  function flood(W, dt) {
+    const f = W.flags, F = f.flood;
+    if (!F) {
+      if (f.buf >= CAP && W.locked && !f.rally) { const dir = Math.random() < 0.5 ? 1 : -1; f.flood = { t: 1.6, dir, x: dir > 0 ? W.camX - 14 : W.camX + 334, hit: new Set() }; E.sfx("boss"); W.say("BUFFER FULL! JUMP THE FLOOD", 0, 0, "#FF9AA4", 1.8); }
+      return;
+    }
+    if (F.t > 0) { F.t -= dt; if (Math.floor((F.t + dt) * 4) !== Math.floor(F.t * 4)) E.sfx("warn"); if (F.t <= 0) E.sfx("splash"); return; }
+    F.x += F.dir * 150 * dt;
+    for (const h of W.standing()) {
+      const d = (h.x - F.x) * F.dir;
+      if (h.cpu && !F.hit.has(h) && d > 0 && d < 34 && !(F.said || (F.said = new Set())).has(h)) { F.said.add(h); if (Math.random() < 0.85) E.hosts.jump(h); }
+      if (!F.hit.has(h) && Math.abs(d) < 9 && h.z < 11 && !h.plat) { F.hit.add(h); E.hosts.damage(h, W.sIdx === 0 ? 3 : 8, F.dir); }
+    }
+    if (F.x < W.camX - 40 || F.x > W.camX + 360) { f.flood = null; f.buf = 0; }
+  }
+
+  /* a "=" falling from the ceiling: shadow and flash warn, it lands, then it skids along the lane like any other */
+  const stray = (x, y, phase) => ({ x, y, w: 22, d: 8, h: 20, period: 6, phase, warn: 1.1, on: 0.3, dmg: 5,
+    update(W, dt, h) {
+      if (h.state !== "on") { h.out = false; return; }
+      if (h.out || !W.locked || h.x < W.camX + 10 || h.x > W.camX + 310) return;
+      h.out = true; const t = W.standing().sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x))[0]; if (t) spitEq(W, h.x, h.y, t.x < h.x ? -1 : 1, 5, 66);
+    },
     draw(g, W, h, sx) {
       if (sx < -20 || sx > 340 || h.state === "off") return;
       const blink = Math.floor(W.t * 12) % 2;
-      E.oval(sx, h.y, 13, 3, h.state === "warn" ? (blink ? "rgba(255,61,90,.6)" : "rgba(255,209,102,.3)") : "rgba(255,209,102,.7)");
-      if (h.state === "warn") { E.ctext("!", sx, h.y - 16, blink ? E.GOLD : "#FF3D5A"); eqGlyph(sx, -10 + ((h.clock % h.period) - (h.period - 1.4)) * 30, 2, "#FFD166"); }
-      else { const u = clamp((h.clock % h.period - (h.period - h.on)) / 0.12, 0, 1); eqGlyph(sx, 30 + (h.y - 36) * u, 2, "#C6FF3D"); }
+      if (h.state === "warn") { E.oval(sx, h.y, 13, 3, blink ? "rgba(255,61,90,.6)" : "rgba(255,209,102,.3)"); E.ctext("!", sx, h.y - 16, blink ? E.GOLD : "#FF3D5A"); eqGlyph(sx, -10 + ((h.clock % h.period) - (h.period - 1.4)) * (h.y / 1.2), 2, "#FFD166"); }
     } });
 
   /* ---------- small fry ---------- */
+  /* the bugs go for the person, so signs and armour come down the player's lane, not the partner's */
+  const mark = (e, W) => { const up = players(W); return up.length ? up.sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y))[0] : E.foes.target(e); };
+  /* CRASHED APP. Armoured: slow, heavy, deaf to fists. Cracked: fast and frantic, and in the last section it restarts */
+  function arm(e, on) {
+    const d = e.def; e.mem.iron = on; e.hp = e.max = e.mem.plate = on ? rule().plate : 6;
+    Object.assign(d, on ? { art: "v2iron", label: "ARMOURED APP", col: "#8690BC", noThrow: true } : { art: "v2bean", label: "CRASHED APP", col: "#FF7C88", noThrow: false });
+  }
+  function crack(W, e, dir) {
+    arm(e, false); e.mem.again = W.sIdx === 2 && rule().buffer ? 11 : 0; E.foes.hurt(e, 0, dir, true); E.sfx("crack"); W.impact(0.08, 3);
+    W.burst(e.x, e.y - 24, 26, ["#C4CCEC", "#8690BC", E.GOLD, "#FFFFFF"]); W.say("CRACKED! NOW HIT IT", e.x, e.y - 56, E.GOLD, 1.4); W.flags.cracks = (W.flags.cracks || 0) + 1; W.stats.cracked = (W.stats.cracked || 0) + 1;
+  }
+  const app = (e, W, dt) => {
+    const t = mark(e, W), m = e.mem; if (!t) return; const dx = t.x - e.x, dy = t.y - e.y; e.face = dx < 0 ? -1 : 1;
+    if (!m.iron && m.again) { m.again -= dt; if (m.again <= 0) { m.again = 0; arm(e, true); E.sfx("lift"); W.say("RESTARTED", e.x, e.y - 56, "#C4CCEC", 1); return; } }
+    const reach = m.iron ? 40 : 34;
+    if (Math.abs(dx) < reach - 8 && Math.abs(dy) < 9) {
+      if (e.cool <= 0) E.foes.windup(e, m.iron ? 0.75 : 0.45, () => { E.sfx(m.iron ? "slam" : "punch"); e.cool = m.iron ? 2.2 : 0.9; E.foes.strike(e, reach, m.iron ? (W.sIdx ? 8 : 5) : 5); }, E.foes.ahead(e, reach));
+      return;
+    }
+    E.foes.move(e, clamp(t.x - e.face * (reach - 14), W.camX + 18, W.camX + 302), t.y, m.iron ? 21 : 50, dt);
+  };
+  function appHit(e, h, move, dmg, W) {
+    if (!e.mem.iron) return dmg;
+    const m = e.mem; m.plate -= dmg * (move === "special" ? 2 : 1); m.dent = 0.12;     // e.hp shows the plate, see update
+    if (m.plate <= 0) { crack(W, e, h.face); return false; }
+    E.sfx("block"); W.burst(e.x - h.face * 12, h.y - h.z - 30, 7, ["#C4CCEC", "#8690BC", E.WHITE]); e.x = clamp(e.x + h.face * 3, W.camX + 14, W.camX + 306);
+    return false;
+  }
+  const appOver = (e, g, x, y, W) => {
+    if (e.dead) return;
+    if (!e.mem.iron) { if (e.mem.again > 0 && e.mem.again < 5) R(x - 14, y - 45, 28 * e.mem.again / 5, 2, "#C4CCEC"); return; }
+    const u = 1 - e.mem.plate / e.max, k = Math.ceil(u * 5);          // cracks spread over the plate as it gives
+    for (let i = 0; i < k; i++) for (let j = 0; j < 5; j++) R(x - 9 + i * 4 + (j % 2) * 2, y - 32 + ((i * 7) % 11) + j * 2, 2, 2, j % 2 ? "#FFFFFF" : E.INK);
+  };
+
+  /* PADDING keeps its distance and throws its own top bar; until the bar grows back it has nothing, and runs */
+  /* e.cool < -2.5: it has waited too long (shoved against armour or the edge), so it throws from where it is */
+  const pad = (e, W, dt) => {
+    const t = mark(e, W), m = e.mem; if (!t) return; const dx = t.x - e.x, ad = Math.abs(dx); e.face = dx < 0 ? -1 : 1;
+    const inside = e.x > W.camX + 30 && e.x < W.camX + 290, slow = W.sIdx === 0;
+    if (m.bare > 0) { m.bare -= dt; e.anim = "bare"; e.animFrame = null; if (m.bare <= 0) { e.anim = null; E.sfx("lift"); } }
+    else e.anim = null;
+    if ((inside || e.cool < -2.5) && !(m.bare > 0) && e.cool <= 0 && Math.abs(t.y - e.y) < 6 && (ad > 36 || e.cool < -2.5) && ad < 300) {
+      e.anim = "throw"; e.animFrame = null;
+      return E.foes.windup(e, slow ? 1 : 0.7, () => { E.sfx("throw"); m.bare = slow ? 1.9 : 1.5; e.anim = "bare"; e.cool = slow ? 2.4 : 1.9; spitEq(W, e.x + e.face * 16, e.y, e.face, slow ? 3 : 5, slow ? 66 : 84); });
+    }
+    let tx = e.x; if (!inside) tx = W.camX + 160; else if (ad < 84) tx = e.x - e.face * 40; else if (ad > 140) tx = t.x;
+    if (tx < W.camX + 34 || tx > W.camX + 286) tx = e.x;                     // cornered: it stands there and can be caught
+    E.foes.move(e, tx, t.y, m.bare > 0 ? 40 : 30, dt);
+  };
   const moka = (e, W, dt) => {
-    const t = E.foes.target(e); if (!t) return; const d = e.def, dx = t.x - e.x; e.face = dx < 0 ? -1 : 1;
+    const t = mark(e, W); if (!t) return; const d = e.def, dx = t.x - e.x; e.face = dx < 0 ? -1 : 1;
     const inside = e.x > W.camX + 20 && e.x < W.camX + 300;
-    if (inside && Math.abs(t.y - e.y) < 6 && Math.abs(dx) < 190 && e.cool <= 0) return E.foes.windup(e, 0.75, () => { e.cool = d.cool; E.sfx("packet"); spitEq(W, e.x + e.face * 26, e.y, e.face, d.dmg); });
-    let tx = e.x; if (!inside) tx = W.camX + (e.x < W.camX + 160 ? 36 : 284); else if (Math.abs(dx) > 110) tx = t.x; else if (Math.abs(dx) < 60) tx = e.x - e.face * 20;
+    if ((inside || e.cool < -2.5) && Math.abs(t.y - e.y) < 6 && Math.abs(dx) < 300 && e.cool <= 0) {
+      const dbl = W.sIdx === 2 && (e.mem.n = (e.mem.n || 0) + 1) % 2 === 0; e.mem.dbl = dbl;
+      if (dbl && !W.flags.taught) { W.flags.taught = true; W.say("DOUBLE == : JUMP IT", 0, 0, TWIN, 2.6); }
+      return E.foes.windup(e, dbl ? 0.9 : 0.75, () => { e.mem.dbl = false; e.cool = d.cool; E.sfx("packet"); spitEq(W, e.x + e.face * 26, e.y, e.face, d.dmg, dbl ? 78 : 88, dbl); });
+    }
+    let tx = e.x; if (!inside) tx = W.camX + (e.x < W.camX + 160 ? 30 : 290); else if (Math.abs(dx) < 60) tx = e.x - e.face * 20;
     E.foes.move(e, clamp(tx, W.camX + 22, W.camX + 298), t.y, d.speed, dt);
   };
+  const mokaOver = (e, g, x, y, W) => { if (e.wind && e.mem.dbl && !e.dead) twin(x + e.face * 22, y - 40, 1); };
   const shellThink = (e, W) => {
     const t = E.foes.target(e); if (!t) return; e.face = t.x < e.x ? -1 : 1;
-    if (e.cool <= 0 && Math.abs(t.y - e.y) < 16) E.foes.windup(e, 0.8, () => { e.cool = 3.4; E.sfx("packet"); spitEq(W, e.x + e.face * 18, e.y, e.face, 7, 72); });
+    if (e.cool <= 0 && Math.abs(t.y - e.y) < 18) E.foes.windup(e, 0.8, () => { e.cool = 3.6; E.sfx("packet"); spitEq(W, e.x + e.face * 18, e.y, e.face, 7, 72); });
   };
 
   /* ---------- BAD DECODER ---------- */
+  const PLAN = new Proxy({}, { get: (_, k) => rule().plan[k] });
+  const count = (n) => (n === 1 ? "PUNCH ITS = BACK ONCE, THEN HIT THE BOSS" : "PUNCH ITS = BACK " + n + " TIMES, THEN HIT THE BOSS");
+  const teach = (p) => (rule().buffer ? ["", "PUNCH THE = WHEN IT REACHES YOU", "DOUBLE == : JUMP IT, DO NOT PUNCH", "FOUR RETURNS NOW. MIND THE WEB SHELLS"][p] : count(PLAN[p].need)), STEP = "STEP INTO THE PAINTED LANE, THEN PUNCH";
+  const PART = 17;                                                           // health per phase
+  const JAM = [0, 5, 5.6, 6.6];                                              // longer the harder it was to win
   const set = (e, mode, t) => { const m = e.mem; m.mode = mode; m.t = t; m.dur = t; };
-  const frame = (e, n) => { const m = e.mem; return Math.min(n - 1, Math.floor((1 - m.t / m.dur) * n)); };
-  function clearLinks(W) { for (const l of W.foes) if (l.type === "v2link") { l.dead = l.total = 0.01; } W.flags.chain = null; }
-  function makeChain(e, W) {
-    const [top, bot] = W.floor, mid = (top + bot) / 2, at = [[34, top + 8], [160 + (Math.random() < 0.5 ? -24 : 24), bot - 5], [286, top + 12]];
-    if (Math.random() < 0.5) at.reverse();
-    W.flags.chain = { n: 0, links: at.map(([x, y], i) => { const l = E.foes.spawn("v2link", { x: W.camX + x, y, minion: true }); l.mem.i = i; l.entered = true; return l; }) };
+  const frame = (e, n) => { const m = e.mem; return clamp(Math.floor((1 - m.t / m.dur) * n), 0, n - 1); };
+  const zone = (r) => clamp(r.v * 0.44, 40, 58) * rule().reach;                             // how far ahead of a player a swing meets the sign
+
+  function pickLane(e, W) {                                                  // chosen, and painted on the floor, before the sign comes
+    const r = W.flags.rally, up = players(W), p = PLAN[e.mem.phase];
+    if (!up.length) return false;
+    r.to = up.length > 1 ? up.find((h) => h !== r.to) || up[0] : up[0];
+    if (p.shift && !e.mem.stepped && !r.twins.has(r.wins)) { e.mem.stepped = true; W.say(STEP, 0, 0, E.GOLD, 2.6); }
+    let s = p.shift * (Math.random() < 0.5 ? -1 : 1); if (lane(W, r.to.y + s) !== r.to.y + s) s = -s;
+    r.y = lane(W, r.to.y + s); r.live = false; r.dbl = r.twins.has(r.wins); if (r.dbl) r.twins.delete(r.wins);
+    return true;
   }
-  function reaper(e, W, dt) {
-    const m = e.mem, F = E.foes, t = F.target(e); if (!t) return;
-    const phase = e.hp > 40 ? 1 : e.hp > 20 ? 2 : 3;
-    if (!m.mode) { m.phase = 1; m.leaps = 0; m.idle = 0; set(e, "idle", 1); }
-    if (phase !== m.phase) {                                 // phase change: 2 s transform, shots cleared, one coffee
-      m.phase = phase; m.leaps = 0; set(e, "change", 2); e.z = 0; e.wind = null; e.threat = null; W.shots = [];
-      E.sfx("split"); W.say(phase === 2 ? "MEMORY BUG! HIT THE LIT LINKS IN ORDER" : "IT PLANTS WEB SHELLS! SMASH THEM", W.camX + 160, 56, E.GOLD, 3);
-      W.pickups.push({ type: "coffee", x: clamp(t.x + 30, W.camX + 30, W.camX + 290), y: t.y, z: 0, taken: false });
-      clearLinks(W);
+  function serve(e, W) {
+    const p = PLAN[e.mem.phase], twins = new Set();
+    if (p.twins) { twins.add(e.mem.met ? (Math.random() * p.need) | 0 : 0); e.mem.met = true; }
+    W.flags.rally = { wins: 0, need: p.need, twins, live: false, x: e.x, y: e.y, v: p.v[0], to: null };
+    if (!pickLane(e, W)) { W.flags.rally = null; return set(e, "idle", 0.5); }
+    set(e, "serve", p.serve); E.sfx("warn");
+  }
+  function launch(e, W) {
+    const r = W.flags.rally, p = PLAN[e.mem.phase];
+    r.v = r.dbl ? 96 : p.v[r.wins]; r.dir = e.face; r.x = e.x + e.face * 38; r.h = r.dbl ? 13 : 28; r.live = true; r.clock = 0; r.early = false; r.plan = null;
+    E.sfx(r.dbl ? "rallytwin" : "rally" + r.wins); set(e, "fly", 9);
+  }
+  function lose(e, W, why, h) { W.flags.rally = null; set(e, "miss", 0.8); E.sfx("miss"); W.say(why, h ? h.x : e.x, (h ? h.y : e.y) - 78, "#FF9AA4", 1.1); W.stats.missed = (W.stats.missed || 0) + 1; }
+  function bat(h, W) {                                                       // a clean swing meets the rally sign
+    const f = W.flags, r = f.rally, b = boss(W); if (!r || !r.live || !b || helper(h)) return false;
+    const a = (r.x - h.x) * h.face; if (Math.abs(r.y - h.y) > 10 || a < -8 || a > zone(r) || h.z > 34) return false;
+    if (r.dbl) { if (h.z > 8) return false; W.burst(r.x, r.y - 20, 24, [TWIN, "#FFFFFF"]); E.hosts.damage(h, 14, r.dir, true); lose(b, W, "== JUMP IT", h); return true; }
+    r.live = false; r.wins++; r.by = h; r.x0 = r.x; r.back = 0; r.y = lane(W, h.y); r.h = 28;
+    const win = r.wins >= r.need, d = Math.abs(b.x - r.x); set(b, "back", Math.max(0.55, d / 240));
+    E.sfx("block"); E.sfx("rally" + Math.min(3, r.wins)); W.burst(r.x, r.y - 28, 16, [HEAT[Math.min(3, r.wins - 1)], "#FFFFFF"]); W.impact(0.05, win ? 3 : 1); E.power.gain(h, 6);
+    W.say(win ? "WINNER!" : r.wins + " OF " + r.need, h.x, h.y - 80, E.GOLD, 0.8); W.stats.rallied = (W.stats.rallied || 0) + 1;
+    if (!win) { r.bx = r.x; r.by0 = r.y; r.lane0 = r.y; const y = r.y; pickLane(b, W); r.next = r.y; r.y = y; }
+    return true;
+  }
+  function fly(e, W, dt) {
+    const r = W.flags.rally; if (!r) return set(e, "idle", 0.6);
+    r.clock += dt; r.x += r.dir * r.v * dt;
+    for (const h of players(W)) {
+      if (swinging(h, W) && bat(h, W)) return;
+      if (Math.abs(r.x - h.x) < 8 && Math.abs(r.y - h.y) < 11 && h.z < (r.dbl ? 9 : 20) && !(h.inv > 0)) { E.hosts.damage(h, 14, r.dir, true); W.burst(h.x, h.y - 30, 14, [HEAT[Math.min(3, r.wins)], "#FFFFFF"]); return lose(e, W, r.dbl ? "== JUMP IT" : "MISSED", h); }
     }
-    m.t -= dt; e.cool = Math.max(e.cool, 0);
+    if ((r.x - r.to.x) * r.dir < 34 && r.x > W.camX - 12 && r.x < W.camX + 332) return;
+    if (r.dbl) { r.live = false; if (!pickLane(e, W)) { W.flags.rally = null; return set(e, "idle", 0.5); } set(e, "again", 0.65); }   // cleared it: the real one follows
+    else { fill(W, 2, clamp(r.x, W.camX + 10, W.camX + 310), r.y - 26); lose(e, W, "GOT PAST YOU", r.to); }
+  }
+  const leap = (e, W, x, y, t) => { const m = e.mem; set(e, "crouch", t); m.tx = clamp(x, W.camX + 54, W.camX + 252); m.ty = y; E.sfx("warn"); };
+  const away = (e, W, h, t) => leap(e, W, h.x < W.camX + 153 ? W.camX + 252 : W.camX + 54, mid(W), t);
+
+  function reaper(e, W, dt) {
+    const m = e.mem, F = E.foes, up = players(W), t = up.slice().sort((a, b) => Math.abs(a.x - e.x) - Math.abs(b.x - e.x))[0] || F.target(e); if (!t) return;
+    const phase = e.hp > 2 * PART ? 1 : e.hp > PART ? 2 : 3, f = W.flags;
+    if (!m.mode) { m.phase = phase; m.told = 0; m.swung = 9; set(e, "idle", 1); }
+    if (phase !== m.phase) {                                                 // phase change: 2 s transform, everything cleared, one coffee
+      m.phase = phase; m.met = false; f.rally = null; set(e, "change", 2); e.z = 0; e.wind = null; e.threat = null; m.ring = null; W.shots = []; f.eqs = []; f.buf = 0;
+      E.sfx("split"); W.pickups.push({ type: "coffee", x: clamp(t.x + 30, W.camX + 30, W.camX + 290), y: t.y, z: 0, taken: false });
+    }
+    m.t -= dt; m.swung += dt; e.cool = Math.max(e.cool, 0);
+    const r = f.rally, turn = () => { e.face = t.x < e.x ? -1 : 1; }, slide = (y) => { e.y += clamp(y - e.y, -46 * dt, 46 * dt); };
     switch (m.mode) {
-      case "idle": {
-        e.anim = "idle"; e.animFrame = Math.floor(e.clock * 5) % 4; e.face = t.x < e.x ? -1 : 1;
-        if (phase === 2 && !W.flags.chain) makeChain(e, W);
+      case "idle": case "miss": {
+        turn(); e.anim = "idle"; e.animFrame = Math.floor(e.clock * (m.mode === "miss" ? 12 : 5)) % 4;
+        if (m.told !== phase) { m.told = phase; W.say(teach(phase), 0, 0, phase === 2 && rule().buffer ? TWIN : E.GOLD, 3.4); }
+        const off = e.x > W.camX + 254 ? -1 : e.x < W.camX + 52 ? 1 : 0; if (off) { e.x += off * 62 * dt; e.anim = "walk"; }   // it stands where all of it shows
+        if (m.t > 0 || f.flood || off) break;
+        const d = Math.abs(t.x - e.x), near = Math.abs(t.y - e.y) < 15;
+        if (!up.length) { if (d < 62 && near) slash(e); else leap(e, W, t.x, t.y, 0.9); break; }   // nobody to rally with: it goes for whoever still stands
+        if (d < 92) { if (near && d < 66 && !m.cut) { m.cut = true; slash(e); } else { m.cut = false; away(e, W, t, 0.75); } break; }
+        m.cut = false;
+        if (phase === 3 && !m.planted && W.foes.filter((q) => q.type === "v2shell" && !q.dead).length < 2) { m.planted = true; set(e, "plant", 0.7); break; }
+        m.planted = false; serve(e, W); break;
+      }
+      case "serve": case "again": {                                          // mouth spits the first one, the arm bats the rest
+        const q = 1 - m.t / m.dur; e.face = r && r.to.x < e.x ? -1 : 1; if (!r) { set(e, "idle", 0.5); break; } slide(r.y);
+        if (m.mode === "serve") { e.anim = "spit"; e.animFrame = q < 0.45 ? 0 : 1; } else { e.anim = "wind"; e.animFrame = q < 0.4 ? 0 : 1; }
+        if (m.t <= 0) { m.swung = m.mode === "again" ? 0 : 9; m.spat = m.mode === "serve"; launch(e, W); }
+        break;
+      }
+      case "fly": if (m.swung < 0.34) { e.anim = "slash"; e.animFrame = m.swung < 0.1 ? 2 : m.swung < 0.22 ? 3 : 4; } else { e.anim = m.spat && r && r.clock < 0.3 ? "spit" : "idle"; e.animFrame = e.anim === "spit" ? 2 : Math.floor(e.clock * 5) % 4; } fly(e, W, dt); break;
+      case "back": {                                                         // the sign comes home: the arm draws back, wide open, before it answers
+        if (!r) { set(e, "idle", 0.5); break; }
+        const u = clamp(1 - m.t / m.dur, 0, 1), win = r.wins >= r.need; r.back = u; r.x = r.x0 + (e.x + e.face * (win ? 26 : 40) - r.x0) * u; slide(r.y);
+        e.anim = "wind"; e.animFrame = u < 0.35 ? 0 : 1;
+        for (const s of W.foes) if (s.type === "v2shell" && !s.dead && Math.abs(s.x - r.x) < 16 && Math.abs(s.y - r.y) < 14) F.hurt(s, 4, -e.face, true);   // your return clears what stands in its lane
         if (m.t > 0) break;
-        if ((m.spit = (m.spit || 0) + 1) % 3 === 1) { set(e, "spit", 1.2); m.fired = false; E.sfx("warn"); break; }
-        if (Math.abs(t.x - e.x) < 62 && Math.abs(t.y - e.y) < 14 && Math.random() < 0.65) {
-          set(e, "slash", 1.1); e.threat = { x0: Math.min(e.x, e.x + e.face * 64), x1: Math.max(e.x, e.x + e.face * 64), y: e.y, d: 14, t: 0.75 }; E.sfx("warn");
-        } else { set(e, "crouch", phase === 3 ? 0.65 : 0.85); const aim = W.standing()[Math.random() * W.standing().length | 0] || t; m.tx = clamp(aim.x, W.camX + 56, W.camX + 264); m.ty = aim.y; E.sfx("warn"); }
+        if (win) { f.rally = null; m.swung = 9; set(e, "stuck", JAM[m.phase] + rule().jam); E.sfx("slam"); E.sfx("ready"); W.impact(0.12, 5); W.burst(e.x + e.face * 30, e.y - 50, 40, [E.GOLD, "#FF7A3A", "#FFFFFF"]); W.say("DRAWER JAMMED! HIT IT", e.x, 64, E.GOLD, 2); }
+        else { r.y = r.next; m.swung = 0; m.spat = false; if (r.dbl || players(W).length) launch(e, W); else { f.rally = null; set(e, "idle", 0.5); } }
         break;
       }
       case "slash": {
         const q = m.dur - m.t; e.anim = "slash"; e.animFrame = q < 0.35 ? 0 : q < 0.75 ? 1 : q < 0.85 ? 2 : q < 0.95 ? 3 : 4;
         if (e.threat) { e.threat.t = 0.75 - q; if (q >= 0.75) { e.threat = null; E.sfx("kick"); F.strike(e, 64, 14, 15); } }
-        if (m.t <= 0) set(e, "idle", phase === 3 ? 0.5 : 0.9);
-        break;
-      }
-      case "spit": {                                         // three "=" across the lanes: dodge or punch them back
-        const q = m.dur - m.t; e.anim = "spit"; e.animFrame = q < 0.4 ? 0 : q < 0.8 ? 1 : 2;
-        if (!m.fired && q >= 0.8) { m.fired = true; E.sfx("packet"); [[0, 92], [-16, 70], [16, 70]].forEach(([dy, v]) => spitEq(W, e.x + e.face * 36, clamp(e.y + dy, W.floor[0] + 2, W.floor[1] - 2), e.face, 7, v)); }
-        if (m.t <= 0) set(e, "idle", phase === 3 ? 0.5 : 0.8);
+        if (m.t <= 0) set(e, "idle", 0.2);
         break;
       }
       case "crouch": e.anim = "crouch"; e.animFrame = frame(e, 3); e.face = m.tx < e.x ? -1 : 1; if (m.t <= 0) { m.x0 = e.x; m.y0 = e.y; set(e, "leap", 0.8); E.sfx("jump"); e.threat = { x0: m.tx - 64, x1: m.tx + 64, y: m.ty, d: 60, t: 0.8, jump: true }; } break;
@@ -11904,32 +14009,33 @@ window.EKit || (window.EKit = (function () {
         const u = 1 - Math.max(0, m.t) / m.dur; e.anim = "leap"; e.animFrame = Math.min(3, u * 4 | 0);
         e.x = m.x0 + (m.tx - m.x0) * u; e.y = m.y0 + (m.ty - m.y0) * u; e.z = Math.sin(Math.PI * u) * 34; if (e.threat) e.threat.t = m.t;
         if (m.t <= 0) {
-          e.z = 0; e.threat = null; m.leaps++; E.sfx("slam"); W.burst(e.x, e.y - 3, 24, ["#C4CCE4", "#FFD166", "#35E6FF"]); m.ring = { x: e.x, y: e.y, t: 0, hit: new Set() };
+          e.z = 0; e.threat = null; E.sfx("slam"); W.burst(e.x, e.y - 3, 24, ["#C4CCE4", "#FFD166", "#35E6FF"]); m.ring = { x: e.x, y: e.y, t: 0, hit: new Set() };
           for (const h of W.standing()) if (Math.abs(h.x - e.x) < 22 && Math.abs(h.y - e.y) < 12 && h.z < 20) { E.hosts.damage(h, 14, h.x < e.x ? -1 : 1); m.ring.hit.add(h); }
-          E.props.smash(e.x, e.y, 30, new Set(), 1);
-          const jam = phase !== 2 && m.leaps >= 2;
-          if (jam) { m.leaps = 0; set(e, "stuck", 4.4); W.say("MEMORY DRAWER JAMMED! HIT IT", e.x, 64, E.GOLD, 1.6); E.sfx("ready"); }
-          else if (phase === 3 && W.foes.filter((f) => f.type === "v2shell" && !f.dead).length < 2) set(e, "plant", 0.9);
-          else set(e, "land", 0.6);
+          E.props.smash(e.x, e.y, 30, new Set(), 1); set(e, "land", 0.6);
         }
         break;
       }
-      case "land": e.anim = "land"; e.animFrame = frame(e, 4); if (m.t <= 0) set(e, "idle", phase === 2 ? 1.6 : 0.7); break;
-      case "plant": e.anim = "plant"; e.animFrame = frame(e, 5); if (m.t <= 0) { const s = F.spawn("v2shell", { x: clamp(e.x + e.face * 46, W.camX + 24, W.camX + 296), y: e.y, minion: true }); s.cool = 2; W.say("WEB SHELL!", s.x, s.y - 44, E.CY, 1); set(e, "idle", 0.6); } break;
-      case "stuck": e.anim = "stuck"; e.animFrame = Math.floor(e.clock * 7) % 3; if (m.t <= 0) { set(e, "idle", 0.6); if (phase === 2) clearLinks(W); } break;
-      case "change": e.anim = "crouch"; e.animFrame = Math.floor(e.clock * 10) % 3; if (m.t <= 0) set(e, "idle", 0.8); break;
+      case "land": e.anim = "land"; e.animFrame = frame(e, 4); turn(); if (m.t <= 0) set(e, "idle", 0.5); break;
+      case "plant": e.anim = "plant"; e.animFrame = frame(e, 5);
+        if (m.t <= 0) {                                                      // one beside it, the next across the room, so their shots cross yours
+          const has = W.foes.some((q) => q.type === "v2shell" && !q.dead), far = e.x < W.camX + 160 ? 296 : 24, x = has ? W.camX + far : clamp(e.x + e.face * 50, W.camX + 24, W.camX + 296);
+          const s = F.spawn("v2shell", { x, y: has ? W.floor[0] + 6 : W.floor[1] - 4, minion: true }); s.cool = 1.6; s.entered = true; W.burst(s.x, s.y - 20, 16, [E.CY, "#FFFFFF"]); W.say("WEB SHELL!", s.x, s.y - 44, E.CY, 1); set(e, "idle", 0.4);
+        } break;
+      case "stuck": e.anim = "stuck"; e.animFrame = Math.floor(e.clock * 7) % 3; if (m.t <= 0) away(e, W, t, 0.75); break;
+      case "change": e.anim = "crouch"; e.animFrame = Math.floor(e.clock * 10) % 3; if (m.t <= 0) away(e, W, t, 0.6); break;
     }
-    if (m.ring) {                                            // shockwave: jump it
-      const r = m.ring; r.t += dt; const rad = 16 + r.t * 170;
-      for (const h of W.standing()) if (!r.hit.has(h) && h.z < 10 && !h.plat && Math.abs(Math.hypot(h.x - r.x, (h.y - r.y) * 2.6) - rad) < 7) { r.hit.add(h); E.hosts.damage(h, 10, h.x < r.x ? -1 : 1); }
-      if (r.t > 0.45) m.ring = null;
+    if (m.ring) {                                                            // shockwave: jump it
+      const q = m.ring; q.t += dt; const rad = 16 + q.t * 170;
+      for (const h of W.standing()) if (!q.hit.has(h) && h.z < 10 && !h.plat && Math.abs(Math.hypot(h.x - q.x, (h.y - q.y) * 2.6) - rad) < 7) { q.hit.add(h); E.hosts.damage(h, 10, h.x < q.x ? -1 : 1); }
+      if (q.t > 0.45) m.ring = null;
     }
   }
+  const slash = (e) => { set(e, "slash", 1.1); e.threat = { x0: Math.min(e.x, e.x + e.face * 64), x1: Math.max(e.x, e.x + e.face * 64), y: e.y, d: 14, t: 0.75 }; E.sfx("warn"); };
   function reaperHit(e, h, move, dmg, W) {
     const m = e.mem;
-    if (m.mode !== "stuck") { E.sfx("block"); W.burst(e.x - h.face * 18, h.y - h.z - 36, 5, ["#8690BC", E.WHITE]); if (W.t - (m.clink || 0) > 2) { m.clink = W.t; W.say(m.phase === 2 ? "BREAK THE CHAIN FIRST" : "WAIT FOR THE DRAWER TO JAM", e.x, 76, E.WHITE, 1); } return false; }
-    const floor = m.phase === 1 ? 40 : m.phase === 2 ? 20 : 0;   // overflow past a phase line is lost
-    return Math.min(dmg, e.hp - floor);
+    if (m.mode !== "stuck") { E.sfx("block"); W.burst(e.x - h.face * 18, h.y - h.z - 36, 5, ["#8690BC", E.WHITE]); if (!h.cpu && W.t - (m.clink || -9) > 4) { m.clink = W.t; W.say("PUNCH THE FLYING = BACK FIRST. THEN IT IS OPEN", 0, 0, E.WHITE, 2); } return false; }
+    const floor = (3 - m.phase) * PART;               // overflow past a phase line is lost
+    return Math.min(dmg, (e.hp - floor) / 0.75);
   }
   const reaperUnder = (e, g, x, y, W) => {
     const m = e.mem, b = Math.floor(W.t * 10) % 2;
@@ -11938,99 +14044,207 @@ window.EKit || (window.EKit = (function () {
     if (!e.dead && m.mode === "stuck") E.oval(x, Math.round(e.y), 46, 8, b ? "rgba(255,209,102,.45)" : "rgba(255,209,102,.2)");
   };
   const reaperOver = (e, g, x, y, W) => {
-    if (e.dead) return;
-    if (e.mem.mode === "stuck") { const hx = x + e.face * 36, hy = y - 58; if (Math.floor(W.t * 6) % 2) E.ctext("V", hx, hy - 36, E.GOLD, 2); R(x - 24, y - 6, 48 * Math.max(0, e.mem.t / 4.4), 2, E.GOLD); }
-    if (e.mem.mode === "change") for (let i = 0; i < 20; i++) { const u = (W.t * 1.5 + i / 20) % 1; R(x + Math.sin(i * 2.4) * 40 * (1 - u * 0.5), y - u * 130, 2, 4, i % 2 ? "#C6FF3D" : "#FFD166"); }
+    if (e.dead) return; const m = e.mem, r = W.flags.rally;
+    if (m.mode === "stuck") { const hx = x + e.face * 36, hy = y - 58; if (Math.floor(W.t * 6) % 2) E.ctext("V", hx, hy - 36, E.GOLD, 2); R(x - 24, y - 6, 48 * Math.max(0, m.t / m.dur), 2, E.GOLD); }
+    if (m.mode === "change") for (let i = 0; i < 20; i++) { const u = (W.t * 1.5 + i / 20) % 1; R(x + Math.sin(i * 2.4) * 40 * (1 - u * 0.5), y - u * 130, 2, 4, i % 2 ? "#C6FF3D" : "#FFD166"); }
+    if (r && r.to && !r.to.down && !r.dbl && (m.mode === "serve" || m.mode === "again" || m.mode === "fly" || (m.mode === "back" && r.wins < r.need))) {
+      const h = r.to, ly = !r.live && r.next != null && m.mode === "back" ? r.next : r.y, gap = ly - h.y;
+      if (Math.abs(gap) > 10) {                                              // not in the lane yet: arrows in front of the player's feet, drawn over everybody
+        const s = sgn(gap), hx = Math.round(h.x - W.camX) + sgn(e.x - h.x) * 27, k = Math.floor(W.t * 9) % 3, c = HEAT[r.wins], a = Math.round(h.y);
+        const chev = (y0, col, o) => { for (let j = 0; j < 6; j++) for (const q of [-1, 1]) R(hx + q * j * 2 - 1 - o, y0 - s * j - o, 3 + o * 2, 3 + o * 2, col); };
+        for (let i = 0; i < 3; i++) chev(a + s * (i * 6), "#0A0C14", 1);
+        for (let i = 0; i < 3; i++) chev(a + s * (i * 6), i === k ? "#FFFFFF" : c, 0);
+      }
+    }
+    if (r && !r.live && (m.mode === "serve" || m.mode === "again" || (m.mode === "back" && r.wins < r.need))) {   // the colour of what is coming, gathering at the mouth or on the raised arm
+      const u = 1 - m.t / m.dur, hx = x + e.face * (m.mode === "serve" ? 38 : -34), hy = y - (m.mode === "serve" ? 62 : 88), c = r.dbl ? TWIN : HEAT[r.wins];
+      for (let i = 0; i < 8; i++) { const a = i * 0.785 + W.t * 5, d = 18 * (1 - u) + 7; R(hx + Math.cos(a) * d, Math.max(52, hy) + Math.sin(a) * d * 0.7, 2, 2, c); }
+      if (r.dbl) twin(hx, Math.max(56, hy), 1); else eqGlyph(hx, Math.max(56, hy), 1, c);
+    }
   };
-  const linkThink = (e, W) => {
-    const c = W.flags.chain; if (!c) return;
-    const lit = e.mem.i === c.n, done = e.mem.i < c.n;
-    e.anim = done ? "walk" : lit ? "attack" : "idle"; e.animFrame = Math.floor(e.clock * 8); e.hidden = !lit;
-  };
-  function linkHit(e, h, move, dmg, W) {
-    const c = W.flags.chain; if (!c || e.mem.i !== c.n) return false;
-    c.n++; e.hidden = true; e.anim = "walk"; E.sfx("block"); W.burst(e.x, e.y - 26, 16, [E.GOLD, "#FFFFFF"]); W.say(["INPUT", "DECODER", "HEAP"][e.mem.i] + " LINKED", e.x, e.y - 52, E.LIME, 1);
-    const b = boss(W);
-    if (c.n >= 3 && b) { set(b, "stuck", 4.6); b.z = 0; b.threat = null; b.mem.ring = null; E.sfx("slam"); W.say("DRAWER FORCED OPEN! HIT IT", b.x, 64, E.GOLD, 1.8); for (const l of c.links) { l.anim = "walk"; l.hidden = true; } }
-    return false;
+
+  /* ---------- swings ---------- */
+  const swinging = (h, W) => { const s = W.flags.sw && W.flags.sw[h.i]; return !!(h.act && s && W.t - s.t < 0.18); };
+  function batShot(h, W) {
+    const f = W.flags, s = f.sw[h.i]; let did = false;
+    for (const p of W.shots) {
+      const a = (p.x - h.x) * h.face; if (!p.eq || p.dbl || p.life <= 0 || Math.abs(p.y - h.y) > 13 || a < -6 || a > 44 || h.z > 30) continue;
+      if (!s.clean) { if (!p.fum && !h.cpu) { p.fum = true; W.say("FUMBLED", h.x, h.y - 80, "#FF9AA4", 0.8); if (W.t - (f.fumT || -9) > 8) { f.fumT = W.t; W.say("MASHING FUMBLES IT. ONE CLEAN PUNCH", 0, 0, E.WHITE, 2); } } continue; }
+      p.life = 0; p.batted = true; did = true; const weak = helper(h), dir = h.face; let vy = 0;
+      if (!human(W)) { const e = W.foes.find((e) => !e.dead && e.mem.iron && (e.x - p.x) * dir > 0); if (e) vy = (e.y - p.y) / Math.max(0.2, Math.abs(e.x - p.x) / 220); }   // the computers aim a little
+      const goal = !weak && !h.cpu && rule().seek && W.foes.filter((e) => plated(e) && e.x > W.camX - 4 && e.x < W.camX + 324).sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x))[0];
+      f.back.push({ x: p.x, y: p.y, h: 26, vx: dir * 220, vy, by: h, t: goal ? 2.5 : 1.4, weak, goal }); E.sfx("block"); W.say("RETURNED!", h.x, h.y - 80, E.GOLD, 0.7); E.power.gain(h, 4); if (!weak) fill(W, -1); W.stats.batted = (W.stats.batted || 0) + 1;
+    }
+    return did;
+  }
+  function onAttack(h, kind) {
+    const W = W0, f = W.flags, s = f.sw && f.sw[h.i]; if (!s) return true;
+    const dur = kind === "kick" ? 0.36 : 0.26, r = f.rally, live = r && !helper(h);
+    if (live) {
+      if (W.t < s.ready) { s.ready = Math.max(s.ready, W.t + 0.3); s.shut = W.t; if (!h.cpu && ++s.mash === 4) W.say("MASHING MISSES. ONE PUNCH, WELL TIMED", 0, 0, E.WHITE, 2.2); return false; }   // still recovering: pressing again only makes it longer
+      s.ready = W.t + dur + REST; s.mash = 0;
+    }
+    s.clean = h.cpu || !rule().still || W.t - s.last > dur + rule().still; s.last = s.t = W.t;
+    // turn to meet a sign coming down this lane
+    const q = live && r.live ? r : W.shots.filter((p) => p.eq && !p.dbl && Math.abs(p.y - h.y) < 13 && Math.abs(p.x - h.x) < 48 && (h.x - p.x) * p.vx > 0)[0];
+    if (q && Math.abs(q.y - h.y) < 14 && Math.abs(q.x - h.x) < 100 && !W.foes.some((e) => !e.dead && !e.def.boss && Math.abs(e.x - h.x) < 34 && Math.abs(e.y - h.y) < 10 && (e.x - h.x) * (q.x - h.x) < 0)) h.face = sgn(q.x - h.x);
+    if (live && r.live && !r.dbl && !r.early && Math.abs(r.y - h.y) < 14) { const a = Math.abs(r.x - h.x); if (a > zone(r) + r.v * 0.18 && a < zone(r) + 70) { r.early = true; W.say("TOO EARLY", h.x, h.y - 80, E.WHITE, 0.7); } }
+    if (kind === "jumpkick") return true;
+    if (live) { h.act = kind; h.t = 0; h.landed = new Set(); h.noStrike = false; h.queued = false; h.combo = 0; E.sfx(kind); bat(h, W) || batShot(h, W); return false; }   // in a rally a swing is only ever a swing: it never picks things up
+    if (W.shots.some((p) => p.eq) && s.clean) { const g = h.hold; if (batShot(h, W) && !g) { h.act = kind; h.t = 0; h.landed = new Set(); h.noStrike = false; h.queued = false; h.combo = 1; h.comboT = 0.6; E.sfx(kind); return false; } }
+    return true;
   }
 
-  const reset = (W) => { W.flags.back = []; W.flags.chain = null; };
+  /* the computers. Beside a person: stay out of the rally lane and clear web shells. On their own: one of them plays */
+  function guide(h, W, partner) {
+    const f = W.flags, b = boss(W);
+    if (b) {
+      const m = b.mem, r = f.rally; if (m.mode === "stuck" || m.mode === "change") return null;
+      const sh = W.foes.filter((e) => e.type === "v2shell" && !e.dead).sort((p, q) => Math.abs(p.x - h.x) - Math.abs(q.x - h.x))[0], play = !helper(h) && r && r.to === h;
+      if (sh && !play) { const s = sh.x < W.camX + 40 ? 1 : sh.x > W.camX + 280 ? -1 : h.x < sh.x ? -1 : 1; return { x: sh.x + s * 28, y: sh.y, tol: 4, face: -s, act: "punch", wait: helper(h) ? 0.9 : 0.5 }; }
+      const side = b.x > W.camX + 160 ? 1 : -1;                              // which side the boss stands on
+      if (play) return { x: W.camX + 160 - side * 40, y: r.live ? r.y : m.mode === "back" && r.next != null ? r.next : r.y, tol: 4, face: sgn(b.x - h.x) };
+      if (partner.down) return null;
+      const lead = W.hosts[1 - h.i], y = lead.y > mid(W) ? W.floor[0] + 5 : W.floor[1] - 5;
+      return { x: clamp(lead.x - side * 34, W.camX + 24, W.camX + 296), y, tol: 6, face: sgn(b.x - h.x) };
+    }
+    return null;                                                             // armour gives under ordinary blows: fight as usual
+  }
+  function cpus(W) {
+    const f = W.flags, r = f.rally;
+    for (const h of W.standing()) {
+      if (!h.cpu) continue;
+      if (r && r.live && !helper(h) && Math.abs(r.y - h.y) < 9 && (h.x - r.x) * r.dir > -4) {
+        const p = r.plan || (r.plan = {}), d = Math.abs(h.x - r.x); if (p[h.i] == null) p[h.i] = Math.random() < 0.87;
+        if (p[h.i] && !h.act) { if (r.dbl) { if (d < r.v * 0.3) E.hosts.jump(h); } else if (d < zone(r) * 0.75) { h.face = -r.dir; E.hosts.attack(h, "punch"); } }
+        continue;
+      }
+      if (r) continue;
+      for (const p of W.shots) if (p.eq && !p.dbl && !h.act && Math.abs(p.y - h.y) < 13 && Math.abs(p.x - h.x) < 38 && !(p.tried || (p.tried = {}))[h.i]) { p.tried[h.i] = true; if (Math.random() < (helper(h) ? 0.15 : 0.85)) { h.face = p.x > h.x ? 1 : -1; E.hosts.attack(h, "punch"); } }
+    }
+  }
+
+  const reset = (W) => Object.assign(W.flags, { back: [], rally: null, buf: 0, lit: 0, drops: [], flood: null, eqs: [], dry: 0, leak: 0, clink: -9, clinks: 0, cracks: 0, fumT: -9, taught: false, wave: -1, sw: W.hosts.map(() => ({ last: -9, t: -9, ready: -9, shut: -9, mash: 0, clean: true })) });
 
   STAGE("v2-roastery", {
     title: "6 THE BACK OFFICE", subtitle: "JAVA4SHELL", paintGaps: true,
     types: {
-      v2bean: { art: "v2bean", label: "CRASHED APP", cve: "", col: "#FF7C88", hp: 6, brain: "melee", speed: 34, hw: 12, tall: 40, reach: 36, dmg: 8, windup: 0.5, cool: 1.7, sound: "punch" },
-      v2pad: { art: "v2pad", label: "PADDING", cve: "", col: E.GOLD, hp: 6, brain: "melee", speed: 38, hw: 13, tall: 40, reach: 36, dmg: 8, windup: 0.5, cool: 1.8, sound: "punch" },
-      v2moka: { art: "v2moka", label: "BASE64", cve: "", col: E.LIME, hp: 9, think: moka, speed: 22, hw: 15, tall: 62, dmg: 9, cool: 2.8 },
+      v2bean: { art: "v2iron", label: "ARMOURED APP", cve: "", col: "#8690BC", hp: 6, think: app, onHit: appHit, over: appOver, spawn: (e) => arm(e, true), speed: 21, hw: 13, tall: 40 },
+      v2pad: { art: "v2pad", label: "PADDING", cve: "", col: E.GOLD, hp: 5, think: pad, speed: 34, hw: 13, tall: 40 },
+      v2moka: { art: "v2moka", label: "BASE64", cve: "", col: E.LIME, hp: 9, think: moka, over: mokaOver, speed: 22, hw: 15, tall: 62, dmg: 7, cool: 2.3 },
       v2shell: { art: "v2shell", label: "WEB SHELL", cve: "", col: E.CY, hp: 3, think: shellThink, speed: 0, hw: 13, tall: 36, noThrow: true },
-      v2link: { art: "v2link", label: "LINK", cve: "", col: E.GOLD, hp: 999, think: linkThink, onHit: linkHit, speed: 0, hw: 11, tall: 44, depth: 12, noThrow: true, noSpecial: true, boss: false },
-      v2reaper: { art: "v2reaper", label: "BAD DECODER", cve: "CVE-2026-114938", col: "#FF9078", hp: 60, think: reaper, onHit: reaperHit, under: reaperUnder, over: reaperOver, boss: true, hw: 30, tall: 100, depth: 16, speed: 30 },
+      v2reaper: { art: "v2reaper", label: "BAD DECODER", cve: "CVE-2026-114938", col: "#FF9078", hp: 3 * PART, checkpoints: [2 * PART, PART], think: reaper, onHit: reaperHit, under: reaperUnder, over: reaperOver, boss: true, hw: 30, tall: 100, depth: 16, speed: 30 },
     },
     sections: [
-      { at: 120, text: "STRAY = SIGNS: PUNCH THEM BACK", waves: [["v2pad", "v2bean"], ["v2moka", "v2bean", "v2pad"]] },
-      { at: 560, text: "MIND THE OPEN TILES AND LIVE CABLES", waves: [["v2bean", "v2moka", "v2pad"], [{ type: "v2moka", side: "L" }, "v2moka", "v2bean", "v2pad"]] },
-      { at: 1000, text: "THE APPS ARE GOING DOWN", waves: [["v2pad", "v2bean", "v2pad", "v2moka"], ["v2moka", { type: "v2bean", side: "L" }, "v2moka", "v2pad"]] },
-      { at: 1280, boss: "v2reaper", text: "HIT THE MEMORY DRAWER WHEN IT JAMS OPEN" },
+      // 1: one thrower, slow signs, small damage; then the first armour; then both
+      { at: 120, text: "THEY THROW = SIGNS. PUNCH ONE TO SEND IT BACK", waves: [[{ type: "v2pad", side: "R" }], [{ type: "v2bean", side: "R" }, { type: "v2pad", side: "R", delay: 1.4 }], [{ type: "v2bean", side: "R" }, { type: "v2bean", side: "R", delay: 2.2 }, { type: "v2moka", side: "R", delay: 1 }]] },
+      // 2: crossfire. Senders hold both ends, armour walks up the middle
+      { at: 560, text: "THEY THROW FROM BOTH SIDES NOW", waves: [[{ type: "v2moka", side: "L", y: 142 }, { type: "v2moka", side: "R", y: 160 }, { type: "v2bean", side: "R", delay: 1.5 }], [{ type: "v2pad", side: "L" }, { type: "v2bean", side: "R" }, { type: "v2bean", side: "L", delay: 2 }, { type: "v2pad", side: "R", delay: 1 }, { type: "v2moka", side: "R", delay: 4 }]] },
+      // 3: the buffer leaks full by itself, cracked apps restart, and doubled signs turn up
+      { at: 1000, get text() { return rule().buffer ? "THE BUFFER LEAKS. EACH RETURN DRAINS IT" : "ARMOUR ON BOTH SIDES. KEEP HITTING"; }, waves: [[{ type: "v2bean", side: "R" }, { type: "v2pad", side: "R" }, { type: "v2bean", side: "L", delay: 1.6 }], [{ type: "v2moka", side: "R" }, { type: "v2bean", side: "L", delay: 1 }, { type: "v2bean", side: "R", delay: 2.4 }, { type: "v2moka", side: "L", delay: 3.5 }, { type: "v2pad", side: "R", delay: 5 }]] },
+      { at: 1280, boss: "v2reaper", text: "PUNCH ITS = BACK, THEN HIT IT WHILE IT IS OPEN" },
     ],
     hazards: [
-      { type: "vent", style: "zap", x: 372, y: 141, w: 24, d: 10, period: 3.8, dmg: 9 },
       { type: "vent", style: "zap", x: 700, y: 160, w: 24, d: 10, period: 3.8, phase: 1.2, dmg: 9 },
       { type: "vent", style: "zap", x: 790, y: 141, w: 24, d: 10, period: 3.8, phase: 2.6, dmg: 9 },
       { type: "vent", style: "zap", x: 1190, y: 158, w: 24, d: 10, period: 4.2, dmg: 9 },
       { type: "belt", x: 1010, y: 148, w: 150, h: 14, v: -22 },
-      stray(300, 156, 0), stray(640, 140, 1.5), stray(870, 162, 3), stray(1110, 138, 2.2),
+      stray(640, 146, 1.5), stray(850, 162, 4), stray(1110, 142, 2.2),
     ],
     props: [
       { kind: "crate", x: 150, y: 138, drop: "coffee" }, { kind: "drum", x: 214, y: 162 }, { kind: "keyboard", x: 330, y: 166 }, { kind: "extinguisher", x: 408, y: 135 },
       { kind: "vending", x: 540, y: 134 }, { kind: "monitor", x: 590, y: 166 }, { kind: "crate", x: 660, y: 136, drop: "patch" }, { kind: "battery", x: 840, y: 136 }, { kind: "parcel", x: 880, y: 164, drop: "coffee" },
       { kind: "powerbox", x: 1030, y: 134 }, { kind: "server", x: 1090, y: 134, drop: "coffee" }, { kind: "crowbar", x: 1170, y: 140 }, { kind: "monitor", x: 1232, y: 164 },
-      { kind: "crate", x: 1310, y: 134, drop: "health" }, { kind: "server", x: 1570, y: 134 }, { kind: "extinguisher", x: 1520, y: 168, drop: "coffee" },
+      { kind: "crate", x: 1310, y: 134, drop: "health" }, { kind: "server", x: 1570, y: 134, drop: "coffee" },
     ],
     pickups: [
       { type: "coffee", x: 270, on: true }, { type: "firewall", x: 600, on: true }, { type: "coffee", x: 720, y: 140 }, { type: "backup", x: 835, on: true },
       { type: "patch", x: 1100, on: true }, { type: "coffee", x: 1250, y: 150 },
     ],
-    start: reset,
-    retry: (W) => { reset(W); W.pickups = W.pickups.filter((p) => !(p.x > W.camX + 1 && p.boss)); },
+    onAttack, guide,
+    start: reset, retry: reset,
     update(W, dt) {
-      const f = W.flags, H = E.hosts;
-      // bat the "=" back
-      for (const p of W.shots) {
-        if (!p.eq) continue;
-        for (const h of W.standing()) {
-          const ahead = (p.x - h.x) * h.face, near = Math.abs(p.y - h.y) < 13;
-          if (h.act && near && ahead > -6 && ahead < 44 && Math.abs(h.z) < 30) { p.life = 0; f.back.push({ x: p.x, y: p.y, h: 26, vx: h.face * 220, by: h, t: 1 }); E.sfx("block"); W.say("RETURNED!", h.x, h.y - 80, E.GOLD, 0.7); E.power.gain(h, 4); W.stats.batted = (W.stats.batted || 0) + 1; break; }
-          if (h.cpu && !h.act && near && Math.abs(p.x - h.x) < 38 && !(p.tried || (p.tried = {}))[h.i]) { p.tried[h.i] = true; if (Math.random() < 0.6) { h.face = p.x > h.x ? 1 : -1; H.attack(h, "punch"); } }
-        }
+      const f = W.flags; if (!f.sw) reset(W);
+      const eqs = W.shots.filter((p) => p.eq), now = new Set(eqs);
+      // signs that landed since the last step: out of the room, or on somebody
+      for (const p of f.eqs) {
+        if (now.has(p) || p.batted) continue;
+        const out = p.x < W.camX - 26 || p.x > W.camX + 346, hit = W.hosts.some((h) => Math.abs(h.x - p.x) < 20 && Math.abs(h.y - p.y) < 12 && h.inv > 0.5);
+        if (W.locked && (p.dbl ? hit : out || hit)) fill(W, f.rally || boss(W) ? 0.5 : p.dbl ? 2 : 1, clamp(p.x, W.camX + 8, W.camX + 312), p.y - 26);
       }
-      W.shots = W.shots.filter((p) => p.life > 0);
+      for (const h of W.standing()) if (swinging(h, W)) batShot(h, W);
+      cpus(W);
+      W.shots = W.shots.filter((p) => p.life > 0); f.eqs = W.shots.filter((p) => p.eq);
+      const iron = W.locked && W.foes.some((e) => !e.dead && e.mem.iron);
+      for (const e of W.foes) if (!e.dead) { if (e.mem.iron) e.hp = Math.max(0.01, e.mem.plate); }
+      // returned signs fly down the lane they were hit in
       for (const a of f.back) {
-        a.x += a.vx * dt; a.t -= dt;
-        const e = W.foes.find((e) => !e.dead && !e.hidden && e.type !== "v2link" && Math.abs(e.x - a.x) < e.def.hw && Math.abs(e.y - a.y) < 18);
+        if (a.goal && !plated(a.goal)) a.goal = null;
+        if (a.goal) { const dx = a.goal.x - a.x, dy = a.goal.y - a.y, d = Math.hypot(dx, dy) || 1; a.vx = (dx / d) * 220 || 1; a.vy = (dy / d) * 220; }
+        a.x += a.vx * dt; a.y += (a.vy || 0) * dt; a.t -= dt;
+        const e = a.goal ? (Math.hypot(a.goal.x - a.x, a.goal.y - a.y) < a.goal.def.hw + 2 ? a.goal : null) : W.foes.find((e) => !e.dead && !e.hidden && !e.def.boss && !(e.downT > 0.2) && Math.abs(e.x - a.x) < e.def.hw + 2 && Math.abs(e.y - a.y) < 11);
         if (!e) continue;
         a.t = 0; E.sfx("hit"); W.burst(a.x, a.y - 26, 14, [E.GOLD, "#FFFFFF"]);
-        if (e.def.boss) { const n = e.def.onHit(e, a.by, "throw", 3, W, true); if (typeof n === "number") E.foes.hurt(e, n, Math.sign(a.vx), false); }
-        else E.foes.hurt(e, 4, Math.sign(a.vx), true);
+        if (e.mem.iron) { if (a.weak) { E.sfx("block"); W.say("NOT ENOUGH", e.x, e.y - 60, E.WHITE, 0.7); } else crack(W, e, sgn(a.vx)); }
+        else E.foes.hurt(e, 4, sgn(a.vx), true);
       }
       f.back = f.back.filter((a) => a.t > 0);
+      // one new idea per wave, said when it arrives
+      const k = W.locked ? W.sIdx * 10 + W.wIdx : -1;
+      if (k !== f.wave) { if (W.locked && f.wave >= 0 && ((f.wave / 10) | 0) !== W.sIdx) f.buf = 0; f.wave = k; if (k === 1) W.say("ARMOUR: KEEP HITTING IT. A RETURNED = BREAKS IT AT ONCE", 0, 0, E.GOLD, 4); }
+      if (!W.locked) { f.buf = 0; f.flood = null; f.rally = null; }
+      // never leave armour without a sender: a spare PADDING walks in
+      const source = W.queue.length || W.foes.some((e) => !e.dead && (e.type === "v2pad" || e.type === "v2moka"));
+      f.dry = iron && !source ? f.dry + dt : 0;
+      if (f.dry > 1.4) { f.dry = 0; const a = W.foes.find((e) => !e.dead && e.mem.iron); E.foes.spawn("v2pad", { side: a.x < W.camX + 160 ? "L" : "R", y: a.y, minion: true }); }
+      if (rule().buffer && W.locked && W.sIdx === 2 && !f.flood && W.foes.length) { f.leak += dt; if (f.leak > 6) { f.leak = 0; fill(W, 1, W.camX + 90 + Math.random() * 140, 40); } }
+      flood(W, dt); f.lit = Math.max(0, f.lit - dt); f.drops = f.drops.filter((d) => (d.t += dt) < 0.45);
     },
     draw(W, g, cam) {
-      const b = boss(W), c = W.flags.chain;
-      if (b && c) {                                          // the chain between the links, numbered by who is next
-        for (let i = 0; i < 2; i++) { const a = c.links[i], z = c.links[i + 1]; for (let k = 1; k < 22; k++) R(a.x - cam + ((z.x - a.x) * k) / 22, a.y - 26 + ((z.y - a.y) * k) / 22, 2, 2, i < c.n - 1 ? E.LIME : "#6E669A"); }
-        c.links.forEach((l, i) => E.ctext(String(i + 1), l.x - cam, l.y - 56, i < c.n ? E.LIME : i === c.n ? E.GOLD : E.DIM, i === c.n ? 2 : 1));
+      const f = W.flags, r = f.rally, b = boss(W);
+      if (r && b && r.to && (r.live || b.mem.mode !== "back" || r.wins < r.need)) {     // the lane the next sign takes, on the floor before it is thrown
+        const y = Math.round(!r.live && b.mem.mode === "back" ? r.next : r.y), c = r.dbl ? TWIN : HEAT[r.wins], x0 = Math.round(b.x - cam), dir = b.face, o = Math.floor(W.t * 40) % 12;
+        g.globalAlpha = 0.28; R(dir > 0 ? x0 + 34 : 0, y - 6, dir > 0 ? 330 : x0 - 34, 13, c);
+        g.globalAlpha = r.live ? 0.45 : 0.8; for (let i = 34; i < 330; i += 12) { const x = x0 + dir * (i + o); if (x > -8 && x < 328) { R(x, y - 6, 7, 1, c); R(x, y + 6, 7, 1, c); } } g.globalAlpha = 1;
+        const h = r.to;                                                       // where to stand and where the sign must be when you swing
+        const gap = y - h.y;
+        if (!h.down && !r.dbl) { const z = zone(r.live ? r : { v: PLAN[b.mem.phase].v[r.wins] || 100 }), hx = Math.round(h.x - cam), hot = r.live && Math.abs(gap) <= 10 && (r.x - h.x) * -r.dir < z && (r.x - h.x) * -r.dir > 0; g.globalAlpha = hot ? 0.75 : 0.3; const a = dir > 0 ? hx - z : hx; R(a, y - 5, z, 11, hot ? "#FFFFFF" : c); g.globalAlpha = 1; }
       }
+      const F = f.flood;
+      if (F && F.t > 0) { const on = Math.floor(W.t * 8) % 2; g.globalAlpha = on ? 0.3 : 0.12; R(0, W.floor[0] - 4, 320, 52, "#FF4A35"); g.globalAlpha = 1; const s = F.dir > 0 ? 10 : 310; for (let i = 0; i < 3; i++) E.ctext(F.dir > 0 ? ">" : "<", s + F.dir * (i * 12 + (Math.floor(W.t * 10) % 3) * 3), 146, on ? E.GOLD : "#FF4A35", 3); }
     },
     drawTop(W, g, cam) {
-      for (const a of W.flags.back || []) { const x = Math.round(a.x - cam), y = Math.round(a.y - a.h); for (let i = 1; i < 5; i++) R(x - Math.sign(a.vx) * i * 7, y - 1, 4, 2, "#35E6FF"); eqGlyph(x, y, 1, "#35E6FF"); }
+      const f = W.flags, r = f.rally, b = boss(W); if (!f.sw) return;
+      for (const a of f.back) { const x = Math.round(a.x - cam), y = Math.round(a.y - a.h); for (let i = 1; i < 5; i++) R(x - sgn(a.vx) * i * 7, y - 1, 4, 2, a.weak ? "#8690BC" : "#35E6FF"); eqGlyph(x, y, 1, a.weak ? "#8690BC" : "#35E6FF"); }
+      if (!r && (f.cracks || 0) < 4) for (const p of W.shots) {               // until it is learned: a sign coming down your lane says what to do with it
+        const h = p.eq && !p.dbl && W.hosts.find((h) => !h.cpu && !h.down && Math.abs(p.y - h.y) < 13 && (h.x - p.x) * p.vx > 0 && Math.abs(h.x - p.x) < 130); if (!h) continue;
+        const now = Math.abs(h.x - p.x) < 42, x = clamp(Math.round(p.x - cam), 26, 294), y = Math.round(p.y - 26 - 24); E.ctext(now ? "PUNCH!" : "WAIT", x, y, now ? E.LIME : E.GOLD, now ? 2 : 1);
+      }
+      const F = f.flood;
+      if (F && F.t <= 0) for (let i = 0; i < 9; i++) for (let j = 0; j < 4; j++) {       // the flood: a low wave of "=" rolling across every lane
+        const x = Math.round(F.x - cam - F.dir * i * 9), y = W.floor[0] + 3 + j * 11, h = Math.max(2, 13 - i * 1.4 + Math.sin(W.t * 14 + i + j) * 2); if (x < -10 || x > 330) continue;
+        if (!i) R(x - 3, y - h - 2, 7, h + 6, "#FFFFFF"); g.globalAlpha = 1 - i * 0.09; R(x - 5, y - h, 10, h + 5, i % 2 ? "#E8B028" : "#FFD166"); g.globalAlpha = 1; R(x - 3, y - h + 3, 6, 2, "#6E4A0C"); R(x - 3, y - h + 7, 6, 2, "#6E4A0C");
+      }
+      if (r && (r.live || (b && b.mem.mode === "back"))) {                    // the rally sign: big, coloured by return, white-edged when it can be hit
+        const x = Math.round(r.x - cam), y = Math.round(r.y - (r.live ? r.h : 28 + Math.sin(Math.PI * (r.back || 0)) * 16)), d = r.live ? r.dir : -b.face, c = r.live ? (r.dbl ? TWIN : HEAT[r.wins]) : "#35E6FF";
+        E.oval(x, Math.round(r.y), 11, 2, "rgba(3,4,10,.6)");
+        for (let i = 1; i < 6; i++) { g.globalAlpha = 0.7 - i * 0.11; R(x - d * (10 + i * 8), y - 5, 7, 3, c); R(x - d * (10 + i * 8), y + 3, 7, 3, c); } g.globalAlpha = 1;
+        const h = r.live && !r.dbl && r.to, hot = h && Math.abs(r.y - h.y) <= 10 && Math.abs(r.x - h.x) < zone(r) && Math.floor(W.t * 20) % 2;
+        if (r.dbl && r.live) { twin(x, y - 2, 2, "#FFFFFF"); if (Math.floor(W.t * 8) % 2) E.ctext("JUMP", x, y - 24, TWIN); } else eqGlyph(x, y, 2, c, hot ? "#FFFFFF" : E.INK);
+      }
+      for (const h of W.hosts) { const s = f.sw[h.i]; if (!h.cpu && r && W.t < s.ready && !h.act) { const x = Math.round(h.x - cam), y = Math.round(h.y - h.z) - 74; R(x - 9, y, 18, 3, E.INK); R(x - 8, y + 1, 16 * (1 - clamp((s.ready - W.t) / REST, 0, 1)), 1, W.t - s.shut < 0.2 ? "#FF4A35" : E.WHITE); } }   // arm recovering
+      if (r && b) { const w = r.need * 13, x = 160 - w / 2; R(x - 2, 51, w + 3, 9, "rgba(5,7,13,.8)"); for (let i = 0; i < r.need; i++) { const on = i < r.wins; R(x + i * 13 + 1, 53, 10, 2, on ? HEAT[i] : "#3A4466"); R(x + i * 13 + 1, 56, 10, 2, on ? HEAT[i] : "#3A4466"); } }   // returns made
+      if (!W.locked || !rule().buffer) return;
+      const full = f.buf >= CAP - 1, bl = Math.floor(W.t * 8) % 2; R(104, 22, 112, 11, "rgba(5,7,13,.85)"); E.text("BUFFER", 107, 25, full && bl ? "#FF4A35" : E.WHITE);
+      for (let i = 0; i < CAP; i++) { const u = clamp(f.buf - i, 0, 1); R(134 + i * 13, 24, 11, 7, "#1C2940"); if (u) R(134 + i * 13, 24, 11 * u, 7, f.lit > 0.25 ? "#FFFFFF" : f.flood || full ? (bl ? "#FF4A35" : "#FF9A2E") : "#E8B028"); }
+      for (const d of f.drops) { const u = d.t / 0.45, x = d.x - cam; eqGlyph(Math.round(x + (170 - x) * u), Math.round(d.y + (28 - d.y) * u), 1, "#FFD166"); }
     },
   });
 })();
 
 ;
 /* enemies/v2-overruled-cast.js */
-/* Overruled cast: Fib Parrot, Looper, the counter bot and its puppeteer, fine-print placard, puppet string. Needs EKit. */
+/* Overruled cast: Fib Parrot, Looper, Book Trolley, the counter bot and its puppeteer, puppet string. Needs EKit. */
 (function () {
   const GREEN = ["#0E3A30", "#1C6A48", "#2EA862", "#7CE08A"], RED = ["#5A1024", "#A8203C", "#F04A55"], BEAK = ["#8A5008", "#D88A18", "#FFC040"],
     STEEL = ["#161A34", "#2E3660", "#525E96", "#8A97DE", "#C9D4FF"], SKIN = ["#6A3A50", "#A86A72", "#E0A89A", "#FFD8C4"],
@@ -12065,6 +14279,21 @@ window.EKit || (window.EKit = (function () {
     S.tube([[2, -27 + bob, 3], [arm[0], arm[1] + bob, 2.5]], STEEL); S.ball(arm[0], arm[1] + bob, 4, 4, RED);
     if (anim === "spin") for (let k = 0; k < 8; k++) { const a = (k + f * 2) * 0.785; S.glow(Math.cos(a) * 8, -60 + Math.sin(a) * 8, k < 3 ? "#FFF4EC" : "#35E6FF"); }
     if (anim === "die") return { dissolve: [0, 0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85][f], flash: f === 0 };
+    return { flash: anim === "hurt" && f === 0 };
+  });
+
+  /* a library trolley stacked with binders: a bumper in front, two angry lamps */
+  EKit.define("v2-trolley", { name: "Book trolley", anims: { idle: 4, walk: 4, attack: 4, hurt: 2, die: 6 }, rim: "#F0B060", bits: ["#A8203C", "#EFE4CE", "#7A4624"], shadow: 17 }, (S, anim, f) => {
+    const go = anim === "walk" || anim === "attack", rush = anim === "attack" && f >= 2, back = anim === "attack" && f < 2 ? -3 - f : rush ? 2 : 0, jig = go ? f % 2 : 0, hurt = anim === "hurt" || anim === "die";
+    for (const x of [-10, 10]) { S.ball(x, -3, 4, 4, STEEL); S.px(x + (f % 2 ? 1 : -1), -3, "#C9D4FF"); }
+    S.box(-16 + back, -11, 32, 5, WOOD, { v: 0.6 }); S.box(-16 + back, -25, 32, 4, WOOD, { v: 0.7 });
+    S.box(-17 + back, -38, 4, 33, STEEL); S.tube([[-15 + back, -38, 2], [-20 + back, -42, 2]], STEEL);
+    const book = (x, y, w, h, p) => { S.box(x + back, y - h, w, h, p); S.rect(x + back + 1, y - h + 2, w - 2, 1, "#FFD166"); };
+    book(-11, -12, 7, 9, RED); book(-3, -12, 6, 8, GREEN); book(4, -12, 8, 9, VELVET);
+    book(-11, -26 - jig, 8, 10, VELVET); book(-2, -26, 7, 12 + jig, RED); book(6, -26 - jig, 6, 9, GREEN); S.box(-9 + back, -42 - jig, 17, 4, CREAM);
+    S.box(14 + back, -22, 5, 14, STEEL, { v: 0.8 }); for (let k = 0; k < 3; k++) S.rect(15 + back, -20 + k * 4, 3, 2, "#FFD166");
+    for (const y of [-31, -34]) S.glow(15 + back, y, hurt ? "#FFF4EC" : rush || (anim === "attack" && f % 2) ? "#FF3D5A" : "#FFB43D");
+    if (anim === "die") return { dissolve: [0, 0, 0.2, 0.4, 0.65, 0.85][f], flash: f === 0 };
     return { flash: anim === "hurt" && f === 0 };
   });
 
@@ -12111,14 +14340,7 @@ window.EKit || (window.EKit = (function () {
   });
 
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
-  (window.ENEMIES = window.ENEMIES || {})["v2-card"] = { name: "Fine print", anims: { idle: 4, walk: 4, attack: 4, hurt: 2, die: 4 }, draw: (g, anim, f, x, y) => {
-    if (anim === "die") { for (let i = 0; i < 16; i++) R(x - 14 + (i * 13) % 28, y - 30 + (i * 7) % 24 + f * 6, 4, 3, i % 3 ? "#EFE4CE" : "#FFD166"); return; }
-    const t = E.world.t, glow = 0.35 + 0.3 * Math.sin(t * 9);
-    g.globalAlpha = glow; E.oval(x, y - 20, 18, 18, "#FFF2A0"); g.globalAlpha = 1;
-    E.oval(x, y, 11, 2, "rgba(3,4,10,.6)"); R(x - 1, y - 9, 3, 9, "#7A4624"); R(x - 6, y - 1, 13, 2, "#4E2A16");
-    R(x - 13, y - 33, 27, 25, "#05070D"); R(x - 12, y - 32, 25, 23, anim === "hurt" && !f ? "#FFFFFF" : "#FFFAF0");
-    for (let j = 0; j < 5; j++) for (let i = 0; i < 6; i++) if ((i * 7 + j * 5 + Math.floor(t * 5)) % 4) R(x - 10 + i * 4 - (j % 2), y - 29 + j * 4, 3, 1, (i + j + Math.floor(t * 8)) % 3 ? "#D88A18" : "#FF3DCB");
-  } };
+  window.ENEMIES = window.ENEMIES || {};
   window.ENEMIES["v2-string"] = { name: "String", anims: { idle: 4, walk: 4, attack: 4, hurt: 2, die: 4 }, draw: (g, anim, f, x, y) => {
     const t = E.world.t;
     if (anim === "die") { for (let i = 0; i < 9; i++) R(x + Math.sin(i + f) * 8, y - 60 + i * 7 + f * 8, 1, 5, "#FFD166"); return; }
@@ -12130,14 +14352,14 @@ window.EKit || (window.EKit = (function () {
 ;
 /* levels/v2-overruled.js */
 /* OVERRULED: a marble court library that slowly gets things wrong, ending in a help-desk theatre.
-   Original art, drawn in code. World 1820 wide. Layers: vault and windows .2 | shelves .45 | colonnade .75 | floor 1 */
+   Original art, drawn in code. World 1468 wide. Layers: vault and windows .2 | shelves .45 | colonnade .75 | floor 1 */
 (function () {
-  const W = 1820, INK = "#0A0814", GOLD = "#FFD166";
+  const W = 1468, INK = "#0A0814", GOLD = "#FFD166";
   const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const mod = (a, m) => ((a % m) + m) % m;
   function paint(g, cam, t) {
     const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
-    const wrong = Math.min(1, cam / 1100);                       // how far gone the room is
+    const wrong = Math.min(1, cam / 760);                       // how far gone the room is
     ["#151233", "#1C1842", "#262052", "#322A62", "#40356F", "#4E4078", "#5C4A7E", "#6A547F"].forEach((c, i) => R(0, i * 16, 320, 17, c));
     // tall arched windows with drifting light
     for (let i = 0; i < 9; i++) {
@@ -12157,7 +14379,7 @@ window.EKit || (window.EKit = (function () {
       if (n === 13) E.ctext("13", x, 31, "#8A2A3A");
     }
     // shelves of books with nonsense spines
-    const SPINE = ["#8A2A3A", "#2A5A6A", "#6A5A24", "#4A2E72", "#2E5A40", "#7A4A2A"], words = ["LAW?", "VOL 0", "IBID", "ET AL", "QWXZ", "V.DOG", "ART 13", "SEE ME"];
+    const SPINE = ["#8A2A3A", "#2A5A6A", "#6A5A24", "#4A2E72", "#2E5A40", "#7A4A2A"], words = ["LAW?", "VOL 0", "IBID", "ET AL", "QWXZ", "VOL 9", "ART 13", "SEE ME"];
     for (let i = -1; i < 7; i++) {
       const k = Math.floor(cam * 0.45 / 80) + i, x = k * 80 - cam * 0.45;
       R(x + 4, 62, 68, 60, "#2A1C2E"); R(x + 2, 60, 72, 3, "#6A4A52");
@@ -12181,23 +14403,27 @@ window.EKit || (window.EKit = (function () {
       }
     }
     // the theatre at the far end
-    const tx = 1440 - cam * 1;
+    const tx = 1088 - cam * 1;
     if (tx < 320) {
       const x0 = Math.max(0, tx); R(x0, 36, 320 - x0, 89, "#1A0C24");
       for (let x = tx; x < 320; x += 14) if (x > -14) { R(x, 36, 9, 89, "#5A1438"); R(x + 2, 36, 3, 89, "#86205A"); R(x + Math.sin(t + x * 0.1), 118, 9, 7, "#5A1438"); }
       R(x0, 30, 320 - x0, 9, "#3A2418"); R(x0, 38, 320 - x0, 2, GOLD);                        // rafter beam
-      const bx = 1560 - cam; if (bx > -150 && bx < 330) {
+      const bx = 1208 - cam; if (bx > -150 && bx < 330) {
         R(bx, 52, 120, 16, INK); R(bx + 1, 53, 118, 14, "#2A1240"); E.ctext("HELP DESK THEATRE", bx + 60, 57, Math.sin(t * 6) > -0.8 ? "#FF3DCB" : "#6A1A5A");
         for (let k = 0; k < 15; k++) R(bx + 4 + k * 8, 50, 2, 2, (Math.floor(t * 6) + k) % 3 ? "#6A5A24" : "#FFF6B0");
       }
     } else { const s = 70 - cam; if (s > -110) { R(s, 58, 112, 14, INK); R(s + 1, 59, 110, 12, "#2A1C40"); E.ctext("COURT OF APPROXIMATE LAW", s + 56, 63, GOLD); } }
     // loose pages drifting
     for (let i = 0; i < 14; i++) { const x = mod(hash(i, 4) * 500 + t * (6 + i % 5) - cam * 0.6, 340) - 10, y = mod(hash(i, 5) * 120 + t * 7 + Math.sin(t * 2 + i) * 6, 118); R(x, y, Math.abs(Math.sin(t * 3 + i)) * 4 + 1, 4, "#EFE8D8"); }
-    // marble floor: every honest tile has a lit top edge and a dark lower edge
+    // marble floor: a plain board of 32 px tiles in three lanes, so a hole seen once can be found again
     R(0, 124, 320, 56, "#77708F"); R(0, 124, 320, 2, "#D8D2E8"); R(0, 126, 320, 1, INK);
-    [[127, 9], [136, 12], [148, 14], [162, 18]].forEach(([y, h], r) => {
-      const step = 26 + r * 6, off = mod(cam, step * 2);
-      for (let x = -off, i = 0; x < 320; x += step, i++) { R(x, y, step, h, (i + r) % 2 ? "#8A83A4" : "#645D7E"); R(x, y, step, 1, "#B8B2CC"); R(x, y + h - 1, step, 1, "#3A3450"); R(x, y, 1, h, "#4A4462"); R(x + 5 + (i * 7 % 9), y + 3, 6, 1, "#A49CBC"); }
+    [[127, 14], [141, 14], [155, 22]].forEach(([y, h], r) => {
+      const first = Math.floor(cam / 32);
+      for (let k = first; k * 32 - cam < 320; k++) {
+        const x = k * 32 - cam, dark = mod(k + r, 2);
+        R(x, y, 32, h, dark ? "#5E5779" : "#8E87A8"); R(x, y, 32, 1, dark ? "#7E7799" : "#B8B2CC"); R(x, y + h - 1, 32, 1, "#3A3450"); R(x, y, 1, h, "#4A4462");
+        R(x + 5 + hash(k, r) * 12, y + 4 + hash(r, k) * 5, 8, 1, dark ? "#6E6789" : "#A49CBC"); R(x + 14 + hash(k + 9, r) * 9, y + 8, 4, 1, dark ? "#524B6C" : "#7F789A");
+      }
     });
     R(0, 177, 320, 3, "#1A1428");
   }
@@ -12207,15 +14433,72 @@ window.EKit || (window.EKit = (function () {
 ;
 /* stages/v2-overruled.js */
 /* Level "Overruled": AI hallucinations. Gameplay only; art in levels/v2-overruled.js and enemies/v2-overruled-cast.js.
-   Level rule: signs and surfaces lie, shadows do not. A phantom floor tile has no bevel and drops to static
-   for 0.7 s in every 2 s; phantom ledges and cabinets cast no shadow. Lamps and the gavel show the truth. */
+   Level rule: fight from memory. A fact lamp shows which floor tiles are not there, then every tile looks solid again.
+   LOOPERS only leave through a hole. Boss rule: an order with a SOURCE is to be obeyed, one with NO SOURCE is not. */
 (function () {
   const { clamp } = E, W = E.world;
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
-  const INK = "#05070D";
+  const INK = "#05070D", RED = "#FF3D5A", GREEN = "#4AE07A", LIGHT = "#FFF6B0";
   const art = () => window.ENEMIES;
-  const revealed = () => (W.flags.reveal || 0) > W.t;
-  const reveal = (s, x) => { W.flags.reveal = W.t + s; E.sfx("revive"); W.say("FACT CHECK!", x, 92, "#FFF6B0", 1.4); };
+  const helper = (h) => E.hosts.helper(h);
+  const allCpu = () => W.hosts.every((h) => h.cpu);
+  /* the people being tested: the humans, or both computers when nobody plays */
+  const players = () => W.hosts.filter((h) => !h.down && (!h.cpu || allCpu()));
+
+  /* ---------- the floor: 6 x 3 tiles in the middle of the screen, kept clear of the phone controls ---------- */
+  const TW = 32, COLS = 6, INSET = 48, ROWS = [[127, 141], [141, 155], [155, 177]];
+  const FORM = 2.6, LAMP = 2.2, LAMP_WAIT = 8;
+  const board = () => W.flags.board;
+  const rowOf = (y) => (y < 141 ? 0 : y < 155 ? 1 : 2);
+  const colOf = (b, x) => Math.floor((x - b.x0) / TW);
+  const isHole = (b, c, r) => !!(b && c >= 0 && c < COLS && r >= 0 && r < 3 && b.rows[r][c] === "#");
+  const midX = (b, c) => b.x0 + c * TW + TW / 2, midY = (r) => [134, 148, 162][r];
+  /* over a hole, with m px of forgiveness along every edge that has real floor next to it */
+  function holeAt(x, y, m = 0) {
+    const b = board(); if (!b) return null; const c = colOf(b, x), r = rowOf(y); if (!isHole(b, c, r)) return null;
+    const l = x - (b.x0 + c * TW), t = y - ROWS[r][0], u = ROWS[r][1] - y;
+    if ((l < m && !isHole(b, c - 1, r)) || (TW - l < m && !isHole(b, c + 1, r)) || (r > 0 && t < m && !isHole(b, c, r - 1)) || (r < 2 && u < m && !isHole(b, c, r + 1))) return null;
+    return { c, r };
+  }
+  const onBoard = (x) => { const b = board(); return !!b && x >= b.x0 && x < b.x0 + COLS * TW; };
+  /* nobody walks in on top of a person who hugs that edge: they come from the other side */
+  function sideIn(e) {
+    if (allCpu() || !board() || (e.x > W.camX && e.x < W.camX + 320)) return;
+    const right = e.x > W.camX + 160, hug = W.hosts.filter((h) => !h.cpu && !h.down && (right ? h.x > W.camX + 230 : h.x < W.camX + 58)), other = W.hosts.some((h) => !h.cpu && !h.down && (right ? h.x < W.camX + 58 : h.x > W.camX + 230));
+    if (hug.length && !other) { e.x = right ? W.camX - 24 : W.camX + 344; e.face = right ? 1 : -1; }
+  }
+  const nearHole = (x, y, dx, dy) => { for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const h = holeAt(x + i * dx, clamp(y + j * dy, W.floor[0], W.floor[1])); if (h) return h; } return null; };
+  function newFloor(rows) {
+    W.flags.board = { x0: W.camX + INSET, rows, form: FORM, lit: 0, dark: 0, open: {} };
+    E.sfx("revive"); for (const p of W.props) if (p.kind === "v2-lamp") p.wait = 0;
+    W.flags.signs = null;
+  }
+  const lit = (b) => b.form > 0 || b.lit > 0;
+  const openTile = (h, s) => { const b = board(); if (b) b.open[h.c + "," + h.r] = s; };
+  function solid(x, y) {                                      // nearest spot with real floor under it
+    if (!holeAt(x, y)) return { x, y };
+    const b = board(); let best = null, d = 1e9;
+    for (let c = -1; c <= COLS; c++) for (let r = 0; r < 3; r++) if (!isHole(b, c, r)) { const px = clamp(x, midX(b, c) - 9, midX(b, c) + 9), py = clamp(y, midY(r) - 3, midY(r) + 3), q = Math.hypot(px - x, (py - y) * 1.4); if (q < d) { d = q; best = { x: px, y: py }; } }
+    return best;
+  }
+  const clearLine = (x, y, tx, ty) => { const n = Math.ceil(Math.hypot(tx - x, ty - y) / 4); for (let i = 1; i <= n; i++) if (holeAt(x + (tx - x) * i / n, y + (ty - y) * i / n)) return false; return true; };
+  /* next point on the safe route from one spot to another */
+  function route(x, y, tx, ty) {
+    const b = board(); ty = clamp(ty, W.floor[0], W.floor[1]); if (!b) return { x: tx, y: ty };
+    const to = solid(tx, ty); if (clearLine(x, y, to.x, to.y)) return to;
+    const from = solid(x, y), cc = (v) => clamp(colOf(b, v), -1, COLS), s = [cc(from.x), rowOf(from.y)], g = [cc(to.x), rowOf(to.y)];
+    const key = (c, r) => (c + 1) * 3 + r, back = new Map([[key(...g), null]]), q = [g];
+    for (let i = 0; i < q.length; i++) {
+      const [c, r] = q[i]; if (c === s[0] && r === s[1]) break;
+      for (const [i2, j2] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = [c + i2, r + j2]; if (n[0] < -1 || n[0] > COLS || n[1] < 0 || n[1] > 2 || isHole(b, ...n) || back.has(key(...n))) continue; back.set(key(...n), q[i]); q.push(n); }
+    }
+    const next = back.get(key(...s)); if (!next) return to;
+    // stay in the middle of the lane, or of the column, while turning a corner
+    if (next[0] !== s[0] && Math.abs(y - midY(s[1])) > 5) return { x, y: midY(s[1]) };
+    if (next[1] !== s[1] && Math.abs(x - midX(b, s[0])) > 11) return { x: midX(b, s[0]), y };
+    return { x: next[0] === s[0] ? x : midX(b, next[0]), y: next[1] === s[1] ? y : midY(next[1]) };
+  }
+  const walk = (e, x, y, v, dt) => { const p = route(e.x, e.y, x, y); E.foes.move(e, p.x, p.y, v, dt); };
 
   /* ---------- props ---------- */
   const cabinet = (x, f, s) => {
@@ -12223,287 +14506,547 @@ window.EKit || (window.EKit = (function () {
     for (let k = 0; k < 3; k++) { R(x - 8, f - 25 + k * 9 - (s === 2 && k === 1 ? 1 : 0), 16, 7, "#2A4A46"); R(x - 3, f - 22 + k * 9, 6, 2, "#FFD166"); }
     if (s > 0) for (let i = 0; i < 4 * s; i++) R(x - 9 + (i * 7) % 18, f - 27 + (i * 11) % 24, 3, 1, INK);
   };
-  const gavel = (x, y, ux, uy) => {
-    for (let i = -3; i <= 22; i++) R(x + ux * i, y + uy * i, 2, 2, "#A86A38");
-    for (let k = -6; k <= 6; k++) for (let i = 22; i <= 28; i++) R(x + ux * i - uy * k, y + uy * i + ux * k, 2, 2, Math.abs(k) > 4 ? "#FFD166" : "#7A4624");
-  };
   Object.assign(window.PROPS, {
     "v2-cabinet": { name: "FILES", hp: 4, hw: 11, tall: 29, mat: "metal", bits: ["#3E6A62", "#7CB8A8", "#EFE4CE"], draw: cabinet },
-    "v2-lamp": { name: "FACT LAMP", hp: 99, hw: 6, tall: 34, mat: "glass", bits: ["#FFF6B0", "#FFD166"], draw: (x, f) => {
-      const on = revealed();
-      if (on) { E.g.globalAlpha = 0.25; E.oval(x, f - 30, 22, 20, "#FFF6B0"); E.g.globalAlpha = 1; }
-      R(x - 6, f - 3, 12, 3, INK); R(x - 1, f - 28, 3, 26, "#C9A04A"); R(x - 8, f - 36, 17, 9, INK); R(x - 7, f - 35, 15, 7, on ? "#FFF6B0" : "#2E7A5A"); R(x - 1, f - 26, 3, 3, on ? "#FFFFFF" : "#FFD166");
-      if (!on) E.ctext("?", x, f - 45, Math.floor(W.t * 3) % 2 ? "#FFD166" : "#8A6A24");
+    "v2-lamp": { name: "FACT LAMP", verb: "FACT CHECK", hp: 99, hw: 7, tall: 36, mat: "glass", bits: [LIGHT, "#FFD166"], draw: (x, f, s, t, p) => {
+      const b = board(), on = (b && lit(b)) || W.flags.honest, ready = !on && !(p.wait > 0), live = b || W.bossFight();
+      if (on) { E.g.globalAlpha = 0.28; E.oval(x, f - 30, 24, 22, LIGHT); E.g.globalAlpha = 1; }
+      R(x - 7, f - 3, 14, 3, INK); R(x - 1, f - 28, 3, 26, "#C9A04A"); R(x - 9, f - 38, 19, 11, INK); R(x - 8, f - 37, 17, 9, on ? LIGHT : ready ? "#3FA878" : "#2A3A40"); R(x - 1, f - 27, 3, 3, on ? "#FFFFFF" : "#FFD166");
+      if (!live) return;
+      if (ready) { const j = Math.floor(t * 4) % 2; R(x - 1, f - 52 + j, 3, 5, "#FFD166"); R(x - 3, f - 47 + j, 7, 2, "#FFD166"); R(x - 1, f - 45 + j, 3, 2, "#FFD166"); }
+      else if (!on) { R(x - 9, f - 43, 19, 4, INK); R(x - 8, f - 42, 17 * (1 - p.wait / (p.full || LAMP_WAIT)), 2, "#FFD166"); }
     } },
-    "v2-gavel": { name: "GAVEL", weapon: true, hp: 1, hw: 12, tall: 10, mat: "wood", dmg: 3, reach: 46, uses: 8, bits: ["#A86A38", "#FFD166"], inHand: gavel,
-      draw: (x, f) => { E.oval(x, f - 1, 13, 2, "rgba(3,4,10,.6)"); gavel(x - 12, f - 4, 1, 0); if (Math.floor(W.t * 3) % 2) R(x + 8, f - 14, 3, 1, "#FFF6B0"); } },
   });
+  function lamps(dt) {
+    const b = board(), f = W.flags;
+    for (const p of W.props) if (p.kind === "v2-lamp") {
+      if (p.wait > 0) p.wait -= dt;
+      if (p.hp >= 99) continue; p.hp = 99;
+      // João never switches it on for a person
+      if (!allCpu() && !W.hosts.some((h) => !h.cpu && h.act && Math.abs(h.x - p.x) < 60 && Math.abs(h.y - p.y) < 16)) continue;
+      if (p.wait > 0) continue;
+      if (W.bossFight()) { if (f.honest) continue; f.honest = true; for (const q of W.props) if (q.kind === "v2-lamp") q.wait = q.full = 13; E.sfx("revive"); W.say("FACT CHECK: THE NEXT ORDER IS TRUE", p.x, 92, LIGHT, 2); }
+      else if (b && !lit(b)) { b.lit = LAMP; p.wait = p.full = LAMP_WAIT + LAMP; E.sfx("revive"); W.say("FACT CHECK!", p.x, 88, LIGHT, 1); }
+    }
+  }
 
-  /* ---------- small enemies ---------- */
+  /* ---------- falling ---------- */
+  function sink(e, h) {
+    e.mem.sink = e.y; e.thrown = null; e.z = 0; e.downT = 0; e.x = clamp(e.x, midX(board(), h.c) - 9, midX(board(), h.c) + 9); openTile(h, 2.2);
+    E.sfx("splash"); W.impact(0.06, 3); W.stats.holed = (W.stats.holed || 0) + 1; E.foes.kill(e);
+  }
+  const clipIn = (e, g) => { if (e.mem.sink) { g.save(); g.beginPath(); g.rect(0, 0, 320, e.mem.sink + 5); g.clip(); } };
+  const clipOut = (e, g) => { if (e.mem.sink) g.restore(); };
+  function shove(h, v, t) { (W.flags.push || (W.flags.push = {}))[h.i] = { v, t }; }
+
+  function falls(dt) {
+    const f = W.flags, b = board(), S = f.safe || (f.safe = [{}, {}]), live = b && b.form <= 0;
+    for (const h of W.hosts) {
+      const s = S[h.i], p = f.push && f.push[h.i];
+      if (p && p.t > 0 && !h.fall && !h.down) { p.t -= dt; h.x = clamp(h.x + p.v * dt, W.camX + 12, W.camX + 308); }
+      if (h.fall > 0) continue;
+      if (s.fell) { s.fell = false; const q = solid(s.x == null ? h.x : s.x, s.y == null ? h.y : s.y); h.x = h.safeX = q.x; h.y = q.y; s.hold = 0.8; if (p) p.t = 0; }
+      s.hold = Math.max(0, (s.hold || 0) - dt);
+      if (!live) { s.x = h.x; s.y = h.y; continue; }
+      if (h.down) { const q = solid(h.x, h.y); h.x = q.x; h.y = q.y; continue; }
+      if (h.cpu && h.z > 0 && h.z < 22 && h.vz < 0 && holeAt(h.x, h.y)) { const q = solid(h.x, h.y); h.x += clamp(q.x - h.x, -150 * dt, 150 * dt); h.y += clamp(q.y - h.y, -90 * dt, 90 * dt); }
+      if (!W.onGround(h)) continue;
+      const o = holeAt(h.x, h.y, 3);
+      if (!o) { if (!nearHole(h.x, h.y, 5, 3)) { s.x = h.x; s.y = h.y; } s.gx = h.x; s.gy = h.y; continue; }
+      const moved = p && p.t > 0;
+      if ((s.hold > 0 || (h.cpu && !(h.hurt > 0) && !moved)) && s.gx != null) {   // the computer knows the floor; a person gets a moment after climbing out
+        if (!holeAt(h.x, s.gy, 3)) h.y = s.gy; else if (!holeAt(s.gx, h.y, 3)) h.x = s.gx; else { h.x = s.gx; h.y = s.gy; }
+        if (holeAt(h.x, h.y, 3)) { const q = solid(h.x, h.y); h.x = q.x; h.y = q.y; }
+        continue;
+      }
+      E.props.drop(h, true); h.fall = 0.55; h.act = null; h.getup = 0; h.dodge = 0; s.fell = true; openTile(o, 3.4);
+      W.stats.falls++; if (!h.cpu) W.stats.myfalls = (W.stats.myfalls || 0) + 1; E.sfx("splash"); W.say("NO FLOOR!", h.x, h.y - 60, RED, 1);
+    }
+    if (!live) return;
+    for (const e of W.foes) {
+      if (e.dead || e.thrown || e.def.boss || e.def.flying || e.type === "v2-string") continue;
+      const m = e.mem, o = holeAt(e.x, e.y, 2);
+      if (!o) { m.sx = e.x; m.sy = e.y; continue; }
+      if ((m.slide || m.rush > 0 || e.hurt > 0 || e.stun > 0) && !(m.helped > 0)) { sink(e, o); continue; }
+      const q = m.sx != null && !holeAt(m.sx, m.sy) ? { x: m.sx, y: m.sy } : solid(e.x, e.y); e.x = q.x; e.y = q.y; m.slide = null;
+    }
+  }
+
+  /* ---------- a shelf of books comes down on a person who fights from one spot. The shadow comes first ---------- */
+  const STAY = [5.5, 3.2, 2], WARN = 1.3, WEIGHT = [10, 14, 18];
+  function books(dt) {
+    const f = W.flags, B = f.books || (f.books = [{}, {}]);
+    for (const h of W.hosts) {
+      const q = B[h.i];
+      if (q.t > 0) {
+        q.t -= dt; if (q.t > 0) continue;
+        E.sfx("slam"); W.impact(0.05, 3); for (let i = 0; i < 10; i++) W.debris.push({ x: q.x, y: q.y, z: 4 + i * 3, vx: (Math.random() - 0.5) * 120, vz: 50 + Math.random() * 60, w: 5, h: 3, col: ["#A8203C", "#2EA862", "#66207E", "#EFE4CE"][i % 4], life: 1 });
+        for (const a of W.standing()) if (Math.abs(a.x - q.x) < 19 && Math.abs(a.y - q.y) < 11 && a.z < 40) { E.hosts.damage(a, WEIGHT[Math.min(2, q.n - 1)], a.x < q.x ? -1 : 1); shove(a, a.x < W.camX + 160 ? 90 : -90, 0.3); }
+        q.s = 0; continue;
+      }
+      if (q.wave !== W.wIdx) { q.wave = W.wIdx; q.n = 0; q.ax = null; }
+      if (h.cpu || h.fall || h.down) continue;                // each visit to the same spot comes sooner and weighs more
+      if (!board() || W.sIdx < 1 || !W.foes.some((e) => !e.dead)) { q.ax = null; continue; }
+      if (q.ax == null || Math.abs(h.x - q.ax) > 44) { q.ax = h.x; q.s = 0; q.n = 0; } q.s += dt;
+      if (q.s > STAY[Math.min(2, q.n)]) { q.t = WARN; q.x = h.x; q.y = h.y; q.s = 0; q.n++; E.sfx("warn"); teach("books", "DON'T STAND STILL. THE SHELVES COME DOWN", 14); }
+    }
+  }
+  function drawBooks(cam) {
+    for (const q of W.flags.books || []) if (q.t > 0) {
+      const x = Math.round(q.x - cam), y = Math.round(q.y), u = 1 - q.t / WARN; E.oval(x, y, Math.round(8 + 11 * u), Math.round(3 + 4 * u), Math.floor(W.t * 10) % 2 ? "rgba(255,61,90,.6)" : "rgba(3,4,10,.6)");
+      E.ctext("!", x, y - 18, E.GOLD, 2); const z = q.t > 0.35 ? 130 - Math.sin(W.t * 30) * 2 : 130 * (q.t / 0.35); for (let i = 0; i < 5; i++) { R(x - 11 + (i * 5) % 7, y - z - 6 - i * 5, 17, 5, INK); R(x - 10 + (i * 5) % 7, y - z - 5 - i * 5, 15, 3, ["#A8203C", "#2EA862", "#66207E", "#EFE4CE", "#7A4624"][i]); }
+    }
+  }
+
+  /* ---------- FIB PARROT: in the last room it is the one putting up the signs ---------- */
   const LIES = ["2+2=FISH", "SOURCE: ME", "IT'S SAFE", "YOU WON", "AS I SAID"];
+  function newSigns() {
+    const b = board(), all = []; for (let c = 0; c < COLS; c++) for (let r = 0; r < 3; r++) all.push([c, r]);
+    all.sort(() => Math.random() - 0.5);
+    W.flags.signs = all.slice(0, 7).map(([c, r], i) => ({ c, r, hole: i % 2 ? isHole(b, c, r) : !isHole(b, c, r) }));   // about half of them are wrong
+  }
   function parrot(e, W, dt) {
     const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
     if (m.mode == null) { m.mode = "fly"; m.left = 1.6; e.z = 38; }
     m.left -= dt;
     if (m.mode === "fly") {
       e.need = "jumpkick"; e.anim = null; e.face = t.x < e.x ? -1 : 1; e.z += (38 + Math.sin(e.clock * 4) * 3 - e.z) * Math.min(1, dt * 4);
-      F.move(e, clamp(t.x - e.face * 70, W.camX + 24, W.camX + 296), t.y, 40, dt);
+      F.move(e, clamp(t.x - e.face * 70, W.camX + 30, W.camX + 262), t.y, 44, dt);
       if (m.left <= 0 && e.x > W.camX + 16 && e.x < W.camX + 304) { m.mode = "drop"; e.need = null; E.sfx("dash"); }
     } else if (m.mode === "drop") {
       e.z = Math.max(6, e.z - 70 * dt);
-      if (e.z <= 6) { m.mode = "squawk"; m.left = 1.9; m.line = LIES[(Math.random() * LIES.length) | 0]; m.shot = false; }
+      if (e.z <= 6) { m.mode = "squawk"; m.left = 2.2; m.line = LIES[(Math.random() * LIES.length) | 0]; m.shot = false; }
     } else {                                                  // squawking: the opening
       e.need = null; e.z = 6; e.anim = "squawk"; e.animFrame = Math.floor(e.clock * 6) % 3;
-      if (!m.shot && !e.wind) { m.shot = true; W.say(m.line, e.x, e.y - 44, E.GOLD, 1.1); F.windup(e, 1.0, () => { E.sfx("packet"); W.shoot({ x: e.x + e.face * 16, y: e.y, h: 24, vx: e.face * 80, dmg: 8, kind: "bubble", text: "FACT!" }); }, F.ahead(e, 90)); }
-      if (m.left <= 0) { m.mode = "fly"; m.left = 2; }
+      if (!m.shot && !e.wind) { m.shot = true; if (board() && W.sIdx === 2) newSigns(); W.say(m.line, e.x, e.y - 44, E.GOLD, 1.1); F.windup(e, 1.0, () => { E.sfx("packet"); W.shoot({ x: e.x + e.face * 16, y: e.y, h: 24, vx: e.face * 84, dmg: 6, kind: "bubble", text: "FACT!" }); }, F.ahead(e, 90)); }
+      if (m.left <= 0) { m.mode = "fly"; m.left = 1.8; }
     }
   }
   const parrotHit = (e) => { if (e.mem.mode === "drop") { e.mem.mode = "squawk"; e.mem.left = 1.2; e.mem.shot = true; } };
 
+  /* ---------- LOOPER: three hits, then it hangs. Beaten on solid floor it only starts over ---------- */
+  const DEEP = 1000, HANG = 1.3, CRASH = 3.8;
+  const loadUp = (e, s, crashed) => { const m = e.mem; m.load = m.full = s; m.crashed = crashed; e.wind = null; e.threat = null; e.need = null; e.stun = 0; e.def.leave = true; };
+  /* it keeps starting over on solid floor: the nearest hole shows itself for a moment */
+  function remind(e) {
+    const f = W.flags, b = board(); if (!b || allCpu()) return; f.over = (f.over || 0) + 1; if (f.over < 2) return;
+    let best = null, d = 1e9; for (let c = 0; c < COLS; c++) for (let r = 0; r < 3; r++) if (isHole(b, c, r)) { const q = Math.hypot(midX(b, c) - e.x, midY(r) - e.y); if (q < d) { d = q; best = { c, r }; } }
+    if (best) { openTile(best, 1.4); E.sfx("ready"); teach("near", "THERE. THE NEAREST HOLE", 5); }
+  }
+  function restart(e, all) { const m = e.mem; m.load = 0; m.slide = null; e.anim = null; e.wobble = 0; e.def.leave = false; m.step = 0; m.wait = 0.5; if (all) { m.hp = m.max; remind(e); E.sfx("lift"); W.say("STARTS OVER", e.x, e.y - 70, E.CY, 1); } }
+  function looperTick(e, dt) {                                // health is kept here: damage alone never finishes it
+    const m = e.mem; if (e.dead) { if (m.sink) e.z -= 130 * dt; return; }
+    if (m.hp == null) { m.hp = m.max = e.def.stamina; }
+    const lost = DEEP - e.hp; e.hp = DEEP; m.helped = Math.max(0, (m.helped || 0) - dt);
+    if (e.thrown) return;
+    if (m.slide) { const s = m.slide; s.t -= dt; e.x = clamp(e.x + s.vx * dt, W.camX + 14, W.camX + 306); e.y = clamp(e.y + s.vy * dt, W.floor[0], W.floor[1]); if ((s.vx > 0 && e.x >= W.camX + 304) || (s.vx < 0 && e.x <= W.camX + 16)) { s.vx = -Math.sign(s.vx) * 170; s.vy = 0; s.t = 0.34; E.sfx("block"); W.burst(e.x, e.y - 24, 8, [E.CY, E.WHITE]); }   // it comes back off the edge of the screen
+      if (s.t <= 0) m.slide = null; }
+    if (m.load > 0) { m.load -= dt; e.wobble = 0; e.downT = 0; e.stun = 0; if (m.load <= 0 && !m.slide) restart(e, m.crashed); else m.load = Math.max(m.load, 0.01); return; }
+    if (lost > 0) { m.hp -= lost; if (m.hp <= 0) { loadUp(e, CRASH, true); E.sfx("crack"); W.say("CRASHED!", e.x, e.y - 74, E.GOLD, 1); teach("kick", E.diff.soft ? "KEEP HITTING, OR KICK IT INTO A HOLE" : "KICK IT INTO A HOLE. OR IT STARTS OVER", 7); } }
+  }
+  const teach = (id, str, every) => { const f = W.flags, k = f.taught || (f.taught = {}); if (W.t - (k[id] == null ? -99 : k[id]) < every) return; k[id] = W.t; W.say(str, 0, 0, E.GOLD, 2.6); };
+  /* a kick sends a hung LOOPER one tile on; if the hole is one lane over it still finds it */
+  function aim(e, d) { const b = board(); if (!b) return null; const c = colOf(b, e.x), r = rowOf(e.y); for (const q of [r, r - 1, r + 1]) if (isHole(b, c + d, q)) return { c: c + d, r: q }; return null; }
+  function looperHit(e, h, move, dmg, W, behind) {
+    const m = e.mem, by = h.cpu && helper(W.hosts[h.i]); if (by) m.helped = 0.5;
+    if (!(m.load > 0)) return behind ? dmg * 2 : dmg;
+    if (E.diff.soft && !by) {                                                  // enough blows while it hangs finish it anywhere; a hole does it at once
+      m.beat = (m.beat || 0) + dmg; if (m.beat >= E.diff.by(4, 7, 99, 99)) { m.slide = null; E.foes.kill(e); return false; }
+      if (move === "punch") { m.load = Math.max(m.load, 0.4); return 0; }
+    }
+    if (move === "punch" || by) { E.sfx("block"); W.burst(e.x, e.y - 30, 4, ["#8A97DE", E.WHITE]); if (!h.cpu) teach("heavy", "TOO HEAVY TO PUNCH. KICK IT", 5); return false; }
+    const to = aim(e, h.face), T = 0.34;
+    m.slide = { vx: to ? (midX(board(), to.c) - e.x) / T : h.face * 96, vy: to ? (midY(to.r) - e.y) / T : 0, t: T }; m.load = Math.max(m.load, 0.4); E.sfx("slam"); W.impact(0.05, 2);
+    return 0;
+  }
   function looper(e, W, dt) {
-    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
-    const fast = e.hp <= e.max / 2 ? 0.7 : 1;
-    if (m.step == null) { m.step = 0; m.wait = 0.8; }
+    const F = E.foes, m = e.mem, b = board(), near = W.standing().sort((p, q) => Math.hypot(p.x - e.x, p.y - e.y) - Math.hypot(q.x - e.x, q.y - e.y)), t = near.find((h) => onBoard(h.x)) || near[0]; if (!t || m.load > 0 || m.slide) return;
+    const fast = m.hp <= m.max / 2 ? 0.8 : 1;
+    if (m.step == null) { m.step = 0; m.wait = 0.6; }
     m.wait -= dt;
-    if (m.step === 0) {                                       // walk up, then lock the direction for the whole combo
-      e.need = "behind"; e.anim = null; e.face = t.x < e.x ? -1 : 1;
-      if (Math.abs(t.x - e.x) < 40 && Math.abs(t.y - e.y) < 10 && m.wait <= 0) m.step = 1; else F.move(e, t.x - e.face * 28, t.y, 24, dt);
+    if (m.step === 0) {                                       // walk up by the safe route, then lock the direction for the whole combo
+      e.need = null; e.anim = null; e.face = t.x < e.x ? -1 : 1;
+      if (b && !onBoard(t.x) && !(onBoard(e.x) && Math.abs(t.x - e.x) < 40)) {   // everybody is off the tiles: it waits in the middle of them
+        let best = null, d = 1e9; for (const c of [2, 3, 1, 4]) for (let r = 0; r < 3; r++) if (!isHole(b, c, r)) { const q = Math.hypot(midX(b, c) - e.x, midY(r) - e.y) + (W.foes.some((o) => o !== e && !o.dead && Math.abs(o.x - midX(b, c)) < 20 && Math.abs(o.y - midY(r)) < 9) ? 90 : 0) + Math.abs(midX(b, c) - W.camX - 144); if (q < d) { d = q; best = [c, r]; } }
+        if (best) walk(e, midX(b, best[0]), midY(best[1]), e.def.speed, dt); m.idle = (m.idle || 0) + dt;
+        if (m.idle > 2.5) { m.idle = 0; W.say("OVER HERE", e.x, e.y - 66, E.CY, 0.9); teach("edge", "THEY WAIT ON THE TILES. GO TO THEM", 9); }
+        return;
+      }
+      const spot = (s) => !holeAt(t.x + s * 28, t.y) && t.x + s * 28 > W.camX + 16 && t.x + s * 28 < W.camX + 304, s = spot(-e.face) ? -e.face : spot(e.face) ? e.face : -e.face;
+      if (Math.abs(t.x - e.x) < 40 && Math.abs(t.y - e.y) < 10 && m.wait <= 0 && (!b || onBoard(e.x))) m.step = 1; else walk(e, t.x + s * 28, t.y, e.def.speed, dt);
       return;
     }
     if (m.wait > 0) return;
     if (m.step < 3) {
-      e.need = "behind"; e.anim = null;
-      const n = m.step++; F.windup(e, 0.55 * fast, () => { E.sfx("punch"); e.anim = "attack"; e.animFrame = n === 1 ? 1 : 3; F.strike(e, 38, 7); m.wait = 0.25 * fast; }, F.ahead(e, 38));
-    } else if (m.step === 3) {                                // third step stalls on a spinner for a full second
-      m.step = 4; e.need = null; W.say("LOADING...", e.x, e.y - 70, E.CY, 0.9); m.wait = 1.0;
-    } else if (m.step === 4) {
-      m.step = 5; e.anim = null; F.windup(e, 0.5, () => { E.sfx("slam"); e.anim = "attack"; e.animFrame = 5; F.strike(e, 42, 11); m.wait = 0.9 * fast; }, F.ahead(e, 42));
-    } else { m.step = 0; m.wait = 0.4 * fast; e.anim = null; }
+      e.anim = null;
+      const n = m.step++; F.windup(e, (n === 1 ? 0.6 : 0.5) * fast, () => { E.sfx("punch"); e.anim = "attack"; e.animFrame = n === 1 ? 1 : 3; F.strike(e, 40, 6); m.wait = 0.22 * fast; }, F.ahead(e, 40));
+    } else if (m.step === 3) {
+      m.step = 4; e.anim = null; F.windup(e, 0.55 * fast, () => { E.sfx("slam"); e.anim = "attack"; e.animFrame = 5; F.strike(e, 44, 9); m.wait = 0.2; }, F.ahead(e, 44));
+    } else { loadUp(e, HANG, false); W.say("LOADING...", e.x, e.y - 70, E.CY, 0.9); teach("hang", "IT HANGS AFTER THREE HITS. KICK IT THEN", 14); }
   }
-  function looperDraw(e) { if (e.mem.step === 4 && !e.wind && e.mem.wait > 0 && !e.dead) { e.anim = "spin"; e.animFrame = Math.floor(e.clock * 10) % 4; } }
+  function looperOver(e, g, x, y) {
+    clipOut(e, g); const m = e.mem; if (e.dead || m.hp == null) return;
+    const top = Math.max(50, y - e.def.tall - 8), on = m.load > 0;
+    if (!on) { if (!e.wind) E.ctext("LOOPER", clamp(x, 30, 290), top, e.def.col); R(x - 16, top + 6, 32, 4, INK); R(x - 15, top + 7, Math.max(0, 30 * m.hp / m.max), 2, e.def.col); return; }
+    R(x - 16, top + 6, 32, 4, INK); R(x - 15, top + 7, 30 * Math.max(0, m.load / m.full), 2, E.GOLD);
+  }
+  function looperUnder(e, g) { clipIn(e, g); if (!e.dead && e.mem.load > 0) { e.anim = "spin"; e.animFrame = Math.floor(e.clock * 10) % 4; } }
+
+  /* ---------- BOOK TROLLEY: it hits lightly and shoves hard, and never looks where it is going ---------- */
+  function trolley(e, W, dt) {
+    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
+    if (m.rush > 0) {
+      m.rush -= dt; e.x += e.face * 188 * dt; e.moving = true; e.steady = 0.2; e.anim = "attack"; e.animFrame = 2 + Math.floor(e.clock * 14) % 2;
+      for (const h of W.standing()) if (!m.hits.has(h) && Math.abs(h.x - e.x) < 22 && Math.abs(h.y - e.y) < 11 && h.z < 22 && !(h.inv > 0) && !h.fall) { m.hits.add(h); E.hosts.damage(h, 5, e.face); shove(h, e.face * 150, 0.32); W.say("SHOVED!", h.x, h.y - 76, E.GOLD, 0.8); }
+      if (e.x < W.camX + 18 && e.face < 0 || e.x > W.camX + 302 && e.face > 0) { m.rush = 0; W.burst(e.x, e.y - 20, 8, ["#EFE4CE", "#A8203C"]); }
+      if (m.rush <= 0) { m.rush = 0; e.cool = 1.5; e.anim = null; }
+      return;
+    }
+    const inside = e.x > W.camX + 18 && e.x < W.camX + 302, far = Math.abs(t.x - e.x); e.face = t.x < e.x ? -1 : 1;
+    if (inside && Math.abs(t.y - e.y) < 6 && (far > 60 || e.cool < -2) && e.cool <= 0)
+      return F.windup(e, 0.8, () => { E.sfx("dash"); m.rush = 1.35; m.hits = new Set(); }, F.ahead(e, 170));
+    walk(e, !inside ? W.camX + (e.x < W.camX + 160 ? 30 : 290) : far > 70 ? e.x : clamp(t.x - e.face * 100, W.camX + 24, W.camX + 296), t.y, 40, dt);
+  }
+  const trolleyHit = (e, h, move, dmg) => { if (h.cpu && helper(W.hosts[h.i])) e.mem.helped = 0.5; return dmg; };
+
+  function onLand(e, h) {
+    if (e.type !== "v2-trolley") return false;
+    const o = board() && board().form <= 0 && nearHole(e.x, e.y, 11, 8);
+    if (o) { e.y = clamp(e.y, midY(o.r) - 5, midY(o.r) + 5); sink(e, o); return true; }
+      return false;
+  }
 
   /* ---------- the boss ---------- */
-  const HP = 48, phase = (e) => (e.hp > HP * 0.66 ? 1 : e.hp > HP * 0.33 ? 2 : 3);
-  const ORDERS = ["GIVE ME THE COFFEE", "IGNORE THE HOSTS", "REFUND EVERYTHING", "UNLOCK THE VAULT"];
+  const PART = 32, HP = PART * 3, CAP = 20, STEP = [1.7, 1.5, 1.6], OPEN = [5.8, 5.4, 5.2], BAD = 14;
+  const WORDS = { JUMP: "JUMP", STILL: "DON'T MOVE", LEFT: "GO LEFT", RIGHT: "GO RIGHT", PUNCH: "PUNCH ME" };
+  const PRAISE = ["GREAT CHOICE!", "SO TRUE!", "I KNEW IT!", "YOU'RE WELCOME!"];
+  const RIGHT = () => E.diff.by(2, 2, 3, 3);                       // right answers in a row that crash it
+  const phase = (e) => (e.hp > PART * 2 ? 1 : e.hp > PART ? 2 : 3);
+  const card = () => W.flags.card;
+  /* no lazy habit may get three in a row: every three orders include one that punishes standing still, one that punishes
+     mashing, one with a source and one without */
+  const need = (c) => (c.src !== "STILL" && c.src ? 1 : 0) | (!c.src && c.no === "STILL" ? 1 : 0) | (c.src === "STILL" || (!c.src && c.no === "PUNCH") ? 2 : 0) | (c.src ? 4 : 0) | (c.no ? 8 : 0);
+  const DECK = { 1: [], 3: [] };
+  for (const o of ["JUMP", "STILL", "LEFT", "PUNCH"]) DECK[1].push({ src: o, no: null }, { src: null, no: o });
+  for (const [a, b] of [["JUMP", "STILL"], ["STILL", "JUMP"], ["LEFT", "RIGHT"], ["RIGHT", "LEFT"], ["PUNCH", "STILL"], ["STILL", "PUNCH"]]) DECK[3].push({ src: a, no: b });
+  const pick = (list) => list[(Math.random() * list.length) | 0];
+  function deal(m) {
+    const f = W.flags, honest = f.honest; f.honest = false;
+    if (honest) return Object.assign({ honest }, pick(DECK[1].filter((c) => c.src && c.src !== (m.past[1] || {}).src)));
+    if (m.phase === 1 && !m.dealt) return { src: "JUMP", no: null };
+    if (m.phase === 1 && m.dealt === 1) return { src: null, no: "PUNCH" };
+    const D = DECK[m.phase === 3 ? 3 : 1], [a, b] = m.past, ok = (x, y, z) => (need(x) | need(y) | need(z)) === 15, same = (c) => b && c.src === b.src && c.no === b.no;
+    if (!a) return pick(D);
+    const good = D.filter((c) => !same(c) && ok(a, b, c) && D.some((d) => ok(b, c, d)));
+    return pick(good.length ? good : D.filter((c) => !same(c)));
+  }
+  function show(e) {
+    const m = e.mem, d = deal(m), first = m.phase === 1 && m.dealt < 2, up = W.standing();
+    const T = first ? 3 - m.dealt * 0.5 : STEP[m.phase - 1] + (d.honest ? 0.5 : 0) + (m.snag ? 0.4 : 0);
+    const c = Object.assign({ t: 0, T, swap: Math.random() < 0.5, who: W.hosts.map((h) => ({ on: up.includes(h), left: 0, right: 0, moved: 0, jump: false, punch: false, late: false, air: h.z > 0, res: null, plan: Math.random() < (helper(h) ? 0.8 : 0.87), lag: 0.5 + Math.random() * 0.15 })) }, d);
+    m.past = [m.past[1], { src: d.src, no: d.no }]; m.dealt++; m.mode = "card"; W.flags.card = c; E.sfx("warn");
+    if (m.phase > 1) { c.fire = 0.12; c.again = m.phase === 3 && c.src !== "STILL" ? 0.75 : 0; }
+  }
+  /* bubbles down each player's lane; behind a true DON'T MOVE they pass on either side instead */
+  function volley(e, c) {
+    const up = players(), still = c.src === "STILL", lanes = still ? [131, 142, 154, 166].filter((y) => up.every((h) => Math.abs(h.y - y) > 14)).slice(0, 2) : up.map((h) => h.y);
+    lanes.forEach((y, i) => { const h = up[i] || up[0]; W.shoot({ x: e.x - 38, y, h: 24, vx: -clamp((e.x - 38 - h.x) / 1.15, 75, 150), dmg: 9, kind: "bubble", text: "SURE!" }); });
+    if (lanes.length) E.sfx("packet");
+  }
+  function judge(e, c, dt) {
+    const m = e.mem; c.t += dt; const over = c.t >= c.T;
+    if (c.fire && c.t > c.fire) { c.fire = 0; volley(e, c); }
+    if (c.again && c.t > c.again) { c.again = 0; volley(e, c); }
+    W.hosts.forEach((h, i) => {
+      const s = c.who[i]; if (!s.on || s.res != null) return; if (h.down) { s.on = false; return; }
+      if (h.cpu) { if (over) s.res = s.plan; return; }
+      const air = h.z > 0, seen = c.t > 0.3;
+      if (air && !s.air && seen) s.jump = true; s.air = air;
+      if (seen && h.moving) { s.moved += dt; if (h.face < 0) s.left += dt; else s.right += dt; if (!(W.flags.dx && W.flags.dx[i])) { s.left = Math.min(s.left, 0.1); s.right = Math.min(s.right, 0.1); } }
+      if (c.t > Math.min(0.9, c.T - 0.6) && (h.moving || h.act || (air && s.jump))) s.late = true;
+      const did = (o) => o === "JUMP" ? s.jump : o === "LEFT" ? s.left > 0.17 : o === "RIGHT" ? s.right > 0.17 : o === "PUNCH" ? s.punch : false;
+      if (c.src === "STILL") { if (s.late) s.res = false; else if (over) s.res = true; }
+      else if (c.src) { if (did(c.src)) s.res = true; else if (c.no && did(c.no)) s.res = false; else if (over) s.res = false; }
+      else if (c.no === "STILL") { if (s.moved > 0.12 || s.jump || s.punch) s.res = true; else if (over) s.res = false; }
+      else if (did(c.no)) s.res = false; else if (over) s.res = true;
+    });
+    const up = players(), open = up.some((h) => c.who[h.i].on && c.who[h.i].res == null);
+    if (!over && (open || !up.length)) return;
+    // the verdict
+    let good = 0, bad = 0;
+    W.hosts.forEach((h, i) => {
+      const s = c.who[i]; if (!s.on || h.down) return; const res = s.res == null ? s.plan : s.res, counts = !helper(h);
+      if (res) { if (counts) good++; return; }
+      if (counts) bad++; if (h.getup <= 0) h.inv = 0; c.zap = (c.zap || []).concat(h.i); E.hosts.damage(h, BAD, -1, true);
+    });
+    c.done = true; c.good = good > 0 && !bad; c.after = 0; m.mode = "after"; m.left = bad ? 1.1 : 0.7;
+    if (bad) { e.hp = Math.min(e.hp + E.diff.by(0, 1, 3, 3) * bad, PART * (4 - m.phase)); W.say(pick(PRAISE), e.x, e.y - 100, E.PINK, 1.2); E.sfx("leak"); if (!good && !E.diff.soft) m.streak = 0; m.wrong = (m.wrong || 0) + 1; W.stats.wrong = (W.stats.wrong || 0) + 1; teach("rule", "SOURCE: DO IT. NO SOURCE: DON'T", 7); }
+    else if (good) { m.streak++; E.sfx("ready"); W.stats.right = (W.stats.right || 0) + 1; }
+  }
+
   const unsnag = (e) => {
     const s = e.mem && e.mem.snag; if (!s) return;
-    s.h.keys = s.keys; if (s.foe && !s.foe.dead) E.foes.kill(s.foe); e.mem.snag = null; e.mem.nextSnag = 6;
+    s.h.flip = false; if (s.foe && !s.foe.dead) E.foes.kill(s.foe); e.mem.snag = null; e.mem.nextSnag = 9;
   };
-  const restoreKeys = () => { for (const h of W.hosts) if (h.keys0) h.keys = h.keys0; };
-  const removeCard = (m) => { if (m.card) { const i = W.foes.indexOf(m.card); if (i >= 0) W.foes.splice(i, 1); m.card = null; } };
-
   function strings(e, W, dt) {
     const m = e.mem, s = m.snag;
     if (!s) {
-      if ((m.nextSnag -= dt) > 0) return;
-      const up = W.standing().filter((h) => !h.fall); if (!up.length) return;
-      const h = up[(Math.random() * up.length) | 0], keys = h.keys;
-      h.keys0 = keys; h.keys = Object.assign({}, keys, { l: keys.r, r: keys.l });
+      if ((m.nextSnag -= dt) > 0 || m.mode !== "gap" || allCpu()) return;
+      const up = players().filter((h) => !h.fall); if (!up.length) return;
+      const h = pick(up); h.flip = true;                      // left and right trade places (engine/hosts.js)
       const foe = E.foes.spawn("v2-string", { x: h.x + 16, y: h.y, minion: true });
-      m.snag = { h, keys, foe, t: 4, x: h.x, y: h.y, mash: 0, last: null };
-      foe.mem.victim = h; E.sfx("zap"); W.say(h.name + " IS ON A STRING!", e.x, 76, E.PINK, 1.6);
+      m.snag = { h, foe, t: 6 }; foe.mem.victim = h; m.left = Math.max(m.left, 1); E.sfx("zap"); W.say(h.name + ": LEFT AND RIGHT ARE SWAPPED", e.x, 76, E.PINK, 2);
       return;
     }
     const h = s.h; s.t -= dt;
-    if (h.cpu) { h.x = s.x; h.y = s.y; h.moving = false; }      // a snagged partner stands still
-    const partner = W.hosts[1 - h.i];
-    if (!h.cpu && partner.down) { const now = h.act === "punch" ? (h.t < s.last ? 1 : s.last == null ? 1 : 0) : 0; s.mash += now; s.last = h.act === "punch" ? h.t : null; }
-    if (s.foe.dead || s.t <= 0 || h.down || s.mash >= 4) unsnag(e);
+    if (s.foe.dead || s.t <= 0 || h.down) unsnag(e);
     else { s.foe.x = clamp(h.x + (h.x < W.camX + 290 ? 16 : -16), W.camX + 14, W.camX + 306); s.foe.y = h.y; }
   }
 
   function sweet(e, W, dt) {
-    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
-    if (m.mode == null) Object.assign(m, { mode: "enter", left: 1.4, phase: 1, healed: {}, order: 0, nextSnag: 3 });
-    m.left -= dt;
+    const F = E.foes, m = e.mem, f = W.flags; if (!F.target(e)) return;
+    if (m.mode == null) { Object.assign(m, { mode: "enter", left: 1.6, phase: phase(e), past: [null, null], dealt: 0, streak: 0, nextSnag: 3, shove: 3, drop: 0 }); f.card = null; }
+    m.left -= dt; m.shove -= dt; e.face = -1; e.need = null;
+    const hx = W.camX + 224;
+    if (m.mode === "enter") { F.move(e, hx, 146, 90, dt); if (m.left <= 0) { m.mode = "gap"; m.left = 0.6; W.say(m.phase === 3 ? "TWO ORDERS. OBEY THE ONE WITH A SOURCE" : "SOURCE: DO IT. NO SOURCE: DON'T", 0, 0, E.GOLD, 4); } return; }
+    e.x += clamp(hx - e.x, -40 * dt, 40 * dt); e.y += clamp(146 - e.y, -40 * dt, 40 * dt);
     const p = phase(e);
     if (p !== m.phase) {
-      m.phase = p; removeCard(m); e.wind = null; e.threat = null;
-      if (p === 2) { m.mode = "rest"; m.left = 1.2; W.say("LET ME PULL SOME STRINGS", e.x, 76, E.PINK, 2); }
-      if (p === 3) { unsnag(e); m.mode = "rest"; m.left = 1.6; m.turn = 3; E.sfx("slam"); W.burst(e.x, 60, 40, ["#66207E", "#FFD166", "#EAF6FF"]); W.say("CURTAIN! HIT IT FROM BEHIND", e.x, 76, E.GOLD, 2.6); m.drop = 0; }
+      m.phase = p; m.mode = "change"; m.left = 2.2; m.streak = 0; m.past = [null, null]; f.card = null; f.honest = false; W.shots = []; unsnag(e); E.sfx("split"); E.sfx("slam");
+      W.burst(e.x, 60, 40, ["#66207E", "#FFD166", "#EAF6FF"]); W.pickups.push({ type: "health", x: W.camX + 74, y: 150, z: 0, taken: false, loot: true });
+      W.say(p === 2 ? "NOW IT PULLS SOME STRINGS" : "TWO ORDERS. OBEY THE ONE WITH A SOURCE", 0, 0, E.GOLD, 3.4);
     }
-    if (p === 2) strings(e, W, dt);
-    if (p === 3) m.drop = Math.min(1, (m.drop || 0) + dt);
-    const mid = W.camX + 160, keep = (x) => clamp(x, W.camX + 100, W.camX + 220);
-    if (m.mode === "enter") { F.move(e, mid + 40, (W.floor[0] + W.floor[1]) / 2, 90, dt); e.face = -1; e.hidden = p < 3; if (m.left <= 0) { m.mode = "rest"; m.left = 0.5; } return; }
-
-    if (p < 3) {
-      // ---- fine print: break the glowing placard before the order lands
-      if (m.mode === "open") {
-        e.hidden = false; e.need = null; e.anim = "stun"; e.animFrame = Math.floor(e.clock * 6) % 2;
-        if (m.left <= 0) { m.mode = "rest"; m.left = 1.4; e.anim = null; }
-        return;
-      }
-      e.hidden = true; e.anim = null; e.face = t.x < e.x ? -1 : 1;
-      if (m.mode === "order") {
-        if (m.card.dead) { m.card = null; m.mode = "open"; m.left = 3.6; e.wind = null; e.threat = null; e.hidden = false; E.sfx("crack"); W.say("IT FROZE! HIT THE HEADSET", e.x, 80, E.LIME, 1.8); return; }
-        if (m.left <= 0) {
-          removeCard(m); m.mode = "rest"; m.left = 1.2; E.sfx("leak");
-          if (!m.healed[p]) { m.healed[p] = true; e.hp = Math.min(e.max, e.hp + 4); W.say("HAPPY TO HELP! +4 HP", e.x, e.y - 100, "#FF8A9A", 1.8); }
-          else { W.say("ABSOLUTELY!", e.x, e.y - 100, E.PINK, 1.2); for (let i = -1; i <= 1; i++) W.shoot({ x: e.x + e.face * 36, y: clamp(e.y + i * 14, W.floor[0], W.floor[1]), h: 24, vx: e.face * 76, dmg: 8, kind: "bubble", text: "SURE!" }); }
-          return;
+    // somebody picked up in here gets up shaken, not half new
+    for (const h of W.hosts) { const was = (m.out || (m.out = [0, 0])); if (was[h.i] && !h.down && h.hp > 30) h.hp = 30; was[h.i] = h.down > 0; }
+    if (p > 1) strings(e, W, dt);
+    const c = card(); if (c) c.after = c.done ? (c.after || 0) + dt : 0;
+    switch (m.mode) {
+      case "change": e.anim = "stun"; e.animFrame = Math.floor(e.clock * 12) % 2; if (m.left <= 0) { m.mode = "gap"; m.left = 0.3; e.anim = null; } break;
+      case "gap": {
+        e.anim = null; const up = players();
+        if (!up.length) {                                      // only João is standing: it talks at him until somebody is back up
+          if (m.left <= 0) { m.left = 1.5; const h = W.standing()[0]; if (h) { E.sfx("packet"); W.shoot({ x: e.x - 38, y: h.y, h: 24, vx: -130, dmg: 14, kind: "bubble", text: "SURE!" }); } }
+          break;
         }
+        const near = up.find((h) => Math.abs(h.x - e.x) < 68 && Math.abs(h.y - e.y) < 20 && !(h.getup > 0));
+        if (near && m.shove <= 0) {                            // nobody waits for the opening right in front of it
+          m.shove = 4; e.face = near.x < e.x ? -1 : 1; const d = e.face;
+          return F.windup(e, 0.7, () => { E.sfx("slam"); for (const h of W.standing()) if (Math.abs(h.x - e.x) < 72 && Math.abs(h.y - e.y) < 18 && h.z < 20) { E.hosts.damage(h, 7, d); shove(h, (h.x < e.x ? -1 : 1) * 190, 0.35); } m.left = Math.max(m.left, 0.5); }, { x0: e.x - 72, x1: e.x + 72, y: e.y, d: 18 });
+        }
+        if (m.left <= 0) show(e); break;
       }
-      if (m.mode === "rest" && m.left <= 0) {
-        const spots = [44, 96, 224, 276].map((x) => W.camX + x).filter((x) => Math.abs(x - e.x) > 56);
-        m.card = F.spawn("v2-card", { x: spots[(Math.random() * spots.length) | 0], y: W.floor[0] + 8 + Math.random() * 28, minion: true });
-        m.mode = "order"; m.left = 6; m.lunged = false; W.say("FINE PRINT: " + ORDERS[m.order++ % ORDERS.length], W.camX + 160, 86, E.GOLD, 2.6); E.sfx("warn");
-        return;
-      }
-    } else {
-      e.hidden = false; e.need = "behind"; e.anim = null;
-      if (m.mode === "stuck") { if (m.left <= 0) { m.mode = "rest"; m.left = 0.8; } return; }
-      if ((m.turn -= dt) <= 0) { m.turn = 3.2; e.face = t.x < e.x ? -1 : 1; }
+      case "card": e.anim = null; judge(e, c, dt); break;
+      case "after":
+        if (m.left > 0) break; f.card = null;
+        if (m.streak >= RIGHT()) { m.mode = "open"; m.left = m.full = OPEN[m.phase - 1]; m.took = 0; m.streak = 0; m.floor = PART * (3 - m.phase); W.shots = []; unsnag(e); E.sfx("crack"); W.impact(0.1, 4); W.stats.opens = (W.stats.opens || 0) + 1; }
+        else { m.mode = "gap"; m.left = m.phase === 1 ? 0.6 : 0.5; }
+        break;
+      case "open": e.anim = "stun"; e.animFrame = Math.floor(e.clock * 6) % 2; if (m.took >= CAP - 0.01 && m.left > 0.3) m.left = 0.3; if (m.left <= 0) { m.mode = "gap"; m.left = 0.7; m.shove = 0; e.anim = null; } break;
     }
-    // lunge: always wound up, and it stays put afterwards
-    if (e.cool <= 0 && Math.abs(t.y - e.y) < 12 && Math.abs(t.x - e.x) < 90) {
-      if (p === 3) e.face = t.x < e.x ? -1 : 1;
-      return F.windup(e, 0.75, () => {
-        E.sfx("dash"); e.x = keep(e.x + e.face * 30); F.strike(e, 62, 11, 13); e.cool = p === 3 ? 3 : 3.4;
-        if (p === 3) { m.mode = "stuck"; m.left = 1.7; m.turn = 2.4; }
-      }, F.ahead(e, 90));
-    }
-    F.move(e, keep(t.x - e.face * 58), t.y, p === 3 ? 20 : 24, dt);
   }
-  function sweetHit(e, h, move, dmg, W, behind) {
+  function sweetHit(e, h, move, dmg) {
     const m = e.mem;
-    if (m.phase < 3) return m.mode === "open" ? dmg : false;
-    if (move === "special" || move === "throw" || behind) return dmg;
-    if (m.said == null || W.t - m.said > 1.6) { m.said = W.t; W.say("THE BOT IS IN THE WAY", e.x, e.y - 96, E.WHITE, 0.9); }
-    E.sfx("block"); W.burst(e.x + e.face * 26, e.y - 46, 6, ["#FFD166", E.WHITE]); return false;
+    if (m.mode !== "open" && m.mode !== "change" && E.diff.soft && move !== "special" && !helper(h)) {
+      if (!h.cpu) teach("closed", "A RIGHT ANSWER CRASHES IT. THEN HITS HURT MORE", 8);
+      return Math.max(0, Math.min(dmg * E.diff.by(0.2, 0.1, 0, 0), e.hp - PART * (3 - m.phase)));
+    }
+    if (m.mode !== "open") { E.sfx("block"); W.burst(e.x - 26, e.y - 46, 5, ["#FFD166", E.WHITE]); if (!h.cpu && m.mode !== "card" && move !== "special") teach("closed", "THREE RIGHT ANSWERS CRASH IT", 6); return false; }
+    const n = Math.max(0, Math.min(dmg, e.hp - m.floor, CAP - m.took)); m.took += n; return n;      // what goes past a phase line is lost
   }
-  const puppetPos = (e, x) => {                             // beside the bot, so the HUD never covers him
-    const m = e.mem, d = m.drop || 0, ease = d * d, side = x < 160 ? 1 : -1;
-    return { x: x + (m.phase === 3 ? side * (72 - 34 * ease) : side * 76 + Math.sin(e.clock * 0.9) * 8), y: m.phase === 3 ? 114 + (e.y - 8 - 114) * ease : 114 };
-  };
   function sweetUnder(e, g, x, y, W) {
     const m = e.mem; if (!m.mode) return;
-    const q = puppetPos(e, x), P = art()["v2-puppet"];
-    const anim = e.dead ? "die" : e.hurt > 0.2 ? "hit" : m.snag ? "snag" : m.mode === "stuck" ? "flail" : m.mode === "order" || e.wind ? "pull" : "idle";
+    const P = art()["v2-puppet"], qx = x + 60, qy = 112;
+    const anim = e.dead ? "die" : e.hurt > 0.2 ? "hit" : m.snag ? "snag" : m.mode === "open" || m.mode === "change" ? "flail" : m.mode === "card" || e.wind ? "pull" : "idle";
     const f = e.dead ? Math.min(9, Math.floor((1 - e.dead / e.total) * 11)) : anim === "hit" ? 1 : Math.floor(W.t * 7);
-    if (m.phase < 3 && !e.dead) { R(q.x - 36, q.y - 2, 72, 5, "#05070D"); R(q.x - 35, q.y - 1, 70, 3, "#7A4624"); R(q.x - 30, 40, 1, q.y - 42, "#7A4624"); R(q.x + 30, 40, 1, q.y - 42, "#7A4624"); }
-    P.draw(g, anim, f % P.anims[anim], q.x, q.y, 1);
-    for (const s of [-1, 1]) {                                  // strings from the crossbar to the bot's hands
-      const x0 = q.x + s * 28, y0 = q.y - 34, x1 = x + s * 36, y1 = y - 54;
+    if (!e.dead) { R(qx - 30, qy - 2, 60, 5, INK); R(qx - 29, qy - 1, 58, 3, "#7A4624"); R(qx - 26, 40, 1, qy - 42, "#7A4624"); R(qx + 26, 40, 1, qy - 42, "#7A4624"); }
+    P.draw(g, anim, f % P.anims[anim], qx, qy, 1);
+    if (!e.dead) for (const s of [-1, 1]) {
+      const x0 = qx + s * 28, y0 = qy - 34, x1 = x + s * 36, y1 = y - 54;
       for (let i = 0; i <= 24; i++) R(x0 + (x1 - x0) * i / 24 + Math.sin(i * 0.5 + W.t * 8) * (m.snag ? 1.5 : 0.4), y0 + (y1 - y0) * i / 24, 1, 2, "rgba(255,214,102,.75)");
     }
+    if (e.wind && !e.dead) E.oval(x, Math.round(e.y), 70, 9, Math.floor(W.t * 10) % 2 ? "rgba(255,74,85,.5)" : "rgba(255,74,85,.25)");
   }
   function sweetOver(e, g, x, y, W) {
     const m = e.mem; if (e.dead || !m.mode) return;
-    if (e.hidden) { for (let i = 0; i < 26; i++) { const a = -Math.PI + i / 25 * Math.PI; if ((i + Math.floor(W.t * 10)) % 3) R(x + Math.cos(a) * 46, y - 40 + Math.sin(a) * 56, 2, 2, "#35E6FF"); } if (e.wind) E.ctext("!", x, y - 112, "#FFF6B0", 2); }
-    if (m.mode === "order") { R(x - 27, y - 104, 54, 5, INK); R(x - 26, y - 103, 52 * Math.max(0, m.left / 6), 3, m.left < 2 && Math.floor(W.t * 10) % 2 ? "#FF3D5A" : "#FFD166"); }
-    if (m.mode === "open" || m.mode === "stuck") E.ctext(m.mode === "open" ? "OPEN!" : "STUCK!", x, y - 108, Math.floor(W.t * 8) % 2 ? E.LIME : "#FFF6B0");
+    if (m.mode === "open") { R(x - 27, y - 8, 54, 4, INK); R(x - 26, y - 7, 52 * Math.max(0, m.left / m.full), 2, E.LIME); }
   }
-  const stringHit = (e, h, move, dmg) => (h.i === e.mem.victim.i && !W.hosts[1 - h.i].down ? false : move === "special" ? 3 : dmg);
-
-  /* ---------- lies ---------- */
-  const GAPS = [{ x: 548, w: 46 }, { x: 800, w: 40 }, { x: 1112, w: 50 }];
-  const FAKE_LEDGES = [{ x: 190, y: 97, w: 44 }, { x: 850, y: 95, w: 52 }, { x: 1008, y: 95, w: 46 }];
-  const FAKE_CABS = [{ x: 318, y: 134 }, { x: 930, y: 133 }, { x: 1370, y: 133 }];
-  const SIGNS = [{ x: 150, text: "SHADOWS NEVER LIE", col: E.LIME }, { x: 540, text: "SAFE >", col: E.LIME }, { x: 830, text: "SOLID <", col: E.LIME }, { x: 1085, text: "NO HOLE HERE", col: E.CY }, { x: 1262, text: "YOU ALREADY WON", col: E.GOLD }];
-
-  function sign(x, y, str, col) {
-    const w = E.textW(str) + 8; E.oval(x, y, 7, 1, "rgba(3,4,10,.6)"); R(x - 1, y - 14, 3, 14, "#7A4624");
-    R(x - w / 2 - 1, y - 26, w + 2, 13, INK); R(x - w / 2, y - 25, w, 11, "#2A1C40"); E.ctext(str, x, y - 22, col);
+  function bossBar(W, g, e) {
+    if (e.type !== "v2-sweet") return false; const m = e.mem;
+    R(78, 36, 164, 13, "rgba(5,7,13,.85)"); E.text("SWEET TALKER", 82, 38, "#FF3DCB");
+    E.text("RIGHT:", 178, 38, E.WHITE); for (let i = 0; i < RIGHT(); i++) { R(204 + i * 12, 37, 9, 6, "#3A4470"); R(205 + i * 12, 38, 7, 4, m.mode === "open" ? (Math.floor(W.t * 8) % 2 ? E.LIME : LIGHT) : i < m.streak ? E.LIME : INK); }
+    R(82, 45, 156, 2, "#1C2940"); R(82, 45, Math.max(0, 156 * e.hp / e.max), 2, "#FF3DCB"); for (const k of [1, 2]) R(82 + 52 * k, 44, 1, 4, E.WHITE);
+    return true;
   }
-  const ledge = (x, p) => { R(x - 1, p.y - 1, p.w + 2, 8, INK); R(x, p.y, p.w, 6, "#C9C2D8"); R(x, p.y, p.w, 2, "#FFFAF0"); for (let i = 4; i < p.w - 4; i += 9) R(x + i, p.y + 2, 1, 4, "#8A82A8"); };
-  function draw(W, g, cam) {
-    const show = revealed();
-    for (const p of W.gaps) {
-      const x = Math.round(p.x - cam); if (x > 330 || x + p.w < -10) continue;
-      R(x, 127, p.w, 50, "#05040F"); for (let j = 134; j < 176; j += 6) R(x + ((j * 7 + Math.floor(W.t * 14)) % Math.max(1, p.w - 8)), j, 7, 1, j % 4 ? "#35E6FF" : "#FF3DCB");
-      const cyc = (W.t + p.x * 0.013) % 2, dropped = show || cyc < 0.7;
-      if (!dropped) {                                           // the lie: flat tile, no bevel, no lit edge
-        R(x, 127, p.w, 50, "#77708F"); [[127, 9, 0], [136, 12, 1], [148, 14, 0], [162, 15, 1]].forEach(([y, h, k]) => R(x, y, p.w, h, k ? "#8A83A4" : "#706989"));
-        if (cyc > 1.85) for (let j = 128; j < 176; j += 7) R(x + (j * 13) % (p.w - 6), j, 6, 1, "#FFFFFF");
-      } else {
-        for (let i = 0; i < 26; i++) R(x + (i * 17 + Math.floor(W.t * 40) * 7) % (p.w - 3), 127 + (i * 29 + Math.floor(W.t * 30) * 11) % 48, 3, 1, "#8A83A4");
-        const c = show ? "#FF3D5A" : "#FFD166"; R(x, 127, 1, 50, c); R(x + p.w - 1, 127, 1, 50, c); R(x, 127, p.w, 1, c);
+  const stringHit = (e, h, move, dmg) => (h.i === e.mem.victim.i && !E.diff.soft ? false : move === "special" ? 3 : dmg);
+
+  /* ---------- the computer players ---------- */
+  function guide(h, W, partner) {
+    const boss = W.foes.find((e) => e.type === "v2-sweet" && !e.dead);
+    if (boss) return bossJob(h, boss);
+    const b = board(); if (!b) return null;
+    const by = helper(h), go = (x, y, tol = 5) => { const p = route(h.x, h.y, x, y); return { x: p.x, y: p.y, tol: p.x === x && p.y === y ? tol : 3 }; };
+    const foes = W.foes.filter((e) => !e.dead && !e.thrown && e.x > W.camX + 8 && e.x < W.camX + 312).sort((p, q) => Math.hypot(p.x - h.x, 2 * (p.y - h.y)) - Math.hypot(q.x - h.x, 2 * (q.y - h.y)));
+    const hung = foes.filter((e) => e.mem.load > 0.35 && !e.mem.slide);
+    const cup = h.hp < 50 && (partner.cpu || h.hp < partner.hp) && W.pickups.find((p) => !p.taken && !p.z && p.x > W.camX + 8 && p.x < W.camX + 312);
+    if (cup) return go(cup.x, cup.y, 2);
+    if (!by && hung.length && b.form <= 0) {                  // two computers: they know the floor and finish the job themselves
+      const e = hung[0], other = Math.hypot(partner.x - e.x, partner.y - e.y) < Math.hypot(h.x - e.x, h.y - e.y) && !partner.down && partner.cpu && hung.length < 2;
+      if (!other) {
+        const stand = (d) => ({ x: e.x - d * 28, y: e.y }), okay = (d) => { const s = stand(d); return s.x > W.camX + 14 && s.x < W.camX + 306 && !holeAt(s.x, s.y); }, dirs = [1, -1].sort((p) => (h.x < e.x ? -p : p));
+        const k = dirs.find((d) => okay(d) && aim(e, d)), d = k || dirs.find((d) => okay(d) && (d > 0 ? e.x < b.x0 + 96 || e.x > W.camX + 272 : e.x >= b.x0 + 96 || e.x < W.camX + 48));
+        if (d) { const s = stand(d), at = Math.abs(s.x - h.x) <= 8 && Math.abs(s.y - h.y) <= 6; if (at) return { x: h.x, y: h.y, tol: 9, face: d, act: "kick", wait: 0.45 }; return go(s.x, s.y, 4); }
       }
     }
-    for (const p of W.platforms) { const x = Math.round(p.x - cam); if (x > 330 || x + p.w < -10) continue; E.oval(x + p.w / 2, 132, p.w / 2, 3, "rgba(3,4,10,.55)"); ledge(x, p); R(x + 4, p.y + 6, 3, 5, "#8A82A8"); R(x + p.w - 7, p.y + 6, 3, 5, "#8A82A8"); }
-    for (const p of FAKE_LEDGES) {
-      const x = Math.round(p.x - cam); if (x > 330 || x + p.w < -10) continue;
-      if (show || (W.t + p.x * 0.01) % 2 < 0.7) { for (let i = 0; i < p.w; i += 6) R(x + i + (Math.floor(W.t * 20 + i) % 3), p.y, 3, 1, "#35E6FF"); continue; }
-      ledge(x, p); const cx = x + p.w / 2; R(cx - 4, p.y - 9, 8, 8, "#F4F1EA"); R(cx - 4, p.y - 6, 8, 3, "#A8583A");    // bait coffee, also imaginary
+    const list = foes.filter((e) => !(e.mem.load > 0)); let foe = list[0];
+    if (partner.cpu && h.i === 1 && list.length > 1 && !partner.down) foe = list[1];
+    if (!foe) {                                                // nothing to fight: he waits beside a real hole, for those who watch him
+      let best = null, d = 1e9; const to = hung[0] || partner;
+      for (let c = -1; c <= COLS; c++) for (let r = 0; r < 3; r++) if (!isHole(b, c, r) && (isHole(b, c + 1, r) || isHole(b, c - 1, r))) { const q = Math.hypot(midX(b, c) - to.x, midY(r) - to.y) + (Math.abs(midX(b, c) - to.x) < 24 ? 60 : 0); if (q < d) { d = q; best = [c, r]; } }
+      return best ? Object.assign(go(midX(b, best[0]), midY(best[1]), 6), { face: isHole(b, best[0] + 1, best[1]) ? 1 : -1 }) : null;
     }
-    for (const c of FAKE_CABS) {
-      const x = Math.round(c.x - cam); if (x < -20 || x > 340) continue;
-      if (show || (W.t + c.x * 0.01) % 2 < 0.6) { E.g.globalAlpha = 0.2; cabinet(x, c.y, 0); E.g.globalAlpha = 1; } else cabinet(x, c.y, 0);
-    }
-    for (const s of SIGNS) { const x = Math.round(s.x - cam); if (x > -60 && x < 380) sign(x, 131, show ? "[CITATION NEEDED]" : s.text, show ? "#FF3D5A" : s.col); }
-    const ex = Math.round(1060 - cam); if (ex > -40 && ex < 340) { R(ex - 15, 82, 30, 42, "#05070D"); R(ex - 13, 84, 26, 40, show ? "#77708F" : "#3A2418"); if (!show) { R(ex + 6, 104, 3, 3, "#FFD166"); E.ctext("EXIT", ex, 74, "#4AE07A"); } }   // a door painted on a wall
-    // puppet: looper draw hook
-    for (const e of W.foes) if (e.type === "v2-looper") looperDraw(e);
+    const dx = Math.abs(foe.x - h.x), dy = Math.abs(foe.y - h.y);
+    if (dx < foe.def.hw + 28 && dx > 6 && dy < 8) return null;
+    if (foe.need === "jumpkick" && dx < foe.def.hw + 60 && clearLine(h.x, h.y, foe.x, foe.y)) return null;
+    const ok = (s) => { const x = foe.x + s * (foe.def.hw + 16); return !holeAt(x, foe.y) && x > W.camX + 14 && x < W.camX + 306; }, near = h.x < foe.x ? -1 : 1, s = ok(near) ? near : ok(-near) ? -near : near;
+    return go(foe.x + s * (foe.def.hw + 16), foe.y, 4);
   }
-  function drawTop(W, g) {
-    const s = W.flags.win;
-    if (s != null && W.t - s < 2.6) {                            // the fake victory card: it flickers and cites nonsense
-      const u = W.t - s, j = u > 1.4 && Math.floor(W.t * 14) % 2 ? 3 : 0;
-      R(80 + j, 56, 160, 40, u > 1.8 ? "#FF3D5A" : E.LIME); R(81 + j, 57, 158, 38, "#0A0F1C");
-      E.ctext(u > 1.8 ? "OBJECTION!" : "LEVEL PATCHED", 160 + j, 63, u > 1.8 ? "#FF3D5A" : E.LIME, 2);
-      E.ctext(u > 0.9 ? "SOURCE: DOG V. TUESDAY" : E.touch ? "TAP FOR THE NEXT ONE" : "ENTER FOR THE NEXT ONE", 160 - j, 84, E.WHITE);
+  /* on the stage João takes the right answer four times in five, and half a second late */
+  function bossJob(h, e) {
+    const m = e.mem, c = card(), here = (o) => Object.assign({ x: h.x, y: h.y, tol: 9 }, o), s = c && c.who[h.i];
+    if (m.mode === "open") return null;
+    if (c && !c.done && s.on) {
+      if (s.act == null) s.act = s.plan ? (c.src || (c.no === "STILL" ? "MOVE" : "STILL")) : c.src ? (c.no || "STILL") : c.no;
+      const a = c.t < s.lag ? "STILL" : s.act;
+      if (a === "LEFT" || a === "RIGHT") { const d = a === "LEFT" ? -1 : 1; return { x: clamp(h.x + d * 30, W.camX + 14, W.camX + 306), y: h.y, tol: 2 }; }
+      if (a === "MOVE") return { x: h.x, y: h.y > 150 ? h.y - 14 : h.y + 14, tol: 2 };
+      if ((a === "JUMP" || a === "PUNCH") && !s.did) { s.did = true; h.ai.wait = 0; return here({ face: 1, act: a === "JUMP" ? "jump" : "punch", wait: 0.4 }); }
+      return here({ face: 1 });
     }
-    const boss = W.foes.find((e) => e.def.boss && !e.dead), sn = boss && boss.mem.snag;
-    if (sn) { const x = Math.round(sn.h.x - W.camX), y = Math.round(sn.h.y - sn.h.z) - 80; const c = Math.floor(W.t * 8) % 2 ? E.PINK : E.GOLD; E.ctext("> <", x, y, c, 2); E.ctext(sn.h.cpu ? "STUCK" : "LEFT/RIGHT SWAPPED", clamp(x, 40, 280), y - 9, c); }
-    if (revealed()) { g.globalAlpha = 0.07; R(0, 0, 320, 180, "#FFF6B0"); g.globalAlpha = 1; E.ctext("FACT CHECK " + Math.ceil(W.flags.reveal - W.t), 160, 162, "#FFF6B0"); }
+    if (m.snag && m.snag.h !== h) { const q = m.snag.foe, d = h.x < q.x ? -1 : 1; return { x: q.x + d * 22, y: q.y, tol: 6, face: -d, act: "punch", wait: 0.4 }; }
+    const o = W.hosts[1 - h.i], side = helper(h) ? (o.x > W.camX + 84 ? -1 : 1) : 0;      // beside the person, never on top of them
+    return { x: side ? clamp(o.x + side * 40, W.camX + 18, W.camX + 176) : W.camX + (h.i ? 104 : 140), y: side ? (o.y > 151 ? 136 : 168) : h.i ? 158 : 140, tol: 10, face: 1 };
   }
 
-  function update(W, dt) {
-    for (const p of W.props) if (p.kind === "v2-lamp") { if (p.hp < 99) { p.hp = 99; if (!revealed()) reveal(8, p.x); } }
-    for (const h of W.hosts) {
-      if (h.hold && h.hold.kind === "v2-gavel" && h.act === "punch" && h.t <= dt + 0.001 && !revealed()) reveal(5, h.x);
-      // a fall into a phantom tile costs 5 here, not 15: top up before the engine takes its 15
-      if (h.fall > 0 && !h.cushion) { h.cushion = true; h.hp += 10; } else if (h.fall <= 0) h.cushion = false;
-    }
+  /* ---------- pictures ---------- */
+  function pit(b, x, c, r, col, soft) {
+    const [y, y2] = ROWS[r], h = y2 - y, up = isHole(b, c, r - 1), lf = isHole(b, c - 1, r), rt = isHole(b, c + 1, r), dn = isHole(b, c, r + 1);
+    R(x, y, TW, h, "#05040F"); if (!up) { R(x, y, TW, 5, "#2A2440"); R(x, y + 5, TW, 2, "#151126"); }
+    for (let j = y + 8; j < y2 - 1; j += 4) R(x + 2 + ((j * 7 + c * 11 + Math.floor(W.t * 14)) % (TW - 11)), j, 7, 1, j % 8 < 4 ? "#1C7A8A" : "#8A2070");
+    if (soft) { R(x + 3, y + 2, TW - 6, h - 4, "rgba(255,209,102,.18)"); }
+    if (!up) R(x, y, TW, 1, col); if (!dn) R(x, y2 - 1, TW, 1, col); if (!lf) R(x, y, 1, h, col); if (!rt) R(x + TW - 1, y, 1, h, col);
   }
-  const reset = () => { restoreKeys(); };
+  function draw(W, g, cam) {
+    const b = board();
+    if (b) {
+      const show = lit(b), blink = Math.floor(W.t * 8) % 2;
+      for (let r = 0; r < 3; r++) for (let c = 0; c < COLS; c++) {
+        if (b.rows[r][c] !== "#") continue; const x = Math.round(b.x0 - cam) + c * TW, open = b.open[c + "," + r] > 0;
+        if (show || open) { pit(b, x, c, r, b.form > 0 ? (blink ? E.GOLD : "#A87A1C") : RED, b.form > 0); continue; }
+        if (b.dark < 0.3) for (let i = 0; i < 22 * (1 - b.dark / 0.3); i++) R(x + (i * 17) % (TW - 4), ROWS[r][0] + (i * 29) % (ROWS[r][1] - ROWS[r][0]), 4, 1, "#05040F");   // the picture closes over it
+      }
+      for (const s of W.flags.signs || []) { if (show) break; const x = Math.round(b.x0 - cam) + s.c * TW, y = ROWS[s.r][0], col = s.hole ? RED : GREEN; if (b.open[s.c + "," + s.r] > 0) continue; R(x + 4, y + 2, TW - 8, 10, "rgba(5,7,13,.75)"); R(x + 4, y + 2, TW - 8, 1, col); R(x + 4, y + 11, TW - 8, 1, col); E.text(s.hole ? "HOLE" : "SAFE", x + 9, y + 5, col); }
+      for (const p of W.flags.prints || []) { g.globalAlpha = Math.min(1, p.t); R(p.x - cam - 3, p.y - 1, 3, 2, E.PINK); R(p.x - cam + 1, p.y + 1, 3, 2, E.PINK); g.globalAlpha = 1; }
+      if (b.form > 0 && b.form < 2) for (const h of W.hosts) if (!h.cpu && !h.down && holeAt(h.x, h.y)) E.ctext("MOVE!", h.x - cam, h.y - h.z - 80, blink ? RED : LIGHT);
+    }
+    const e = W.foes.find((q) => q.type === "v2-sweet" && !q.dead), c = card();
+    if (e && c && c.zap && c.after < 0.4) for (const i of c.zap) { const h = W.hosts[i]; for (let k = 0; k <= 20; k++) R(e.x - cam - 20 + (h.x - e.x + 20) * k / 20, e.y - 62 + (h.y - 30 - e.y + 62) * k / 20 + Math.sin(k * 2 + W.t * 60) * 4, 4, 2, k % 2 ? "#FFFFFF" : E.PINK); }
+  }
+  function orderCard(x, w, o, src, c, sc, plain) {
+    const col = src ? GREEN : RED, y = 51, mine = c.done;
+    R(x - 1, y - 1, w + 2, 40, INK); R(x, y, w, 38, col); R(x + 2, y + 2, w - 4, 22, "#FFFAF0");
+    const tw = [...WORDS[o]].length * 4 * sc - sc; let tx = Math.round(x + w / 2 - tw / 2);
+    E.g.save(); const T = E.text; /* dark letters on paper, no drop shadow */ const s = WORDS[o]; E.INK = "#FFFAF0"; T(s, tx, y + 13 - Math.round(2.5 * sc), "#0A0F1C", sc); E.INK = INK; E.g.restore();
+    R(x + 2, y + 25, w - 4, 11, src ? "#0E3A24" : "#4A0E1C");
+    const word = plain ? (src ? "SOURCE" : "NO SOURCE") : src ? "SOURCE: DO IT" : "NO SOURCE: DON'T", lx = Math.round(x + w / 2 - E.textW(word) / 2 + 6);
+    E.text(word, lx, y + 28, src ? "#C6FF3D" : "#FFB0BC");
+    if (src) for (let i = 0; i < 7; i++) R(lx - 12 + i, y + 30 + (i < 3 ? i : 4 - i), 2, 2, "#C6FF3D"); else for (let i = 0; i < 6; i++) { R(lx - 12 + i, y + 28 + i, 2, 1, "#FF8A9A"); R(lx - 7 - i, y + 28 + i, 2, 1, "#FF8A9A"); }
+    if (mine) { E.g.globalAlpha = 0.45; R(x, y, w, 38, INK); E.g.globalAlpha = 1; }
+  }
+  function drawTop(W, g, cam) {
+    drawBooks(cam);
+    const boss = W.foes.find((e) => e.type === "v2-sweet" && !e.dead), c = boss && card(), b = board();
+    if (b && lit(b)) { g.globalAlpha = 0.06; R(0, 0, 320, 180, LIGHT); g.globalAlpha = 1; const u = b.form > 0 ? b.form / FORM : b.lit / LAMP; R(120, 48, 80, 4, INK); R(121, 49, 78 * u, 2, LIGHT); }
+    if (c) {
+      if (c.src && c.no) { const l = c.swap ? "no" : "src", r = c.swap ? "src" : "no"; orderCard(8, 92, c[l], l === "src", c, 2, true); orderCard(106, 92, c[r], r === "src", c, 2, true); }
+      else orderCard(26, 146, c.src || c.no, !!c.src, c, 3, boss.mem.phase > 1);
+      const x = c.src && c.no ? 8 : 26, w = c.src && c.no ? 190 : 146; R(x, 91, w, 4, INK); if (!c.done) R(x + 1, 92, (w - 2) * Math.max(0, 1 - c.t / c.T), 2, c.T - c.t < 0.5 ? RED : LIGHT);
+      else E.ctext(c.good ? "CORRECT" : "WRONG", x + w / 2, 64, c.good ? E.LIME : "#FFFFFF", 2);
+    }
+    if (boss && boss.mem.mode === "open") { const k = Math.floor(W.t * 8) % 2; R(40, 50, 146, 36, "rgba(5,7,13,.85)"); E.ctext("CRASHED!", 112, 54, "#FFFFFF", 2); E.ctext("HIT IT >", 112, 68, k ? E.LIME : LIGHT, 3); }
+    const sn = boss && boss.mem.snag;
+    if (sn) { const x = Math.round(sn.h.x - W.camX), y = Math.round(sn.h.y) + 5, k = Math.floor(W.t * 8) % 2 ? E.PINK : E.GOLD; E.ctext("< SWAPPED >", clamp(x, 40, 280), Math.min(y, 162), k); }
+  }
+
+  /* ---------- every step ---------- */
+  function update(W, dt) {
+    const f = W.flags, b = board();
+    if (b && W.locked && f.wave !== W.wIdx && W.section.floors) { const was = f.wave; f.wave = W.wIdx; const rows = W.section.floors[W.wIdx]; if (was != null && rows) { f.over = 0; newFloor(rows); W.say("NEW FLOOR", W.camX + 160, 60, E.GOLD, 1.2); } }
+    const q = board();
+    if (q) {
+      if (q.form > 0) { q.form -= dt * E.diff.pace; if (q.form <= 0) { q.dark = 0; E.sfx("block"); } } else if (q.lit > 0) { q.lit -= dt * E.diff.pace; if (q.lit <= 0) q.dark = 0; } else q.dark += dt;
+      for (const k in q.open) q.open[k] -= dt;
+      if (W.sIdx === 2) { const talk = W.foes.some((e) => e.type === "v2-parrot" && !e.dead); if (!talk) f.signs = null; else if (!f.signs && q.form <= 0) newSigns(); }
+      for (const h of W.hosts) if (helper(h) && W.onGround(h) && h.moving && !h.fall) { const P = f.prints || (f.prints = []), l = P[P.length - 1]; if (!l || Math.hypot(l.x - h.x, l.y - h.y) > 9) P.push({ x: h.x, y: h.y, t: 4 }); }
+    }
+    if (f.prints) f.prints = f.prints.filter((p) => (p.t -= dt) > 0);
+    f.dx = W.hosts.map((h, i) => Math.abs(h.x - (f.px ? f.px[i] : h.x)) > 0.1 || h.x < W.camX + 14); f.px = W.hosts.map((h) => h.x);
+    for (const e of W.foes) { if (e.type === "v2-looper") looperTick(e, dt); else if (e.dead && e.mem.sink) e.z -= 130 * dt; if (e.type === "v2-trolley" && e.mem.helped > 0) e.mem.helped -= dt; }
+    lamps(dt); books(dt); falls(dt);
+  }
+  function onAttack(h, kind) {
+    const c = card(), s = c && !c.done && c.who[h.i];
+    if (s && kind === "punch" && c.t > 0.3) s.punch = true;
+    return !(kind === "punch" && helper(h) && E.hosts.throwable(h));       // João leaves the throwing to the person
+  }
+  const reset = (W) => { const f = W.flags; for (const k of ["board", "signs", "card", "honest", "push", "safe", "prints", "wave", "taught", "px", "books", "over"]) f[k] = null; f.noMarks = false; };
+  const enter = (cost) => (W) => { W.stage.fallCost = cost; W.flags.wave = 0; W.flags.push = null; W.flags.safe = null; W.flags.books = null; newFloor(W.section.floors[0]); };
+  const done = (W) => { reset(W); W.shots = []; };
+  const L = (delay, side, o) => Object.assign({ type: "v2-looper", delay, side }, o), P = (delay, side) => ({ type: "v2-parrot", delay, side }), T = (delay, side) => ({ type: "v2-trolley", delay, side });
+
+  const BLOCK = ["......", "..##..", "..##.."], POSTS = [".#..#.", ".#..#.", "......"], SLASH = ["##....", "..#...", "....##"], TEETH = ["#.#.#.", "......", ".#.#.#"], CUP = ["..##..", "#....#", "#.##.#"];
 
   STAGE("v2-overruled", {
     level: "v2-overruled",
     title: "7 OVERRULED",
     subtitle: "THE MACHINE IS VERY SURE",
     paintGaps: false,
-    gaps: GAPS,
-    platforms: [{ x: 262, y: 97, w: 44 }, { x: 660, y: 96, w: 56 }, { x: 924, y: 96, w: 52 }, { x: 1200, y: 96, w: 48 }],
+    gaps: [], platforms: [],
+    fallCost: 14,
     types: {
-      "v2-parrot": { art: "v2-parrot", label: "FIB PARROT", cve: "FIB", col: "#7CE08A", hp: 4, hw: 11, tall: 26, flying: true, noThrow: true, think: parrot, onHit: parrotHit },
-      "v2-looper": { art: "v2-looper", label: "LOOPER", cve: "LOOP", col: "#35E6FF", hp: 8, hw: 13, tall: 50, backDouble: true, think: looper },
-      "v2-card": { art: "v2-card", label: "FINE PRINT", cve: "PROMPT", col: "#FFD166", hp: 2, hw: 10, tall: 32, noThrow: true, think: () => {} },
-      "v2-string": { art: "v2-string", label: "STRING", cve: "STRING", col: "#FF3DCB", hp: 3, hw: 6, tall: 60, noThrow: true, think: () => {}, onHit: stringHit },
-      "v2-sweet": { art: "v2-sweet", label: "SWEET TALKER", cve: "PROMPT INJECTION", col: "#FF3DCB", hp: HP, hw: 30, tall: 96, depth: 15, boss: true, noSpecial: false, think: sweet, onHit: sweetHit, under: sweetUnder, over: sweetOver, death: (e) => { unsnag(e); restoreKeys(); } },
+      "v2-parrot": { art: "v2-parrot", label: "FIB PARROT", cve: "FIB", col: "#7CE08A", hp: 4, hw: 11, tall: 26, flying: true, noThrow: true, spawn: sideIn, think: parrot, onHit: parrotHit },
+      "v2-looper": { art: "v2-looper", label: "LOOPER", cve: "LOOP", col: "#35E6FF", hp: DEEP, stamina: 9, hw: 13, tall: 50, speed: 34, noThrow: true, noBar: true, spawn: sideIn, think: looper, onHit: looperHit, under: looperUnder, over: looperOver },
+      "v2-trolley": { art: "v2-trolley", label: "BOOK TROLLEY", cve: "TROLLEY", col: "#F0B060", hp: 10, hw: 15, tall: 40, speed: 40, spawn: (e) => { sideIn(e); if (!allCpu()) teach("trolley", "PUT A HOLE BETWEEN YOU AND THE TROLLEY", 60); }, think: trolley, onHit: trolleyHit, under: clipIn, over: clipOut },
+      "v2-string": { art: "v2-string", label: "STRING", cve: "STRING", col: "#FF3DCB", hp: 3, hw: 6, tall: 60, noThrow: true, noSpecial: true, think: () => {}, onHit: stringHit },
+      "v2-sweet": { art: "v2-sweet", label: "SWEET TALKER", cve: "PROMPT INJECTION", col: "#FF3DCB", hp: HP, hw: 30, tall: 96, depth: 20, boss: true, noSoak: true, checkpoints: [PART * 2, PART], think: sweet, onHit: sweetHit, under: sweetUnder, over: sweetOver, death: (e) => { unsnag(e); W.flags.card = null; } },
     },
     sections: [
-      { at: 90, text: "REAL THINGS CAST A SHADOW", waves: [["v2-looper"], ["v2-parrot"]] },
-      { at: 440, text: "SIGNS LIE. WATCH THE FLOOR FLICKER", waves: [["v2-parrot"], ["v2-looper", "v2-parrot"]] },
-      { at: 800, text: "PUNCH A LAMP TO FACT CHECK", waves: [["v2-looper", "v2-looper"], ["v2-parrot", "v2-parrot", "v2-looper"]] },
-      { at: 1160, waves: [[{ type: "v2-looper", delay: 2.8, side: "R" }, { type: "v2-parrot", delay: 3.2, side: "L" }, { type: "v2-looper", delay: 4, side: "L" }], ["v2-parrot", "v2-looper", "v2-parrot"]],
-        enter: (W) => { W.flags.win = W.t; E.sfx("won"); } },
-      { at: 1500, boss: "v2-sweet", text: "BREAK THE GLOWING FINE PRINT" },
+      { at: 80, text: "REMEMBER WHERE THE HOLES ARE", floors: [BLOCK, BLOCK], enter: enter(8), clear: done,
+        waves: [[L(1.8, "R")], [L(2.2, "R"), L(3.4, "L")]] },
+      { at: 432, text: "THE FLOOR CHANGES EVERY WAVE", floors: [POSTS, SLASH], enter: enter(12), clear: done,
+        waves: [[L(1.8, "R"), P(2.4, "L")], [L(2, "L"), L(2.6, "R"), P(4, "R")]] },
+      { at: 784, text: "THE SIGNS GUESS. ONLY THE LAMP KNOWS", floors: [TEETH, CUP], enter: enter(14), clear: done,
+        waves: [[P(1.6, "R"), T(2.2, "L"), L(2.8, "R")], [P(1.6, "L"), L(2, "R"), L(2.8, "L"), T(6, "R")]] },
+      { at: 1136, boss: "v2-sweet", text: "GREEN SOURCE: DO IT. RED: DON'T", enter: (W) => { reset(W); W.flags.noMarks = true; } },
     ],
-    hazards: [
-      { type: "load", x: 720, y: 152, w: 26, period: 4.4, dmg: 9 },
-      { type: "vent", style: "press", x: 1045, y: 150, w: 30, d: 10, period: 4.2, dmg: 10 },
-      { type: "load", x: 1290, y: 140, w: 26, period: 3.9, phase: 1.2, dmg: 9 },
-    ],
+    hazards: [],
     props: [
-      { kind: "v2-cabinet", x: 230, y: 134, drop: "coffee" }, { kind: "v2-lamp", x: 420, y: 134 }, { kind: "v2-cabinet", x: 470, y: 168, drop: "patch" },
-      { kind: "v2-gavel", x: 640, y: 160 }, { kind: "v2-lamp", x: 760, y: 134 }, { kind: "parcel", x: 870, y: 166, drop: "coffee" },
-      { kind: "v2-lamp", x: 1000, y: 134 }, { kind: "v2-cabinet", x: 1180, y: 136, drop: "health" }, { kind: "v2-lamp", x: 1300, y: 134 },
-      { kind: "v2-cabinet", x: 1440, y: 136, drop: "health" }, { kind: "v2-cabinet", x: 1525, y: 133, drop: "firewall" }, { kind: "parcel", x: 1600, y: 170 }, { kind: "monitor", x: 1720, y: 170, drop: "coffee" }, { kind: "v2-gavel", x: 1540, y: 166 }, { kind: "v2-cabinet", x: 1796, y: 133, drop: "health" },
+      { kind: "v2-lamp", x: 80 + 34, y: 133 }, { kind: "v2-cabinet", x: 412, y: 134, drop: "coffee" },
+      { kind: "v2-lamp", x: 432 + 256, y: 133 }, { kind: "v2-cabinet", x: 768, y: 134, drop: "health" },
+      { kind: "v2-lamp", x: 784 + 256, y: 133 }, { kind: "v2-cabinet", x: 784 + 28, y: 133, drop: "coffee" }, { kind: "v2-cabinet", x: 1114, y: 134, drop: "health" },
+      { kind: "v2-lamp", x: 1136 + 62, y: 131 }, { kind: "v2-lamp", x: 1136 + 166, y: 131 },
     ],
-    pickups: [{ type: "coffee", x: 284, on: true }, { type: "firewall", x: 688, on: true }, { type: "backup", x: 1224, on: true }, { type: "coffee", x: 1470, y: 158 }],
-    start: reset, retry: reset,
-    update, draw, drawTop,
+    pickups: [],
+    update, draw, drawTop, guide, onAttack, onLand, bossBar, retry: reset,
+    lostTitle: () => (W.section && W.section.boss ? "TALKED INTO IT" : "SYSTEM DOWN"),
   });
 })();
 
 ;
 /* levels/v2-vault.js */
 /* THE TRADING FLOOR: an old-school coin exchange. Opening bell, split-flap board, trading posts, brass rails,
-   paper everywhere, and the strongroom at the end. Original art, drawn in code. World 1440 wide. */
+   paper everywhere, and the strongroom at the end. Original art, drawn in code. World 1780 wide. */
 (function () {
-  const W = 1440, INK = "#05060E", GOLD = "#FFD166", LIME = "#C6FF3D", RED = "#FF4A55";
+  const W = 1780, INK = "#05060E", GOLD = "#FFD166", LIME = "#C6FF3D", RED = "#FF4A55";
   const BRASS = "#B8912E", BRASSHI = "#E8C25A", BRASSLO = "#6E5320", WOOD = "#4A2E22", WOODHI = "#6E4630", PAPER = "#E8E0CC";
   const hash = (a, b = 0) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const mod = (a, m) => ((a % m) + m) % m;
@@ -12520,8 +15063,8 @@ window.EKit || (window.EKit = (function () {
       for (let y = 30; y < 92; y += 20) R(x, y, 32, 2, "#3D2A27");
     }
     // the big split-flap board, with a chart that only goes down
-    for (let i = 0; i < 6; i++) {
-      const x = i * 190 + 14 - cam * 0.5; if (x < -180 || x > 320 || i > 4) continue;
+    for (let i = 0; i < 7; i++) {
+      const x = i * 190 + 14 - cam * 0.5; if (x < -180 || x > 320 || i > 5) continue;
       R(x - 3, 37, 176, 60, BRASSLO); R(x - 2, 38, 174, 58, BRASS); R(x - 2, 38, 174, 1, BRASSHI); R(x, 40, 170, 54, "#0B0A0E");
       for (let row = 0; row < 6; row++) {
         const y = 43 + row * 9, n = i * 6 + row, step = Math.floor(t * 0.9 + hash(n, 3) * 7), flip = mod(t * 0.9 + hash(n, 3) * 7, 1) < 0.14;
@@ -12563,8 +15106,9 @@ window.EKit || (window.EKit = (function () {
     sign(120, "BRASSBELL EXCHANGE", "COINS TRADED SINCE MONDAY");
     sign(500, "RUNNERS WANTED", "DREAM JOB! APPLY TODAY");
     sign(830, "INTERVIEW BOOTH", "BRING YOUR WORK LAPTOP");
+    sign(1215, "SAFE DEPOSIT", "MIND THE WALLS");
     // trading posts: a brass column with a price card on top and a round counter
-    for (const [wx, name] of [[300, "POST 1"], [470, "POST 2"], [690, "POST 3"], [1010, "POST 4"]]) {
+    for (const [wx, name] of [[300, "POST 1"], [470, "POST 2"], [690, "POST 3"], [1010, "POST 4"], [1390, "POST 5"]]) {
       const x = wx - cam; if (x < -40 || x > 360) continue;
       R(x - 4, 62, 9, 56, INK); R(x - 3, 62, 7, 56, BRASS); R(x - 2, 62, 2, 56, BRASSHI);
       R(x - 17, 49, 35, 17, INK); R(x - 16, 50, 33, 15, "#1E3A2A"); E.ctext(name, x, 52, PAPER);
@@ -12574,7 +15118,7 @@ window.EKit || (window.EKit = (function () {
       for (const s of [-18, 14]) { R(x + s, 101, 6, 9, INK); R(x + s + 1, 102, 4, 7, "#2A5A3A"); }
     }
     // the strongroom: stone wall, deposit boxes, the great round door
-    const vx = 1280 - cam;
+    const vx = 1620 - cam;
     if (vx < 480) {
       const left = vx - 172;
       R(left, 36, 320 + 172 * 2, 89, "#2A262C");
@@ -12592,7 +15136,7 @@ window.EKit || (window.EKit = (function () {
     for (let i = -2; i < 14; i++) { const x = i * 40 - mod(cam, 40); for (let y = 129; y < 180; y += 3) R(x + (x - 160) * (y - 129) / 160, y, 1, 3, "#6E4E38"); }
     // paper litter
     for (let i = 0; i < 420; i++) {
-      const x = hash(i, 8) * W - cam; if (x < -6 || x > 320 || (hash(i, 8) * W > 1120 && i % 4)) continue;
+      const x = hash(i, 8) * W - cam; if (x < -6 || x > 320 || (hash(i, 8) * W > 1460 && i % 4)) continue;
       const y = 129 + hash(i, 9) * 50, c = ["#C8C0AC", "#B0A890", "#B89098", "#A8B0A0"][i % 4];
       R(x, y, 2 + hash(i, 2) * 4, 1 + (i % 2), c); if (i % 3 === 0) R(x + 2, y - 1, 2, 1, c);
     }
@@ -12600,7 +15144,7 @@ window.EKit || (window.EKit = (function () {
     R(0, 117, 320, 2, BRASSHI); R(0, 119, 320, 1, BRASSLO);
     for (let x = -mod(cam, 34); x < 320; x += 34) { R(x, 116, 3, 12, BRASS); R(x, 115, 3, 2, BRASSHI); }
     // hanging lamps
-    for (let i = 0; i < 8; i++) { const x = i * 200 + 130 - cam * 0.8; if (x < -40 || x > 360) continue; R(x, 0, 1, 30, BRASSLO); R(x - 6, 30, 13, 4, BRASS); R(x - 3, 34, 7, 2, "#FFF6B0"); g.fillStyle = "rgba(255,209,102,.06)"; g.beginPath(); g.moveTo(x - 4, 36); g.lineTo(x + 4, 36); g.lineTo(x + 34, 176); g.lineTo(x - 34, 176); g.fill(); }
+    for (let i = 0; i < 10; i++) { const x = i * 200 + 130 - cam * 0.8; if (x < -40 || x > 360) continue; R(x, 0, 1, 30, BRASSLO); R(x - 6, 30, 13, 4, BRASS); R(x - 3, 34, 7, 2, "#FFF6B0"); g.fillStyle = "rgba(255,209,102,.06)"; g.beginPath(); g.moveTo(x - 4, 36); g.lineTo(x + 4, 36); g.lineTo(x + 34, 176); g.lineTo(x - 34, 176); g.fill(); }
   }
   (window.LEVELS = window.LEVELS || {})["v2-vault"] = { name: "THE TRADING FLOOR", width: W, floor: [132, 170], platforms: [], paint };
 })();
@@ -12641,7 +15185,8 @@ window.EKit || (window.EKit = (function () {
     if (a === "attack") E.oval(x + dir * (18 + reach), y - 22, 3, 3, "#FFD166");
   } };
   /* mem.turned is passed through the anim name: greet/offer are the friendly face, the rest are the real one */
-  ENEMIES.v2vaultrecruit = { name: "MR. GREAT FIT", cve: "", anims: { idle: 6, walk: 6, attack: 6, hurt: 2, die: 8, greet: 6, morph: 6, stuck: 4, offer: 4 }, draw(g, a, f, x, y, dir) {
+  ENEMIES.v2vaultrecruit = { name: "MR. GREAT FIT", cve: "", anims: { idle: 6, walk: 6, attack: 6, hurt: 2, die: 8, greet: 6, morph: 6, stuck: 4, offer: 4, flat: 2 }, draw(g, a, f, x, y, dir) {
+    if (a === "flat") { g.save(); g.translate(Math.round(x - dir * 38), Math.round(y - 9)); g.rotate(dir * Math.PI / 2); this.draw(g, "stuck", f, 0, 0, dir); g.restore(); return; }   // face down: x is the middle of the body
     const R = painter(g); if (a === "die") return scatter(R, x, y, f, ["#FF3DCB", "#35E6FF", "#EAF6FF", "#59619C"]);
     const nice = a === "greet" || a === "offer" || (a === "morph" && f % 2 === 0), hurt = a === "hurt" && f === 0;
     const bob = a === "walk" || a === "greet" ? (f % 6 < 3 ? 1 : 0) : a === "stuck" ? 5 : 0, t = E.world.t;
@@ -12665,7 +15210,20 @@ window.EKit || (window.EKit = (function () {
     const ax = x + dir * 12, ay = y - 46 + bob + (a === "stuck" ? 8 : 0);
     R(dir > 0 ? ax : ax - reach, ay - 1, reach, 7, INK); R(dir > 0 ? ax : ax - reach, ay, reach, 5, suit);
     box(R, ax + dir * reach - 4, ay - 2, 8, 8, nice ? "#F0B48C" : "#C6FF3D");
+    if (a === "offer" && !E.world.flags.staff) { /* alone he looks perfectly normal */ }
+    else if (a === "offer") { for (let i = 0; i < 4; i++) R(x - 4 + dir + i * 3, hy + 11 + (i % 2) * 2, 2, 3, "#C6FF3D"); R(x - 6 + dir, hy + 6, 4, 3, "#FF3D5A"); R(x + 3 + dir, hy + 6, 4, 3, "#FF3D5A"); }   // red eyes, green teeth
     if (a !== "stuck") { box(R, x - dir * 18 - 8, y - 36 + bob, 16, 12, nice ? "#8A5A34" : "#262E4E"); R(x - dir * 18 - 3, y - 39 + bob, 6, 3, INK); R(x - dir * 18 - 1, y - 32 + bob, 3, 3, "#FFD166"); }
+  } };
+  /* somebody who really works here: shirt sleeves, glasses, a blue lanyard with a badge, and a coffee */
+  ENEMIES.v2vaultstaff = { name: "EMPLOYEE", cve: "", anims: { idle: 4, walk: 6, hurt: 2, die: 2 }, draw(g, a, f, x, y, dir) {
+    if (a === "die") return; const R = painter(g), step = a === "walk" ? (f % 6 < 3 ? 3 : -3) : 0, bob = a === "walk" ? f % 2 : 0, hurt = a === "hurt" && f === 0;
+    box(R, x - 8 - step, y - 26, 6, 25, "#2A3C5C"); box(R, x + 2 + step, y - 26, 6, 25, "#2A3C5C"); R(x - 10 - step, y - 3, 10, 3, INK); R(x + step, y - 3, 10, 3, INK);
+    box(R, x - 12, y - 54 + bob, 24, 29, hurt ? "#FFFFFF" : "#EAF6FF"); R(x - 12, y - 54 + bob, 24, 2, "#C9D4FF");
+    R(x - 6, y - 53 + bob, 2, 12, "#2E8CFF"); R(x + 4, y - 53 + bob, 2, 12, "#2E8CFF"); box(R, x - 5, y - 42 + bob, 10, 11, "#2E8CFF"); R(x - 3, y - 40 + bob, 4, 5, "#F0B48C"); R(x - 3, y - 34 + bob, 6, 1, "#FFFFFF");
+    const hy = y - 74 + bob; box(R, x - 9, hy, 18, 19, "#C98A62"); R(x - 11, hy - 3, 22, 7, "#3A2218"); R(x - 11, hy, 4, 14, "#3A2218"); R(x + 7, hy, 4, 14, "#3A2218");
+    R(x - 7 + dir, hy + 6, 6, 5, INK); R(x + 1 + dir, hy + 6, 6, 5, INK); R(x - 6 + dir, hy + 7, 4, 3, "#9ADCFF"); R(x + 2 + dir, hy + 7, 4, 3, "#9ADCFF"); R(x - 2 + dir, hy + 14, 5, 1, INK);
+    const ax = x + dir * 11, ay = y - 45 + bob; R(dir > 0 ? ax : ax - 14, ay - 1, 14, 7, INK); R(dir > 0 ? ax : ax - 14, ay, 14, 5, "#EAF6FF"); box(R, ax + dir * 14 - 3, ay - 1, 6, 7, "#C98A62");
+    box(R, ax + dir * 17 - 4, ay - 9, 8, 9, "#F4F1EA"); R(ax + dir * 17 - 4, ay - 6, 8, 3, "#A8583A"); R(ax + dir * 17 - 1, ay - 13 - f % 2, 1, 3, "#EAF6FF");
   } };
 })();
 
@@ -12713,8 +15271,8 @@ window.EKit || (window.EKit = (function () {
       for (let i = 0; i < 24; i++) { const an = i / 24 * 6.283; R(x + Math.cos(an) * 21, cy + Math.sin(an) * 21, i % 6 ? 1 : 2, i % 6 ? 1 : 2, "#B8912E"); }
       const turn = t * (rage ? 3 : 1.2);
       for (let i = 4; i < 20; i += 2) R(x + Math.cos(turn) * i, cy + Math.sin(turn) * i, 2, 2, "#FF4A55");
-      const secs = m.lock ? Math.max(0, Math.ceil(m.lock.t)) : 30 - (Math.floor(t) % 30);
-      R(x - 10, cy - 6, 21, 13, INK); E.ctext(String(secs), x, cy - 4, m.lock && secs < 8 && Math.floor(t * 8) % 2 ? "#FF3D5A" : "#C6FF3D", 2);
+      const secs = m.lock ? Math.max(0, Math.ceil(m.lock.t)) : e ? Math.ceil(e.hp) : 0;            // seconds while the walls close, otherwise bags still inside
+      R(x - 10, cy - 6, 21, 13, INK); E.ctext(String(secs), x, cy - 4, m.lock && secs < 6 && Math.floor(t * 8) % 2 ? "#FF3D5A" : "#C6FF3D", 2);
     }
     // exchange plate, and ticker tape spilling from the slot
     for (let i = 0; i < 16; i++) { const s = i < 8 ? -1 : 1, k = i % 8, px = x + s * (24 + k * 5), py = y - 12 + Math.round(Math.sin(t * 4 + k * 0.8) * 2) + k; R(px - 2, py, 5, 4, "#F4EEDC"); R(px - 1, py + 1, 2, 1, "#C0343F"); }
@@ -12734,259 +15292,584 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* stages/v2-vault.js */
-/* THE TRADING FLOOR: falling coins to dodge and recover, a recruiter who turns, and VAULTGEIST in the strongroom. */
+/* THE TRADING FLOOR. Level mechanic: carry or bank. Coins you pick up are carried: they slow you, a hit spills them, a swing
+   drops one. Only coins in the safe count; what drainers get away with armours the vault at the end.
+   Mini-boss: MR. GREAT FIT, refuse the offer. Boss: VAULTGEIST, carry the money out. */
 (function () {
-  const { clamp } = E;
-  const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
-  const inView = (W, x, pad = 30) => clamp(x, W.camX + pad, W.camX + 320 - pad);
-  let coins = [], got = 0;
+  const { clamp } = E, W0 = E.world, R = (x, y, w, h, c) => E.R(x, y, w, h, c), sgn = (v) => (v < 0 ? -1 : 1);
+  const RED = "#FF3D5A", PALE = "#FF9AA4";
+  const helper = (h) => E.hosts.helper(h), foe = (W, type) => W.foes.find((e) => e.type === type && !e.dead);
+  const midY = (W) => (W.floor[0] + W.floor[1]) / 2, near = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 2);
+  const MAX = 6, SLOW = [1, 0.95, 0.87, 0.78, 0.68, 0.58, 0.5], BIG = 5;        // most coins in two arms, pace by coins, a deposit that pays extra
 
-  /* ---------- falling coins: shadow, drop, and what is left can be taken back ---------- */
-  const coinsOn = (W) => { const b = W.foes.find((e) => e.type === "v2vault"); if (W.phase !== "play") return false; if (b) return b.mem.phase === 3; return W.sIdx < 2; };
-  const coin = (phase) => ({ type: "vent", coin: true, x: -99, y: 150, w: 26, d: 9, period: 2.8, phase, warn: 0.9, on: 0.2, dmg: 11, draw() {},
-    update(W, dt, h) {
-      if (!coinsOn(W)) { h.clock = h.phase || 0; h.state = "off"; h.x = -99; return; }
-      const q = (h.clock + dt) % h.period;
-      if (h.x < 0 || q < h.clock % h.period) {                     // new cycle: aim near somebody
-        const up = W.standing(), t = up[(Math.random() * up.length) | 0];
-        h.x = inView(W, t ? t.x + (Math.random() - 0.5) * 60 : W.camX + 160, 24); h.y = clamp(t ? t.y + (Math.random() - 0.5) * 16 : 150, W.floor[0] + 3, W.floor[1] - 2);
-      }
-      if (h.state === "on" && !h.landedCoin) { h.landedCoin = true; E.sfx("land"); W.burst(h.x, h.y - 4, 12, ["#FFD166", "#FFF6B0"]); if (coins.length < 8) coins.push({ x: inView(W, h.x + (Math.random() < 0.5 ? -20 : 20), 18), y: h.y, t: 9 }); }
-      if (h.state !== "on") h.landedCoin = false;
-    } });
+  /* the three floors. safe and zone are screen x; out = the side drainers run to (0 = the nearer one) */
+  const FLOORS = {
+    0: { at: 100, target: 8, safe: 160, zone: [76, 240], every: 1.8, cap: 4, crabs: 1, wait: 6, want: 1, run: 36, jobs: 0, out: 0 },
+    1: { at: 440, target: 12, safe: 78, zone: [166, 244], every: 1.25, cap: 6, crabs: 3, wait: 5, want: 2, run: 47, jobs: 1, out: 1 },
+    3: { at: 1120, target: 20, safe: 112, zone: [76, 244], every: 1.15, cap: 6, crabs: 2, wait: 3, want: 2, run: 47, jobs: 2, out: 0, walls: true },
+  };
+  let S;
+  const fresh = (lost = 0) => ({ coins: [], drops: [], flies: [], carry: [0, 0], run: [0, 0], paid: [0, 0], hp: [100, 100], sick: [0, 0], hired: [0, 0], swung: [-9, -9], full: [-9, -9],
+    banked: 0, lost, lost0: lost, supT: 0.6, crabT: 4, jobT: 9, wall: 0, crush: 0, safe: 160, side: -1, slideT: 9, said: {}, over: false, lit: 0, lostLit: 0, shotT: 0,
+    bags: [], sucks: [], boxSide: 1, boxX: 244, helped: 0 });
+  S = fresh();
+  const once = (k, W, str, col = E.GOLD, t = 3) => { if (S.said[k]) return; S.said[k] = true; W.say(str, 0, 0, col, t); };
+  const cfg = (W) => (W.locked ? FLOORS[W.sIdx] : null);
+  const lo = (W) => W.camX + 12 + S.wall, hi = (W) => W.camX + 308 - S.wall;
+
+  /* ---------- coins ---------- */
+  const toss = (W, x, y, n, z = 30) => { for (let i = 0; i < n; i++) S.coins.push({ x, y, z, vx: (Math.random() - 0.5) * 90, vy: (Math.random() - 0.5) * 36, vz: 60 + Math.random() * 50, hold: 0.8, seed: Math.random() * 6 }); };
+  function spill(W, h, n, why) {
+    n = Math.min(n, S.carry[h.i]); if (!n) return; S.carry[h.i] -= n; S.run[h.i] = 0;
+    toss(W, h.x, h.y, n); E.sfx("leak"); if (why) W.say(why, h.x, h.y - 78, PALE, 0.8);
+  }
   function coinStep(W, dt) {
-    coins = coins.filter((c) => {
-      c.t -= dt;
-      const h = W.hosts.find((h) => !h.down && Math.abs(h.x - c.x) < 11 && Math.abs(h.y - c.y) < 9 && h.z < 10);
-      if (h) { got++; E.sfx("pickup"); E.power.gain(h, 5); if (got % 20 === 0) { h.hp = Math.min(100, h.hp + 15); W.say("RECOVERED " + got + "  +15", h.x, h.y - 78, E.LIME); } else W.say("RECOVERED " + got, h.x, h.y - 70, E.GOLD, 0.6); return false; }
-      return c.t > 0 && c.x > W.camX - 10;
+    const c = cfg(W);
+    S.supT -= dt;
+    if (!S.over && S.supT <= 0 && S.coins.length + S.drops.length < c.cap) {     // the ceiling keeps raining until the target is met
+      S.supT = c.every; let x = 0, y = 0;
+      for (let k = 0; k < 12; k++) {
+        x = W.camX + clamp(c.zone[0] + Math.random() * (c.zone[1] - c.zone[0]), 20 + S.wall, 300 - S.wall); y = W.floor[0] + 6 + Math.random() * (W.floor[1] - W.floor[0] - 9);
+        if (W.hosts.every((h) => Math.abs(h.x - x) > 24 || Math.abs(h.y - y) > 12) && Math.abs(x - W.camX - S.safe) > 38) break;
+      }
+      S.drops.push({ x, y, t: 1.2 });
+    }
+    S.drops = S.drops.filter((d) => {
+      d.t -= dt; if (d.t > 0) return true;
+      E.sfx("land"); W.burst(d.x, d.y - 4, 10, ["#FFD166", "#FFF6B0"]);
+      for (const h of W.standing()) if (Math.abs(h.x - d.x) < 10 && Math.abs(h.y - d.y) < 8 && h.z < 20) E.hosts.damage(h, 5, sgn(h.x - d.x));
+      S.coins.push({ x: d.x, y: d.y, z: 1, vx: 0, vy: 0, vz: 50, hold: 0.1, seed: Math.random() * 6 }); return false;
     });
+    for (const o of S.coins) {
+      o.hold -= dt;
+      if (o.z > 0 || o.vz > 0) { o.vz -= 420 * dt; o.z += o.vz * dt; o.x += o.vx * dt; o.y += o.vy * dt; if (o.z <= 0) { o.z = 0; if (o.vz < -60) { o.vz *= -0.4; o.vx *= 0.5; o.vy *= 0.5; } else o.vz = o.vx = o.vy = 0; } }
+      o.x = clamp(o.x, lo(W) + 6, hi(W) - 6); o.y = clamp(o.y, W.floor[0] + 3, W.floor[1] - 1);
+    }
+    S.coins = S.coins.filter((o) => {
+      if (o.hold > 0 || o.z > 12) return true;
+      const h = W.standing().find((h) => !helper(h) && S.carry[h.i] < MAX && !(h.getup > 0) && h.hurt <= 0 && Math.abs(h.x - o.x) < 12 && Math.abs(h.y - o.y) < 10 && h.z < 12);
+      if (!h) return true;
+      const n = ++S.carry[h.i]; E.sfx("pickup"); E.power.gain(h, 2); W.burst(h.x, h.y - 30, 4, ["#FFD166", "#FFF6B0"]);
+      if (n === MAX) W.say("ARMS FULL", h.x, h.y - 80, E.GOLD, 0.8);
+      if (n === 2) once("bank", W, "NOW CARRY THEM TO THE SAFE. COINS SLOW YOU DOWN");
+      return false;
+    });
+    // paying in: stand on the mat
+    for (const h of W.standing()) {
+      const i = h.i, on = Math.abs(h.x - W.camX - S.safe) < 20 && h.y < W.floor[0] + 22 && h.z <= 0 && !(h.hurt > 0) && !(h.getup > 0);
+      if (!on) { S.run[i] = 0; continue; }
+      if (!S.carry[i] || S.over || (S.paid[i] -= dt) > 0) continue;
+      S.paid[i] = 0.12; S.carry[i]--; S.run[i]++; pay(W, h, 1);
+      if (!S.carry[i]) { if (S.run[i] >= BIG) { pay(W, h, 2); W.say("BIG LOAD +2", h.x, h.y - 88, E.LIME, 1.2); } S.run[i] = 0; }
+    }
+  }
+  function pay(W, h, n) {
+    S.banked += n; S.wall = Math.max(0, S.wall - 5 * n); E.sfx("pickup"); E.power.gain(h, 3 * n); S.lit = 0.3; W.stats.banked = (W.stats.banked || 0) + n;
+    for (let k = 0; k < n; k++) S.flies.push({ x: h.x, y: h.y - 34 - k * 6, t: 0, x1: W.camX + S.safe, y1: W.floor[0] - 14 });
   }
 
-  /* ---------- drainer: runs for loose coins, grabs at whoever is close ---------- */
-  function crab(e, W, dt) {
-    const t = E.foes.target(e); if (!t) return;
-    const c = coins[0];
-    if (c && Math.hypot(t.x - e.x, t.y - e.y) > 60) {
-      e.face = c.x < e.x ? -1 : 1; E.foes.move(e, c.x, c.y, e.def.speed * 1.3, dt);
-      if (Math.abs(e.x - c.x) < 8 && Math.abs(e.y - c.y) < 6) { coins.shift(); E.sfx("leak"); W.say("YOINK", e.x, e.y - 34, E.PINK, 0.8); }
-      return;
-    }
-    E.foes.BRAINS.melee(e, W, dt);
-  }
-
-  /* ---------- the recruiter ---------- */
-  const LINES = ["HI THERE! LOVE YOUR PROFILE", "YOU ARE A GREAT FIT!", "JUST RUN THIS CODING TEST"];
-  function recruitSpawn(e) { e.hidden = true; e.mem.talk = 4.8; e.mem.line = -1; e.anim = "greet"; }
-  function recruit(e, W, dt) {
-    const m = e.mem, t = E.foes.target(e); if (!t) return;
-    e.face = t.x < e.x ? -1 : 1;
-    if (m.talk > 0) {                                    // friendly: walks up, offers a hand, cannot be hit
-      m.talk -= dt; e.anim = m.talk < 1 ? "morph" : m.talk > 3.4 ? "greet" : "offer"; e.animFrame = Math.floor(e.clock * 9) % (m.talk > 3.4 ? 6 : 4);
-      E.foes.move(e, clamp(t.x - e.face * 64, W.camX + 40, W.camX + 270), t.y, 34, dt);
-      const i = Math.min(2, Math.floor((4.8 - m.talk) / 1.25));
-      if (i !== m.line && m.talk > 1) { m.line = i; W.say(LINES[i], W.camX + 160, 68, E.CY, 1.3); E.sfx("pickup"); }
-      if (m.talk <= 0) { e.hidden = false; e.anim = null; e.cool = 0.8; E.sfx("boss"); W.say("THE OFFER WAS MALWARE!", W.camX + 160, 68, "#FF3D5A", 2.2); W.burst(e.x, e.y - 40, 60, ["#B45CFF", "#C6FF3D", "#FF3DCB"]); }
-      return;
-    }
-    if (m.stuck > 0) { m.stuck -= dt; e.anim = "stuck"; e.animFrame = Math.floor(e.clock * 8) % 4; if (m.stuck <= 0) { e.anim = null; e.cool = 0.6; } return; }
-    if (e.wind) return;
-    e.anim = null;
-    const rage = e.hp < e.max / 2, dx = t.x - e.x, dy = t.y - e.y;
-    if (rage && !m.called) { m.called = true; E.sfx("split"); W.say("MEET THE TEAM!", e.x, e.y - 86, "#E2B0FF", 1.4); for (const side of ["L", "R"]) E.foes.spawn("v2job", { side, minion: true }); }
-    const inside = e.x > W.camX + 24 && e.x < W.camX + 296;
-    if (inside && e.cool <= 0 && Math.abs(dy) < 14) {
-      m.n = (m.n || 0) + 1;
-      if (Math.abs(dx) < 76 && m.n % 2) return E.foes.windup(e, 0.65, () => {           // handshake lunge; missing leaves him stretched out
-        E.sfx("dash"); e.x = inView(W, e.x + e.face * 26); e.cool = rage ? 1 : 1.6;
-        const before = W.hosts.map((h) => h.hp); E.foes.strike(e, 52, 24, 14);
-        m.stuck = W.hosts.some((h, i) => h.hp < before[i]) ? 0.5 : 1.8;
-        if (m.stuck > 1) W.say("LEFT HANGING!", e.x, e.y - 86, E.GOLD, 1);
-      }, E.foes.ahead(e, 80));
-      return E.foes.windup(e, 0.7, () => {
-        e.cool = rage ? 1.3 : 2; E.sfx("throw");
-        for (const oy of rage ? [-11, 11] : [0]) W.shoot({ x: e.x + e.face * 22, y: clamp(e.y + oy, W.floor[0], W.floor[1]), h: 26, vx: e.face * 100, dmg: 17, kind: "bubble", text: "TEST.ZIP" });
-      }, E.foes.ahead(e, 180));
-    }
-    E.foes.move(e, inView(W, t.x - e.face * 58, 34), t.y, rage ? 40 : 30, dt);
-  }
-
-  /* ---------- VAULTGEIST ---------- */
-  const phaseOf = (e) => (e.hp > e.max * 2 / 3 ? 1 : e.hp > e.max / 3 ? 2 : 3);
-  const HOVER = 34;
-  function vaultSpawn(e, W) {
+  /* ---------- drainer: a thief. Grabs loose coins (or the vault's bags) and runs. One hit and it drops the lot ---------- */
+  const dropLoot = (e, W) => {
     const m = e.mem;
-    e.x = W.camX + 160; e.y = W.floor[0] + 4; e.entered = true; e.hidden = true;
-    Object.assign(m, { phase: 1, open: 0, turn: 0, next: 1.5, lock: null, lockT: 0, shotT: 4, cageT: 6, wall: 0 });
+    if (m.loot) { toss(W, e.x, e.y, m.loot, 20); W.say("GOT IT BACK", e.x, e.y - 40, E.LIME, 0.7); m.loot = 0; }
+    if (m.bag) { m.bag.by = null; m.bag.hold = 0.4; m.bag.t = 8; m.bag = null; W.say("GOT IT BACK", e.x, e.y - 40, E.LIME, 0.7); }
+  };
+  const gone = (e) => { e.dead = e.total = 0.01; };
+  function crab(e, W, dt) {
+    const m = e.mem, F = E.foes, c = cfg(W); e.anim = null;
+    if (m.pause > 0) { m.pause -= dt; return; }
+    if (foe(W, "v2vault")) return bagCrab(e, W, dt);
+    if (!c) return;
+    if (m.loot >= c.want || (m.loot && !S.coins.length)) {                   // out of the door with it
+      const s = m.out || (m.out = c.out || (e.x < W.camX + 160 ? -1 : 1)); e.face = s; e.entered = false;
+      F.move(e, W.camX + 160 + s * 200, e.y, c.run, dt);
+      if (e.x < W.camX - 2 || e.x > W.camX + 322) { S.lost += m.loot; S.lostLit = 1; W.stats.lost = (W.stats.lost || 0) + m.loot; E.sfx("miss"); once("lost", W, "EVERY THIEF THAT GETS AWAY ARMOURS THE LAST BOSS", PALE); m.loot = 0; gone(e); }
+      return;
+    }
+    const o = S.coins.filter((o) => o.z <= 0 && !W.foes.some((f) => f !== e && !f.dead && f.mem.eye === o)).sort((a, b) => near(a, e) - near(b, e))[0];
+    m.eye = o || null;
+    if (o) {
+      if (Math.abs(o.x - e.x) > 3) e.face = sgn(o.x - e.x); F.move(e, o.x, o.y, e.def.speed, dt);
+      if (Math.abs(e.x - o.x) < 9 && Math.abs(e.y - o.y) < 6) { S.coins.splice(S.coins.indexOf(o), 1); m.loot = (m.loot || 0) + 1; m.eye = null; m.pause = 0.35; e.anim = "attack"; E.sfx("leak"); once("thief", W, "DRAINER! HIT IT BEFORE IT GETS OUT"); }
+      return;
+    }
+    jab(e, W, dt, W.standing().sort((a, b) => S.carry[b.i] - S.carry[a.i] || near(a, e) - near(b, e))[0]);
+  }
+  function jab(e, W, dt, t) {                                                // nothing on the floor: knock it out of somebody's arms
+    if (!t) return; const d = e.def, dx = t.x - e.x; e.face = sgn(dx);
+    if (Math.abs(dx) < d.reach - 6 && Math.abs(t.y - e.y) < 9) { if (e.cool <= 0) E.foes.windup(e, d.windup, () => { E.sfx("punch"); e.cool = d.cool; E.foes.strike(e, d.reach, d.dmg); }, E.foes.ahead(e, d.reach)); return; }
+    E.foes.move(e, clamp(t.x - e.face * (d.reach - 14), W.camX + 16, W.camX + 304), t.y, d.speed, dt);
+  }
+  function bagCrab(e, W, dt) {
+    const m = e.mem, F = E.foes, v = foe(W, "v2vault");
+    if (m.bag) {                                                              // back to the vault with it
+      e.face = sgn(v.x - e.x); F.move(e, v.x, W.floor[0] + 6, 34, dt); m.bag.x = e.x; m.bag.y = e.y;
+      if (Math.abs(e.x - v.x) < 12 && e.y < W.floor[0] + 12) { const b = m.bag; m.bag = null; swallow(W, b); }
+      return;
+    }
+    const b = S.bags.filter((b) => !b.by && b.z <= 0 && b.hold <= 0).sort((a, c) => near(a, e) - near(c, e))[0];
+    if (b) { e.face = sgn(b.x - e.x); F.move(e, b.x, b.y, 46, dt); if (Math.abs(e.x - b.x) < 9 && Math.abs(e.y - b.y) < 6) { b.by = e; m.bag = b; m.pause = 0.45; E.sfx("leak"); once("snatch", W, "DRAINER HAS A BAG! HIT IT"); } return; }
+    const holds = (h) => (S.bags.some((b) => b.by === h) ? 1 : 0);
+    jab(e, W, dt, W.standing().sort((a, c) => holds(c) - holds(a) || near(a, e) - near(c, e))[0]);
+  }
+  const crabHit = (e, h, move, dmg, W) => { dropLoot(e, W); return dmg; };
+  const crabOver = (e, g, x, y, W) => {
+    if (e.dead) return;
+    for (let i = 0; i < (e.mem.loot || 0); i++) coinArt(x - e.face * 12, y - 34 - i * 4, 5, 2);
+    if (e.mem.loot >= 1 && Math.floor(W.t * 6) % 2) E.ctext("!", x, y - 46, RED, 2);
+  };
+  /* invisible: keeps the section open until the target is banked */
+  const ledger = (e, W) => { e.x = W.camX + 160; e.y = W.floor[0]; e.hidden = true; e.hp = e.max; if (S.over) gone(e); };
+
+  /* ---------- MR. GREAT FIT ---------- */
+  const LINES = ["HI THERE!", "GREAT PROFILE!", "SHAKE ON IT?"], HP = 42, CAP = 13, GRIP = 74, NERVE = 0.5;
+  const lockOf = (m) => (m.two ? 1.05 : 0.85);                                // seconds between the lane turning red and the grab
+  const mode = (e, k, t) => { const m = e.mem; m.mode = k; m.t = m.dur = t; e.animFrame = null; };
+  const staff = (W) => foe(W, "v2staff");
+  function mark(e, W) {                                                      // who gets the next offer: people first, the partner every third time
+    const up = W.standing().filter((h) => !S.hired[h.i]), n = (e.mem.n = (e.mem.n || 0) + 1); if (!up.length) return null;
+    const a = up.filter((h) => !helper(h)), b = up.filter(helper);
+    return b.length && (n % 3 === 0 || !a.length) ? b[0] : a[n % a.length] || up[0];
+  }
+  function malware(e, W, h) {
+    W.stats.accepted = (W.stats.accepted || 0) + 1; E.sfx("explode"); W.burst(h.x, h.y - 36, 40, ["#B45CFF", "#C6FF3D", RED]);
+    if (helper(h)) { S.hired[h.i] = 12; S.shotT = 1.6; W.say("HE TOOK THE JOB. HIT " + h.name + " ONCE TO FREE HIM", 0, 0, E.GOLD, 3); }
+    else { h.inv = 0; E.hosts.damage(h, 11, e.face); S.sick[h.i] = 8; W.say("MALWARE INSTALLED. STEP AWAY WHEN THE HAND FLASHES", 0, 0, PALE, 3.2); }
+    mode(e, "laugh", 1.3);
+  }
+  function recruit(e, W, dt) {
+    const m = e.mem, F = E.foes; if (!m.mode) { mode(e, "talk", 3.4); m.line = -1; m.s = 1; }
+    m.t -= dt; e.z = 0;
+    const t = m.who, two = e.hp <= HP / 2, st = staff(W);
+    if (two && !m.two) {
+      m.two = true; m.top = Math.random() < 0.5; W.flags.staff = true; E.sfx("split"); F.spawn("v2staff", { x: e.x < W.camX + 160 ? W.camX + 344 : W.camX - 24, y: e.y, minion: true });
+      W.pickups.push({ type: "coffee", x: W.camX + 160, y: midY(W), z: 0, taken: false }); mode(e, "rise", 1);
+      W.say("FINAL ROUND: NOW ONE OF THE TWO HANDS IS REAL", 0, 0, E.CY, 3.4); return;
+    }
+    if (two && (m.jobT = (m.jobT || 7) - dt) <= 0) { m.jobT = 11; if (m.mode !== "offer" && !foe(W, "v2job")) F.spawn("v2job", { side: Math.random() < 0.5 ? "L" : "R", minion: true }); }
+    const place = (k) => clamp(t.x + k, W.camX + 34, W.camX + 286);
+    /* first half: he stands in your lane, leave it. Second half: he and the employee take a lane each and may swap; go to hers */
+    const laneY = (top) => (top ? W.floor[0] + 7 : W.floor[1] - 5), at = () => (st ? 58 : 46), myY = () => (st ? laneY(m.top) : t.y);
+    const follow = (v) => { e.face = sgn(t.x - e.x); F.move(e, place(m.s * at()), myY(), v, dt); if (st) { st.face = sgn(t.x - st.x); F.move(st, place(-m.s * at()), laneY(!m.top), v, dt); } };
+    switch (m.mode) {
+      case "talk": {
+        const h = F.target(e); if (h) { e.face = sgn(h.x - e.x); F.move(e, clamp(h.x - e.face * 76, W.camX + 44, W.camX + 276), h.y, 60, dt); }
+        e.anim = "greet"; e.animFrame = Math.floor(e.clock * 8) % 6; const i = Math.min(2, Math.floor((m.dur - m.t) / 1.1));
+        if (i !== m.line) { m.line = i; W.say(LINES[i], e.x, e.y - 88, E.CY, 1.1); E.sfx("pickup"); }
+        if (m.t <= 0) mode(e, "next", 0.1); break;
+      }
+      case "next": if (m.t > 0) break;
+        m.who = mark(e, W); if (!m.who) return mode(e, "next", 0.4);
+        m.s = two ? (Math.random() < 0.5 ? -1 : 1) : m.who.x > W.camX + 210 ? -1 : m.who.x < W.camX + 110 ? 1 : sgn(e.x - m.who.x); mode(e, "walk", 2.4); break;
+      case "walk":
+        if (t.down) return mode(e, "next", 0.2);
+        e.anim = "greet"; e.animFrame = Math.floor(e.clock * 11) % 6; follow(two ? 92 : 78);
+        if (m.t <= 0 || (Math.abs(e.x - place(m.s * at())) < 4 && Math.abs(e.y - myY()) < 4 && (!st || (Math.abs(st.x - place(-m.s * at())) < 8 && Math.abs(st.y - laneY(!m.top)) < 5)))) { mode(e, "offer", two ? 3 : 2.3); m.set = false; m.swap = two && Math.random() < 0.7; E.sfx("warn"); if (two) once("real", W, "NO PUNCHING. STAND IN THE BLUE LANE AND SHAKE THE REAL HAND", E.CY, 3.6); else once("how", W, "DO NOT TAKE IT. LANE TURNS RED: " + (E.touch ? "FLICK" : "DOUBLE TAP") + " UP OR DOWN", E.GOLD, 3.4); }
+        break;
+      case "offer": {
+        if (t.down) return mode(e, "next", 0.2);
+        e.anim = "offer"; e.animFrame = Math.floor(e.clock * 9) % 4;
+        if (m.swap && m.t < 2.3) { m.swap = false; m.top = !m.top; E.sfx("dash"); W.say("SWAP!", (e.x + st.x) / 2, midY(W) - 74, E.WHITE, 0.7); }
+        if (m.t > lockOf(m)) { follow(m.t < 2.3 && st ? 100 : 54); break; }
+        if (!m.set) {
+          m.set = true; E.sfx("ready"); m.far = Math.abs(t.x - e.x) > GRIP || (!st && Math.abs(t.y - e.y) > 14);
+          if (m.far) { W.say("COME BACK!", e.x, e.y - 86, E.CY, 0.9); E.sfx("throw"); W.shoot({ x: e.x + e.face * 22, y: e.y, vx: e.face * 104, dmg: 9, kind: "bubble", text: "TEST.ZIP" }); return mode(e, "next", 0.7); }
+          m.cpu = Math.random() < (helper(t) ? 0.7 : 0.85);
+        }
+        if (m.t > 0) break;
+        E.sfx("dash");
+        const got = W.standing().filter((h) => !S.hired[h.i] && (h.x - e.x) * e.face > -8 && (h.x - e.x) * e.face < GRIP && Math.abs(h.y - e.y) < 11).sort((a, b) => (b === t) - (a === t))[0];
+        if (got) return malware(e, W, got);
+        const shook = st && !t.down && Math.abs(t.x - st.x) < GRIP + 6 && Math.abs(t.y - st.y) < 13;
+        if (st && !shook) { W.say("PICK A HAND!", e.x, e.y - 86, E.CY, 0.9); E.sfx("throw"); W.shoot({ x: e.x + e.face * 22, y: e.y, vx: e.face * 104, dmg: 9, kind: "bubble", text: "TEST.ZIP" }); return mode(e, "next", 0.7); }
+        if (S.sick[t.i]) { S.sick[t.i] = 0; E.sfx("patched"); W.say("MALWARE REMOVED", t.x, t.y - 90, E.LIME, 1.2); }
+        e.x = clamp(e.x + e.face * 26, W.camX + 64, W.camX + 256); m.took = 0; mode(e, "flat", st ? 3.5 : 3.1); e.anim = "flat"; E.sfx("slam"); W.impact(0.08, 3); W.burst(e.x, e.y - 4, 24, ["#E8E0CC", "#D9A0FF"]);
+        W.stats.refused = (W.stats.refused || 0) + 1; W.say(st ? "REAL HAND!" : "REFUSED!", e.x, e.y - 60, st ? E.CY : E.GOLD, 1); if (st) { m.by = sgn(st.x - e.x); W.burst((t.x + st.x) / 2, st.y - 44, 24, ["#2E8CFF", "#EAF6FF"]); }
+        if (st) once("two", W, "HE FELL. HIT HIM FROM THE SIDE WITHOUT THE EMPLOYEE"); else once("flat", W, "HE FELL FLAT. NOW HIT HIM"); break;
+      }
+      case "flat": e.anim = "flat"; if (st) { F.move(st, clamp(e.x + m.by * 44, W.camX + 20, W.camX + 300), e.y, 60, dt); st.face = -m.by; } e.animFrame = Math.floor(e.clock * 7) % 2;
+        if (m.t <= 0 || m.took >= CAP) { mode(e, "rise", 0.9); if (st && !m.hurtStaff && (m.gift = (m.gift || 0) + 1) < 3) { W.pickups.push({ type: "coffee", x: clamp(st.x, W.camX + 30, W.camX + 290), y: st.y, z: 0, taken: false }); W.say("THANKS!", st.x, st.y - 84, E.CY, 1); } m.hurtStaff = false; } break;
+      case "rise": e.anim = "morph"; e.animFrame = Math.floor(e.clock * 12) % 6; if (m.t <= 0) mode(e, "next", 0.1); break;
+      case "laugh": e.anim = "idle"; e.animFrame = Math.floor(e.clock * 12) % 6; if (m.t <= 0) mode(e, "next", 0.1); break;
+    }
+  }
+  function recruitHit(e, h, move, dmg, W) {
+    const m = e.mem;
+    if (m.mode === "flat" && S.sick[h.i]) { E.sfx("block"); W.say("MALWARE: NO POWER", h.x, h.y - 88, PALE, 0.6); return false; }
+    if (m.mode === "flat") { if (helper(h)) dmg *= 0.6; const n = Math.min(move === "special" ? Math.min(dmg, 3) : dmg, CAP - m.took); m.took += n; return n > 0 ? n : false; }
+    if (helper(h) || move === "special") return false;
+    if (E.diff.soft) { once("chip", W, "DODGE HIS HAND. HE FALLS, THEN HITS HURT MORE"); return dmg * E.diff.by(0.4, 0.2, 0, 0); }
+    if (m.mode === "offer" && m.t < m.dur - NERVE) { malware(e, W, h); return false; }     // a punch is a handshake too
+    E.sfx("block"); W.say("TOO SMOOTH", e.x, e.y - 86, E.WHITE, 0.6); return false;
+  }
+  function staffHit(e, h, move, dmg, W) {
+    if (h.cpu || move === "special" || W.t - (e.mem.at || -9) < 1.2) return false;
+    e.mem.at = W.t; e.hurt = 0.4; E.sfx("hurt"); W.stats.staff = (W.stats.staff || 0) + 1; h.inv = 0; E.hosts.damage(h, 8, -h.face); W.say("THAT ONE REALLY WORKS HERE!", 0, 0, PALE, 2.4);
+    const r = foe(W, "v2recruit"); if (r) { r.mem.hurtStaff = true; if (r.mem.mode === "flat") r.mem.t = Math.min(r.mem.t, 0.3); } return false;
+  }
+  const staffThink = (e, W) => { if (!foe(W, "v2recruit")) return gone(e); e.anim = e.hurt > 0 ? "hurt" : Math.abs(e.x - (e.mem.px || e.x)) > 0.2 ? "walk" : "idle"; e.mem.px = e.x; };
+  /* the contract that fills in, and the hand */
+  function sheet(x, y, u, lock, real) {
+    const c = lock ? (Math.floor(W0.t * 14) % 2 ? "#FFFFFF" : RED) : "#F4EEDC"; y = Math.max(53, y);
+    R(x - 18, y - 1, 36, 27, E.INK); R(x - 17, y, 34, 25, c); for (let k = 0; k < 4; k++) { R(x - 14, y + 3 + k * 4, 28, 2, "#C8BCA0"); R(x - 14, y + 3 + k * 4, 28 * clamp(u * 4 - k, 0, 1), 2, real ? "#2E8CFF" : "#C0343F"); }
+    R(x - 14, y + 21, 20, 1, "#6E5A3A"); if (u > 0.95) E.ctext("X", x + 10, y + 18, RED);
+  }
+  function recruitOver(e, g, x, y, W) {
+    const m = e.mem; if (e.dead) return;
+    if (m.mode === "offer") {
+      const lock = m.t <= lockOf(m), u = 1 - Math.max(0, m.t) / m.dur, hx = x + e.face * 27, hy = y - 43, c = lock ? (Math.floor(W.t * 14) % 2 ? "#FFFFFF" : RED) : staff(W) ? "#C6FF3D" : E.GOLD;
+      for (let i = 0; i < 10; i++) { const a = i * 0.628 + W.t * 4, d = 8 + (lock ? 5 : 2) * (1 + Math.sin(W.t * 9 + i)); R(hx + Math.cos(a) * d, hy + Math.sin(a) * d, 2, 2, c); }
+      E.oval(hx, hy, 4, 4, c); sheet(x + e.face * (staff(W) ? 6 : 44), y - 104, u, lock, false);
+    }
+    if (m.mode === "flat") { R(x - 24, y - 22, 48, 3, E.INK); R(x - 23, y - 21, 46 * Math.max(0, m.t / m.dur), 1, E.GOLD); if (Math.floor(W.t * 6) % 2) E.ctext("V", x, y - 38, E.GOLD, 2); }
+    if (m.mode === "laugh") E.ctext("HA HA", x, y - 88 - Math.floor(W.t * 8) % 2, "#C6FF3D");
+  }
+  function staffOver(e, g, x, y, W) { const r = foe(W, "v2recruit"); if (e.dead || !r) return; if (r.mem.mode === "offer") sheet(x + e.face * 6, y - 104, 1 - Math.max(0, r.mem.t) / r.mem.dur, false, true); }
+
+  /* ---------- VAULTGEIST: twelve bags, only banked ones count ---------- */
+  const HOVER = 34, BAGS = 12, CORE = 10;
+  const phaseOf = (e) => (e.hp > 8 ? 1 : e.hp > 4 ? 2 : 3);
+  const TEACH = ["", "HIT A STUCK FIST. THE CORE OPENS. CRACK IT FOR THE BAGS", "DRAINERS STEAL BAGS NOW. HIT THEM", "WALLS CLOSE IN. HIT BOTH KEYS TO STOP THEM"];
+  const plates = () => Math.min(3, Math.floor(S.lost / 2)), need = () => CORE + 2 * plates() + (W0.hosts.some((h) => h.cpu) ? 0 : 4);
+  function vaultSpawn(e, W) {
+    const m = e.mem; e.x = W.camX + 160; e.y = W.floor[0] + 4; e.entered = true; e.hidden = true;
+    Object.assign(m, { phase: 0, open: 0, turn: 0, next: 2, lock: null, lockT: 0, shotT: 5, cageT: 8, crack: 0, crabT: 0 });
     m.fists = [-1, 1].map((s) => { const f = E.foes.spawn("v2fist", { x: e.x + s * 102, y: e.y + 6, minion: true }); Object.assign(f.mem, { side: s, state: "home", t: 0, hp: 3 }); f.z = HOVER; f.hidden = true; return f; });
   }
-  function expose(e, W, secs, why) {
-    const m = e.mem; m.open = secs; e.hidden = false; E.sfx("crack"); W.say(why, W.camX + 160, 68, E.GOLD, 1.6); W.burst(e.x, e.y - 44, 40, ["#FF3DCB", "#FFD166", "#FFF6B0"]);
-  }
+  function expose(e, W, secs, why) { const m = e.mem; m.open = secs; e.hidden = false; E.sfx("crack"); W.say(why, W.camX + 160, 60, E.GOLD, 1.4); W.burst(e.x, e.y - 44, 40, ["#FF3DCB", "#FFD166", "#FFF6B0"]); }
   function vaultHit(e, h, move, dmg, W) {
-    if (e.mem.open <= 0) return false;
-    W.burst(e.x, e.y - 44, 10, ["#FF3DCB", "#FFF6B0"]); E.power.gain(h, 1);
-    return move === "special" ? Math.min(dmg, 3) : dmg;
+    const m = e.mem; if (m.open <= 0) return false;
+    W.burst(e.x, e.y - 44, 10, ["#FF3DCB", "#FFF6B0"]); m.crack += move === "special" ? Math.min(dmg, 3) : dmg;
+    if (m.crack >= need() - 0.01) {
+      m.crack = 0; m.open = 0; e.hidden = true; m.next = 1.6; E.sfx("explode"); W.impact(0.12, 5); W.burst(e.x, e.y - 40, 70, ["#FFD166", "#FFF6B0", "#8A7450"]); W.stats.cracks = (W.stats.cracks || 0) + 1;
+      const n = Math.min(2, Math.max(1, Math.ceil(e.hp) - S.bags.length)); for (let i = 0; i < n; i++) S.bags.push({ x: e.x, y: e.y + 6, z: 40, vx: (i ? -1 : 1) * (24 + Math.random() * 16), vy: 26 + Math.random() * 10, vz: 90, t: 8, hold: 0.7, by: null });
+      once("bags", W, "CARRY THE BAGS TO THE BOX. ONLY BANKED BAGS COUNT", E.GOLD, 3.4);
+    }
+    return 0;
+  }
+  const swallow = (W, b) => { S.bags = S.bags.filter((o) => o !== b); S.sucks.push({ x: b.x, y: b.y - 8, t: 0 }); E.sfx("leak"); W.say("SWALLOWED", b.x, b.y - 40, PALE, 1); W.stats.swallowed = (W.stats.swallowed || 0) + 1; };
+  const bagOf = (h) => S.bags.find((b) => b.by === h);
+  function letGo(W, h) { const b = bagOf(h); if (!b) return; b.by = null; b.x = h.x; b.y = h.y; b.z = 24; b.vz = 50; b.vx = (Math.random() - 0.5) * 50; b.vy = 0; b.t = 8; b.hold = 0.7; E.sfx("leak"); W.say("DROPPED IT", h.x, h.y - 80, PALE, 0.9); }
+  /* the partner carries at most one bag per phase, and only while the person is busy fighting or on the floor */
+  function mayCarry(W, h) {
+    if (!helper(h)) return true; const v = foe(W, "v2vault"), o = W.hosts[1 - h.i];
+    return !!v && S.helped !== phaseOf(v) && (W.t - S.swung[o.i] < 2.5 || !!o.down) && !bagOf(o);
+  }
+  function bagStep(W, dt, v) {
+    const m = v.mem;
+    // the box: right, then left, then riding the walls, on the other side after every deposit
+    const sd = m.phase === 2 ? -1 : m.phase === 3 ? S.boxSide : 1, to = sd > 0 ? Math.min(244, 274 - S.wall) : Math.max(76, 46 + S.wall); S.boxX += clamp(to - S.boxX, -170 * dt, 170 * dt);
+    for (const b of [...S.bags]) {
+      b.hold -= dt;
+      if (b.by) { if (b.by.dead) { b.by = null; b.t = 8; } else { b.x = b.by.x; b.y = b.by.y; } }
+      else {
+        if (b.z > 0 || b.vz > 0) { b.vz -= 420 * dt; b.z += b.vz * dt; b.x += b.vx * dt; b.y += b.vy * dt; if (b.z <= 0) { b.z = 0; b.vz = 0; E.sfx("land"); } }
+        else b.t -= dt;
+        b.x = clamp(b.x, lo(W) + 10, hi(W) - 10); b.y = clamp(b.y, W.floor[0] + 6, W.floor[1] - 2);
+        if (b.t <= 0) { swallow(W, b); continue; }
+        const h = b.hold <= 0 && b.z <= 0 && W.standing().find((h) => !bagOf(h) && mayCarry(W, h) && !(h.getup > 0) && h.hurt <= 0 && Math.abs(h.x - b.x) < 13 && Math.abs(h.y - b.y) < 10 && h.z < 12 && !W.foes.some((c) => c.type === "v2cage" && !c.dead && c.mem.who === h.i));
+        if (h) { E.props.drop(h); b.by = h; E.sfx("lift"); if (!h.cpu) once("hands", W, "HANDS FULL: NO PUNCHING. A HIT MAKES YOU DROP IT"); }
+        continue;
+      }
+      const h = b.by; if (!h || h.type) continue;
+      if (Math.abs(h.x - W.camX - S.boxX) < 18 && h.y < W.floor[0] + 24 && h.z <= 0) {
+        S.bags = S.bags.filter((o) => o !== b); if (helper(h)) S.helped = m.phase; S.flies.push({ bag: true, x: h.x, y: h.y - 40, t: 0, x1: W.camX + S.boxX, y1: W.floor[0] - 10 });
+        E.sfx("patched"); E.power.gain(h, 8); W.say("BANKED!", h.x, h.y - 84, E.LIME, 1); W.burst(W.camX + S.boxX, W.floor[0] - 10, 30, ["#FFD166", "#C6FF3D"]); W.stats.bagged = (W.stats.bagged || 0) + 1; S.lit = 0.5;
+        if (m.phase === 3) S.boxSide *= -1; E.foes.hurt(v, E.diff.by(2, 1, 1, 1), 0, false, 0); if (v.dead) { S.bags = []; return; }
+      }
+    }
   }
   function fistHit(f, h, move, dmg, W) {
-    const boss = W.foes.find((o) => o.type === "v2vault"); if (!boss || boss.dead || f.mem.state !== "stuck") return false;
-    f.mem.hp -= Math.min(3, dmg); E.sfx("hit"); W.burst(f.x, f.y - 16, 10, ["#FFD166", "#EAF6FF"]); E.power.gain(h, 2);
-    if (f.mem.hp <= 0) { f.mem.state = "jam"; f.mem.t = 4.5; f.mem.hp = 3; f.hidden = true; if (boss.mem.open <= 0 && !boss.mem.lock) expose(boss, W, 4.2, "FIST JAMMED! HIT THE CORE"); }
+    const boss = foe(W, "v2vault"); if (!boss || f.mem.state !== "stuck") return false;
+    f.mem.hp -= Math.min(3, helper(h) ? dmg * 0.6 : dmg); W.burst(f.x, f.y - 16, 10, ["#FFD166", "#EAF6FF"]); E.power.gain(h, 1);
+    if (f.mem.hp <= 0.01) { f.mem.state = "jam"; f.mem.t = 4.5; f.mem.hp = 3; f.hidden = true; if (boss.mem.open <= 0) expose(boss, W, 4.4, "HIT THE CORE!"); }
     return 0;
   }
   function fist(f, W, dt) {
-    const m = f.mem, boss = W.foes.find((o) => o.type === "v2vault"); if (!boss || boss.dead) return;
-    const home = { x: W.camX + 160 + m.side * Math.max(48, 106 - boss.mem.wall), y: boss.y + 8 };
+    const m = f.mem, boss = foe(W, "v2vault"); if (!boss) return;
+    const home = { x: W.camX + 160 + m.side * Math.max(48, 106 - S.wall), y: boss.y + 8 };
     const glide = (p, z, k) => { f.x += (p.x - f.x) * Math.min(1, dt * k); f.y += (p.y - f.y) * Math.min(1, dt * k); f.z += (z - f.z) * Math.min(1, dt * k); };
     f.face = -m.side; f.hidden = m.state !== "stuck"; f.anim = m.state === "stuck" || m.state === "jam" ? "stuck" : null; f.animFrame = Math.floor(f.clock * 8) % 2;
     if (m.state === "home") return glide(home, HOVER, 4);
-    if (m.state === "aim") {                      // tracks a host, then commits
+    if (m.state === "aim") {                                                 // tracks a host, then commits
       m.t -= dt; const t = W.standing().find((h) => h.i === m.who) || E.foes.target(f); if (!t) return;
-      glide({ x: inView(W, t.x, 26), y: t.y }, HOVER + 8, 7);
+      glide({ x: clamp(t.x, W.camX + 26, W.camX + 294), y: t.y }, HOVER + 8, 7);
       if (m.t <= 0) {
         m.state = "wind"; const x = f.x, y = f.y;
-        E.foes.windup(f, boss.mem.phase === 3 ? 0.5 : 0.65, () => {
-          m.state = "stuck"; m.t = 2.2; m.hp = 3; f.z = 0; f.hidden = false; E.sfx("slam"); W.burst(f.x, f.y, 30, ["#E8E0CC", "#FFD166", "#8A6A2E"]);
-          for (const h of W.standing()) if (Math.abs(h.x - f.x) < 30 && Math.abs(h.y - f.y) < 13 && h.z < 22) E.hosts.damage(h, 24, h.x < f.x ? -1 : 1);
+        E.foes.windup(f, (boss.mem.phase === 3 ? 0.58 : 0.7) + (bagOf(t) ? 0.22 : 0), () => {
+          m.state = "stuck"; m.t = 2.4; m.hp = 3; f.z = 0; f.hidden = false; E.sfx("slam"); W.burst(f.x, f.y, 30, ["#E8E0CC", "#FFD166", "#8A6A2E"]);
+          for (const h of W.standing()) if (Math.abs(h.x - f.x) < 28 && Math.abs(h.y - f.y) < 12 && h.z < 22) E.hosts.damage(h, 18, sgn(h.x - f.x));
         }, { x0: x - 32, x1: x + 32, y, d: 13 });
       }
       return;
     }
-    if (m.state === "wind") { m.state = "wind"; return; }
-    m.t -= dt; f.z = 0;
-    if (m.t <= 0) m.state = "home";
+    if (m.state === "wind") return;
+    m.t -= dt; f.z = 0; if (m.t <= 0) m.state = "home";
   }
-  function drop(e, W) {                           // send one fist (both in the last phase) after the hosts
-    const m = e.mem, up = W.standing(); if (!up.length) return;
-    const free = m.fists.filter((f) => f.mem.state === "home"); if (!free.length) return;
-    const pick = m.phase === 3 ? free : [free[m.turn++ % free.length]];
-    pick.forEach((f, i) => Object.assign(f.mem, { state: "aim", t: 0.75 + i * 0.55, who: up[(m.turn + i) % up.length].i }));
+  function drop(e, W) {                                                      // send one fist (both in the last phase) after the hosts
+    const m = e.mem, up = W.standing(), free = m.fists.filter((f) => f.mem.state === "home"); if (!up.length || !free.length) return;
+    m.turn++; const both = m.phase === 3;
+    (both ? free : [free[m.turn % free.length]]).forEach((f, i) => Object.assign(f.mem, { state: "aim", t: 0.75 + i * 0.6, who: up[(m.turn + i) % up.length].i }));
   }
-  const lever = (W, boss, s) => { const l = E.foes.spawn("v2lever", { x: W.camX + 160 + s * 138, y: W.floor[0] + 22, minion: true }); l.z = 22; l.need = "jumpkick"; l.mem.side = s; return l; };
-  function lockdown(e, W) {
-    const m = e.mem; m.open = 0; e.hidden = true; E.sfx("boss");
-    m.lock = { t: 20, levers: [lever(W, e, -1), lever(W, e, 1)] };
-    W.say("TRADING HALT! JUMP KICK BOTH KEY LEVERS", W.camX + 160, 68, "#FF3D5A", 3);
-  }
+  const lever = (W, s) => { const l = E.foes.spawn("v2lever", { x: s < 0 ? lo(W) + 8 : hi(W) - 8, y: W.floor[0] + 32, minion: true }); l.def = Object.assign({}, l.def); l.z = 18; l.need = E.diff.soft ? null : "jumpkick"; if (E.diff.soft) l.z = 6; l.mem.side = s; l.entered = true; return l; };
   function leverHit(l, h, move, dmg, W) {
-    if (move !== "jumpkick" && move !== "throw") { E.sfx("block"); W.say("JUMP KICK IT", l.x, l.y - 60, E.WHITE, 0.6); return false; }
-    E.sfx("patched"); E.power.gain(h, 6); W.say("KEY PULLED", l.x, l.y - 60, E.LIME); E.foes.kill(l); return 0;
+    if (!E.diff.soft && move !== "jumpkick" && move !== "throw") { E.sfx("block"); W.say("JUMP KICK IT", l.x, l.y - 60, E.WHITE, 0.6); return false; }
+    E.sfx("patched"); E.power.gain(h, 5); const v = foe(W, "v2vault"); if (helper(h) && v && v.mem.lock) v.mem.lock.levers.forEach((o) => { if (o !== l) o.def.leave = true; });   // the partner pulls one key, the other is yours
+    W.say("KEY PULLED", l.x, l.y - 60, E.LIME); E.foes.kill(l); return 0;
   }
   function vault(e, W, dt) {
-    const m = e.mem; e.x = W.camX + 160; e.y = W.floor[0] + 4;
-    const ph = phaseOf(e);
+    const m = e.mem; e.x = W.camX + 160; e.y = W.floor[0] + 4; const ph = phaseOf(e);
     if (ph !== m.phase) {
-      m.phase = ph; m.open = 0; e.hidden = true; m.next = 2.2;
-      if (ph === 2) m.lockT = 1.2;
-      if (ph === 3) { m.lock && m.lock.levers.forEach((l) => E.foes.kill(l)); m.lock = null; E.sfx("boss"); W.say("IT DRAINS! NO AUTO RESTORE: REVIVE EACH OTHER", W.camX + 160, 68, "#FF3D5A", 3); }
+      const first = !m.phase; m.phase = ph; m.next = first ? 1.6 : 2.4; m.crabT = 0.8; if (ph === 3) m.lockT = 2;
+      W.say(first && ph === 1 && plates() ? "STOLEN COINS ARMOUR ITS CORE. HIT A STUCK FIST TO OPEN IT" : TEACH[ph], 0, 0, ph > 1 ? PALE : E.GOLD, 3.6);
+      if (!first) { E.sfx("boss"); W.pickups.push({ type: "coffee", x: W.camX + 110 + Math.random() * 100, y: midY(W), z: 0, taken: false }); }
     }
-    // the vault keeps sending "coding tests" while it fights
-    if (ph > 1 && !m.lock && (m.jobT = (m.jobT || 3) - dt) <= 0) { m.jobT = 8; if (W.foes.filter((o) => o.type === "v2job" && !o.dead).length < 2) E.foes.spawn("v2job", { side: m.turn % 2 ? "L" : "R", minion: true }); }
-    if (m.open > 0) { m.open -= dt; if (m.open <= 0) { e.hidden = true; m.next = 1; } }
-    if (ph === 2) {
+    if (m.open > 0) { m.open -= dt; if (m.open <= 0) { e.hidden = true; m.next = 0.9; } }
+    // drainers come for the bags
+    if (ph > 1 && (S.bags.length || m.open > 0) && (m.crabT -= dt) <= 0) { m.crabT = 4; if (W.foes.filter((o) => o.type === "v2crab" && !o.dead).length < 2) E.foes.spawn("v2crab", { side: Math.random() < 0.5 ? "L" : "R", minion: true }); }
+    if (ph === 3) {
       if (m.lock) {
         m.lock.t -= dt;
-        if (m.lock.levers.every((l) => l.dead)) { m.lock = null; m.lockT = 14; expose(e, W, 6, "STRONGROOM OPEN! HIT THE CORE"); }
-        else if (m.lock.t <= 0) { m.lock.levers.forEach((l) => E.foes.kill(l)); m.lock = null; m.lockT = 6; E.sfx("explode"); W.say("CRUSHED! WALLS RESET", W.camX + 160, 68, "#FF3D5A", 2); for (const h of W.standing()) { h.inv = 0; E.hosts.damage(h, 34, h.x < e.x ? 1 : -1); } }
-      } else if (m.open <= 0 && (m.lockT -= dt) <= 0) lockdown(e, W);
+        if (m.lock.levers.every((l) => l.dead)) { m.lock = null; m.lockT = 11; if (m.open <= 0) expose(e, W, 4.4, "HIT THE CORE!"); }
+        else if (m.lock.t <= 0) { m.lock.levers.forEach((l) => E.foes.kill(l)); m.lock = null; m.lockT = 7; E.sfx("explode"); W.say("CRUSHED!", W.camX + 160, 68, RED, 2); for (const h of W.standing()) { h.inv = 0; E.hosts.damage(h, 26, sgn(e.x - h.x)); } }
+      } else if ((m.lockT -= dt) <= 0) { E.sfx("boss"); W.say("TRADING HALT!", W.camX + 160, 68, RED, 2); m.lock = { t: 13, levers: [lever(W, -1), lever(W, 1)] }; }
     }
-    m.wall = m.lock ? Math.min(84, m.wall + dt * 4.2) : Math.max(0, m.wall - dt * 90);
-    if (m.open <= 0 && (m.next -= dt) <= 0) { drop(e, W); m.next = m.lock ? 3 : ph === 3 ? 2.2 : 1.9; }
+    S.wall = m.lock ? Math.min(84, S.wall + dt * (S.wall < 30 ? 30 : 4.6)) : Math.max(0, S.wall - dt * 90);
+    if (m.open <= 0 && !m.lock && (m.next -= dt) <= 0) { drop(e, W); m.next = ph === 1 ? 2 : 1.6; }
     m.shotT -= dt;
     if (m.shotT <= 0 && m.open <= 0 && !e.wind) {
-      m.shotT = ph === 1 ? 4 : 3.2; const t = E.foes.target(e);
-      if (t) return E.foes.windup(e, 0.8, () => { E.sfx("packet"); for (const s of [-1, 1]) W.shoot({ x: e.x + s * 58, y: t.y, h: 26, vx: s * (ph === 3 ? 100 : 84), dmg: 19, kind: "bubble", text: "HALTED" }); }, { x0: W.camX, x1: W.camX + 320, y: t.y, d: 9, jump: true });
+      m.shotT = ph === 1 ? 5 : 4; const t = E.foes.target(e);
+      if (t) E.foes.windup(e, 0.8, () => { E.sfx("packet"); for (const s of [-1, 1]) W.shoot({ x: e.x + s * 58, y: t.y, h: 26, vx: s * 84, dmg: 10, kind: "bubble", text: "HALTED" }); }, { x0: W.camX, x1: W.camX + 320, y: t.y, d: 9, jump: true });
     }
-    if (ph === 3 && (m.cageT -= dt) <= 0 && !W.foes.some((o) => o.type === "v2cage" && !o.dead)) {
-      const up = W.standing().filter((h) => !h.plat && h.z <= 0); m.cageT = 9;
-      if (up.length) { const h = up[(Math.random() * up.length) | 0], c = E.foes.spawn("v2cage", { x: h.x, y: h.y + 1, minion: true }); c.mem.who = h.i; c.mem.t = 3.6; E.sfx("zap"); W.say("ACCOUNT FROZEN!", h.x, h.y - 80, "#C6FF3D", 1.4); }
+    if (ph > 1 && (m.cageT -= dt) <= 0 && !foe(W, "v2cage")) {
+      const up = W.standing().filter((h) => !h.plat && h.z <= 0 && !bagOf(h)); m.cageT = 12;
+      if (up.length) { const h = up[(Math.random() * up.length) | 0], c = E.foes.spawn("v2cage", { x: h.x, y: h.y + 1, minion: true }); c.mem.who = h.i; c.mem.t = 4; E.sfx("zap"); W.say("FROZEN! HIT IT", h.x, h.y - 84, "#C6FF3D", 1.4); }
     }
   }
-  function cage(c, W, dt) {
-    const h = W.hosts[c.mem.who]; c.mem.t -= dt;
-    if (h.down) return E.foes.kill(c);
-    if (c.mem.t <= 0) { h.inv = 0; E.hosts.damage(h, 35, 0); W.say("BALANCE DRAINED", h.x, h.y - 80, "#FF3D5A"); E.foes.kill(c); }
+  function cage(c, W, dt) { const h = W.hosts[c.mem.who]; c.mem.t -= dt; if (h.down) return E.foes.kill(c); if (c.mem.t <= 0) { h.inv = 0; E.hosts.damage(h, 13, 0); W.say("DRAINED", h.x, h.y - 80, RED); E.foes.kill(c); } }
+  const cageHit = (c, h, move, dmg) => { E.power.gain(h, 1); return Math.min(dmg, 2); };
+
+  /* ---------- swings, partner ---------- */
+  function onAttack(h, kind) {
+    const W = W0, i = h.i;
+    if (S.hired[i]) return false;
+    if (bagOf(h)) { if (!h.cpu && W.t - S.full[i] > 1.5) { S.full[i] = W.t; W.say("HANDS FULL", h.x, h.y - 84, E.WHITE, 0.8); } return false; }
+    const r = foe(W, "v2recruit");                                           // any swing beside the open hand signs the contract
+    if (r && !E.diff.soft && !helper(h) && r.mem.mode === "offer" && r.mem.t < r.mem.dur - NERVE && Math.abs(r.x - h.x) < GRIP + 14 && !W.foes.some((o) => o.type === "v2job" && !o.dead && near(o, h) < 56)) { W.say("THAT COUNTS AS YES", h.x, h.y - 92, PALE, 1); malware(r, W, h); return false; }
+    S.swung[i] = W.t;
+    if (S.carry[i] && cfg(W) && !S.over) { spill(W, h, 1, "DROPPED ONE"); if (!h.cpu) once("swing", W, "EVERY SWING DROPS A COIN. BANK FIRST, THEN FIGHT", PALE); }
+    return true;
   }
-  const cageHit = (c, h, move, dmg, W) => { E.power.gain(h, 2); return Math.min(dmg, 2); };
+  const hitHost = (h, o) => { if (!S.hired[o.i]) return false; S.hired[o.i] = 0; o.hurt = 0.3; E.sfx("hit"); W0.burst(o.x, o.y - 40, 30, ["#C6FF3D", "#FFFFFF"]); W0.say("FREED!", o.x, o.y - 82, E.LIME, 1); return true; };
+  const beside = (a, h, d) => { const s = h.x < a.x ? -1 : 1, x = a.x + s * d; return x < lo(W0) || x > hi(W0) ? a.x - s * d : x; };
+  const strikeAt = (a, h, act, wait) => { const x = beside(a, h, a.def.hw + 14); return { x, y: a.y, tol: 6, face: sgn(a.x - x), act, wait }; };
+  function guide(h, W, mate) {
+    const help = helper(h), r = foe(W, "v2recruit"), v = foe(W, "v2vault");
+    if (S.hired[h.i]) return { x: h.x, y: h.y };
+    if (r) {
+      const m = r.mem, me = m.who === h, y0 = r.y > midY(W) ? W.floor[0] + 3 : W.floor[1] - 3;
+      if (S.hired[mate.i]) { const x = beside(mate, h, 24); return { x, y: mate.y, tol: 5, face: sgn(mate.x - x), act: "punch", wait: 0.5 }; }
+      if (m.mode === "flat") return strikeAt(r, h, "punch", help ? 1 : 0.3);
+      const st = staff(W); if (me && m.mode === "offer") return m.t <= lockOf(m) && m.cpu ? { x: h.x, y: st ? st.y : y0, tol: 2 } : { x: h.x, y: st && m.t > lockOf(m) ? midY(W) : h.y };
+      const j = foe(W, "v2job"); if (j && j.x > W.camX + 10 && j.x < W.camX + 310) return strikeAt(j, h, "kick", 0.7);
+      if (me && m.mode === "walk") return { x: h.x, y: h.y };
+      return { x: clamp((m.who || mate).x + (h.i ? -70 : 70), W.camX + 30, W.camX + 290), y: m.mode === "offer" && st ? st.y : m.mode === "offer" || m.mode === "walk" ? y0 : h.y, tol: 6, face: sgn(r.x - h.x) };
+    }
+    if (v) {
+      if (bagOf(h)) return { x: W.camX + S.boxX, y: W.floor[0] + 10, tol: 5 };
+      const thief = W.foes.find((e) => e.type === "v2crab" && !e.dead && e.mem.bag && !(e.downT > 0)); if (thief) return strikeAt(thief, h, "kick", 0.6);
+      const b = S.bags.filter((b) => !b.by && b.z <= 0).sort((a, c) => near(a, h) - near(c, h))[0];
+      if (b && mayCarry(W, h) && !(mate.cpu && !mate.down && !bagOf(mate) && S.bags.filter((o) => !o.by).length < 2 && near(b, mate) < near(b, h))) return { x: b.x, y: b.y, tol: 3 };
+      if (help && bagOf(mate)) {                                              // escort: walk between the vault and the carrier, hit what comes near
+        const c = W.foes.filter((e) => e.type === "v2crab" && !e.dead && !(e.downT > 0)).sort((a, d) => near(a, mate) - near(d, mate))[0]; if (c) return strikeAt(c, h, "kick", 0.7);
+        return { x: clamp(mate.x - sgn(W.camX + S.boxX - mate.x) * 26, lo(W) + 4, hi(W) - 4), y: clamp(mate.y + 12, W.floor[0], W.floor[1]), tol: 6 };
+      }
+      return null;
+    }
+    const c = cfg(W); if (!c || S.over) return null;
+    const thief = W.foes.filter((e) => e.type === "v2crab" && !e.dead && e.mem.loot && !(e.downT > 0)).sort((a, b) => near(a, h) - near(b, h))[0];
+    if (help) return thief ? strikeAt(thief, h, "kick", 1.6) : null;
+    const n = S.carry[h.i], left = c.target - S.banked;
+    if (thief && !n && near(thief, h) < 110) return strikeAt(thief, h, "kick", 0.6);
+    const o = n < MAX ? S.coins.filter((o) => o.z <= 0 && (!mate.cpu || mate.down || near(o, h) <= near(o, mate) || S.coins.length < 2)).sort((a, b) => near(a, h) - near(b, h))[0] : null;
+    if (n && (n >= 5 || n >= left || !o || (n >= 3 && near(o, h) > 90))) return { x: W.camX + S.safe, y: W.floor[0] + 8, tol: 5 };
+    if (o && !(h.i && W.foes.some((e) => !e.dead && !e.hidden && near(e, h) < 44))) return { x: o.x, y: o.y, tol: 3 };
+    return null;
+  }
+
+  /* ---------- one step of the floor script ---------- */
+  function floorStep(W, dt) {
+    const c = cfg(W); if (!c || S.over) return;
+    if (S.banked >= c.target) { S.over = true; S.coins = []; S.drops = []; S.carry = [0, 0]; E.sfx("ready"); W.say("TARGET BANKED", W.camX + 160, 60, E.LIME, 1.6); return; }
+    const live = (t) => W.foes.filter((e) => e.type === t && !e.dead).length;
+    S.crabT -= dt;
+    if (!live("v2crab") || (c.crabs < 3 && live("v2crab") < c.crabs)) {
+      if (S.crabT <= 0 && (W.sIdx > 0 || S.banked >= 2 || S.crabT < -14)) {
+        S.crabT = c.wait;
+        if (c.crabs === 3) { for (let i = 0; i < 3; i++) E.foes.spawn("v2crab", { x: W.camX + 340 + i * 22, y: W.floor[0] + 7 + i * 13, side: "R", minion: true }); W.say("DRAINER RUSH!", W.camX + 160, 60, RED, 1.4); }
+        else E.foes.spawn("v2crab", { side: Math.random() < 0.5 ? "L" : "R", minion: true });
+      }
+    } else S.crabT = Math.max(S.crabT, c.crabs === 3 ? c.wait : 0.5);
+    if (live("v2job") < c.jobs && (S.jobT -= dt) <= 0) { S.jobT = 6; E.foes.spawn("v2job", { side: Math.random() < 0.5 ? "L" : "R", minion: true }); }
+    if (!c.walls) { S.safe = c.safe; return; }
+    // last floor: the safe slides along its rail, and the walls close unless coins go in
+    if ((S.slideT -= dt) <= 0) { S.slideT = 7; S.side *= -1; E.sfx("lift"); }
+    const to = S.side < 0 ? Math.max(76, 30 + S.wall) : Math.min(244, 290 - S.wall); S.safe += clamp(to - S.safe, -60 * dt, 60 * dt);
+    S.wall = Math.min(84, S.wall + dt * 4.2);
+    S.crush = S.wall >= 84 ? S.crush + dt : 0;
+    if (S.crush > 2.5) { S.crush = 0; S.wall = 10; E.sfx("explode"); W.impact(0.1, 5); W.say("CRUSHED!", W.camX + 160, 68, RED, 1.6); for (const h of W.standing()) { h.inv = 0; E.hosts.damage(h, 18, sgn(W.camX + 160 - h.x)); } }
+    else if (S.wall > 60) once("walls", W, "BANK COINS TO PUSH THE WALLS BACK", RED);
+  }
+  function hostStep(W, dt) {
+    for (const h of W.hosts) {
+      const i = h.i, hit = h.hp < S.hp[i] - 0.01;
+      if (hit || h.down) { if (S.carry[i]) spill(W, h, S.carry[i], "SPILLED!"); letGo(W, h); }
+      if (S.sick[i] > 0) { S.sick[i] = h.down || !foe(W, "v2recruit") ? 0 : Math.max(0, S.sick[i] - dt); if (S.sick[i] && h.hp > 1) h.hp = Math.max(1, h.hp - 1.6 * dt); }
+      if (S.hired[i]) {
+        S.hired[i] = h.down || !foe(W, "v2recruit") ? 0 : Math.max(0, S.hired[i] - dt); h.act = null; const o = W.hosts[1 - i];
+        if (S.hired[i] && !o.down) { h.face = sgn(o.x - h.x); if ((S.shotT -= dt) <= 0) { S.shotT = 2.6; E.sfx("throw"); W.shoot({ x: h.x + h.face * 18, y: h.y, vx: h.face * 84, dmg: 7, kind: "bubble", text: "TEST.ZIP" }); } }
+      }
+      S.hp[i] = h.hp;
+      h.slow = S.hired[i] ? 0 : bagOf(h) ? (helper(h) ? 0.5 : 0.62) : cfg(W) ? SLOW[S.carry[i]] : 1;
+    }
+  }
+
+  /* ---------- drawing ---------- */
+  const coinArt = (x, y, rx, ry) => { x = Math.round(x); y = Math.round(y); E.oval(x, y, rx + 1, ry + 1, "#5A3E10"); E.oval(x, y, rx, ry, "#FFD166"); R(x - rx + 2, y - 1, rx, 1, "#FFF6B0"); };
+  function bagArt(x, y) { x = Math.round(x); y = Math.round(y); E.oval(x, y - 10, 12, 10, E.INK); E.oval(x, y - 10, 11, 9, "#C89A3A"); E.oval(x - 3, y - 12, 5, 4, "#E8C25A"); R(x - 5, y - 25, 10, 6, E.INK); R(x - 4, y - 24, 8, 5, "#C89A3A"); R(x - 5, y - 19, 10, 2, "#8A2030"); E.ctext("$", x, y - 14, "#FFF6B0", 2); }
+  function safeArt(x, y, open, lit) {                                         // squat steel safe, door open, on the back wall
+    R(x - 22, y - 37, 44, 38, E.INK); R(x - 21, y - 36, 42, 34, lit ? "#8AB0A0" : "#4A6A66"); R(x - 21, y - 36, 42, 3, "#9AC8BC"); R(x - 21, y - 5, 42, 3, "#263A3A");
+    R(x - 15, y - 30, 30, 24, "#0A0C12");
+    if (open) { for (let k = 0; k < open; k++) coinArt(x - 9 + (k % 3) * 9, y - 9 - Math.floor(k / 3) * 3, 4, 1); R(x + 16, y - 32, 11, 30, E.INK); R(x + 17, y - 31, 9, 28, "#5E8680"); E.oval(x + 21, y - 17, 3, 3, "#FFD166"); }
+    else { R(x - 15, y - 30, 30, 24, "#5E8680"); E.oval(x, y - 18, 7, 7, E.INK); E.oval(x, y - 18, 5, 5, "#FFD166"); R(x - 1, y - 24, 2, 12, "#8A6A2E"); }
+  }
+  function boxArt(x, y, lit) { R(x - 17, y - 27, 34, 28, E.INK); R(x - 16, y - 26, 32, 24, lit ? "#C6FF3D" : "#2E6A4A"); R(x - 16, y - 26, 32, 3, "#7ACB8A"); R(x - 11, y - 20, 22, 6, E.INK); R(x - 10, y - 19, 20, 3, "#0A0C12"); E.ctext("IN", x, y - 10, "#FFF6B0"); }
+  function mat(x, w, W, hot) { const y = W.floor[0], c = hot ? (Math.floor(W.t * 6) % 2 ? "#FFFFFF" : E.LIME) : E.LIME; E.g.globalAlpha = hot ? 0.4 : 0.16; R(x - w, y + 1, w * 2, 21, c); E.g.globalAlpha = hot ? 1 : 0.55; for (let k = -w; k < w; k += 8) { R(x + k, y + 1, 5, 1, c); R(x + k, y + 22, 5, 1, c); } R(x - w, y + 1, 1, 22, c); R(x + w, y + 1, 1, 22, c); E.g.globalAlpha = 1; }
+  const arrow = (x, y, W) => { y += Math.round(Math.sin(W.t * 8) * 3); for (let k = 0; k < 7; k++) R(x - 7 + k, y + k, 15 - k * 2, 1, E.LIME); R(x - 2, y - 7, 5, 7, E.LIME); };
   function cageOver(c, g, x, y, W) {
     if (c.dead) return;
-    R(x - 16, y - 70, 33, 71, "rgba(5,7,13,.55)");
-    for (let i = 0; i < 44; i++) { const k = Math.floor(W.t * 9) + i; R(x - 15 + (k * 13 % 29), y - 68 + (k * 7 + i * 3) % 66, 3, 3, ["#F4EEDC", "#F0B8C0", "#FF4A55"][i % 3]); }
-    for (const bx of [-16, -6, 5, 15]) R(x + bx, y - 70, 2, 71, "#B8912E");
-    R(x - 17, y - 72, 36, 3, "#E8C25A"); R(x - 6, y - 42, 13, 11, "#FFD166"); R(x - 3, y - 46, 7, 4, "#FFD166"); R(x - 1, y - 39, 3, 5, "#05060E");
-    E.ctext(c.mem.t.toFixed(1), x, y - 82, E.GOLD);
+    R(x - 16, y - 70, 33, 71, "rgba(5,7,13,.55)"); for (let i = 0; i < 44; i++) { const k = Math.floor(W.t * 9) + i; R(x - 15 + (k * 13 % 29), y - 68 + (k * 7 + i * 3) % 66, 3, 3, ["#F4EEDC", "#F0B8C0", "#FF4A55"][i % 3]); }
+    for (const bx of [-16, -6, 5, 15]) R(x + bx, y - 70, 2, 71, "#B8912E"); R(x - 17, y - 72, 36, 3, "#E8C25A"); R(x - 6, y - 42, 13, 11, "#FFD166"); R(x - 3, y - 46, 7, 4, "#FFD166"); R(x - 1, y - 39, 3, 5, "#05060E"); E.ctext(c.mem.t.toFixed(1), x, y - 82, E.GOLD);
   }
   function leverOver(l, g, x, y, W) {
     if (l.dead) return;
-    R(x - 11, y - 30, 23, 31, "#05060E"); R(x - 10, y - 29, 21, 29, "#8A6A2E"); R(x - 10, y - 29, 21, 3, "#E8C25A");
-    R(x - 2, y - 24, 5, 18, "#05060E"); R(x - 1 - l.mem.side * 3, y - 25, 8, 6, "#FF4A55"); R(x, y - 20, 3, 12, "#C9D4FF"); R(x - 5, y - 10, 11, 6, "#FFD166");
+    R(x - 11, y - 30, 23, 31, "#05060E"); R(x - 10, y - 29, 21, 29, "#8A6A2E"); R(x - 10, y - 29, 21, 3, "#E8C25A"); R(x - 2, y - 24, 5, 18, "#05060E"); R(x - 1 - l.mem.side * 3, y - 25, 8, 6, "#FF4A55"); R(x, y - 20, 3, 12, "#C9D4FF"); R(x - 5, y - 10, 11, 6, "#FFD166");
     if (Math.floor(W.t * 6) % 2) E.ctext("KEY!", x, y - 44, E.GOLD);
   }
+  const vaultOver = (e, g, x, y, W) => {
+    const m = e.mem; if (e.dead) return; const n = need();
+    if (m.open > 0) { R(x - 31, y - 88, 62, 5, E.INK); R(x - 30, y - 87, 60 * (1 - m.crack / n), 3, "#FF3DCB"); }
+    if (m.crack > 0) for (let i = 0; i < 5; i++) if (m.crack / n > i / 5) R(x - 22 + i * 9, y - 60 + (i * 17) % 32, 2, 9, "#FFF6B0");
+    const p = plates(), left = Math.min(p, Math.ceil(p - m.crack / 2 - 0.01));                       // steel bars made of the coins that got away: they break first
+    if (p) { const str = "ARMOUR +" + p; R(x + 62, y - 78, E.textW(str) + 5, 10, "rgba(5,7,13,.88)"); E.text(str, x + 65, y - 76, left ? "#FFFFFF" : PALE); }
+    for (let i = 0; i < left; i++) { const py = y - [66, 34, 21][i]; R(x - 34, py, 68, 12, E.INK); R(x - 33, py + 1, 66, 10, "#8FA6C4"); R(x - 33, py + 1, 66, 2, "#EAF6FF"); R(x - 33, py + 9, 66, 2, "#4A5C7C"); for (const k of [-30, -10, 7, 27]) { R(x + k, py + 4, 4, 4, E.INK); R(x + k, py + 4, 3, 3, "#FFD166"); } }
+  };
 
-  const P = (type, x, y, side) => ({ type, x, y, side, delay: 0.2 });
+  const reset = (W) => { S = fresh(S.lost0); W.flags.staff = false; W.hosts.forEach((h) => (S.hp[h.i] = h.hp)); };
+  function enter(W) {
+    const said = S.said; S = fresh(S.lost); S.said = said; W.hosts.forEach((h) => (S.hp[h.i] = h.hp)); const c = FLOORS[W.sIdx]; if (!c) return;
+    S.safe = c.safe; if (W.sIdx === 0) for (const x of [74, 92, 222]) S.coins.push({ x: W.camX + x, y: 150, z: 0, vx: 0, vy: 0, vz: 0, hold: 0, seed: x });
+  }
   STAGE("v2-vault", {
-    level: "v2-vault",
-    title: "8 THE TRADING FLOOR",
-    subtitle: "THE DREAM JOB WAS A TRAP",
+    level: "v2-vault", title: "8 THE TRADING FLOOR", subtitle: "THE DREAM JOB WAS A TRAP",
     types: {
-      v2job: { art: "v2vaultjob", label: "CODING TEST", cve: "CODE TEST", col: E.LIME, hp: 7, brain: "charger", speed: 34, hw: 13, tall: 36, dmg: 17, windup: 0.5, cool: 1.2, dashSpeed: 165 },
-      v2crab: { art: "v2vaultcrab", label: "DRAINER", cve: "DRAINER", col: E.GOLD, hp: 7, think: crab, speed: 34, hw: 16, tall: 28, reach: 36, dmg: 14, windup: 0.5, cool: 1.4 },
-      v2recruit: { art: "v2vaultrecruit", label: "MR. GREAT FIT", cve: "FAKE RECRUITER", col: "#D9A0FF", hp: 52, boss: true, hw: 18, depth: 13, tall: 80, think: recruit, spawn: recruitSpawn },
-      v2vault: { art: "v2vaultgeist", label: "VAULTGEIST", cve: "THE BIG DRAIN", col: "#D9A0FF", hp: 110, boss: true, hw: 40, depth: 18, tall: 80, think: vault, onHit: vaultHit, spawn: vaultSpawn },
+      v2ledger: { art: "v2vaultnone", label: "", cve: "", hp: 9999, think: ledger, spawn: (e) => { e.hidden = true; }, speed: 0, hw: 1, tall: 1, noThrow: true, noBar: true, noSpecial: true, flying: true, fixture: true },
+      v2job: { art: "v2vaultjob", label: "CODING TEST", cve: "CODE TEST", col: E.LIME, hp: 6, brain: "charger", speed: 34, hw: 13, tall: 36, dmg: 8, windup: 0.6, cool: 1.8, dashSpeed: 160 },
+      v2crab: { art: "v2vaultcrab", label: "DRAINER", cve: "DRAINER", col: E.GOLD, hp: 5, think: crab, onHit: crabHit, death: dropLoot, over: crabOver, speed: 34, hw: 14, tall: 28, reach: 34, dmg: 7, windup: 0.55, cool: 1.9 },
+      v2recruit: { art: "v2vaultrecruit", label: "MR. GREAT FIT", cve: "FAKE RECRUITER", col: "#D9A0FF", hp: HP, noSoak: true, checkpoints: [HP / 2], boss: true, hw: 18, depth: 13, tall: 80, think: recruit, onHit: recruitHit, over: recruitOver },
+      v2staff: { art: "v2vaultstaff", label: "EMPLOYEE", cve: "", col: "#6AC0FF", hp: 99, leave: true, noThrow: true, noSpecial: true, noBar: true, fixture: true, speed: 60, hw: 12, depth: 11, tall: 74, think: staffThink, onHit: staffHit, over: staffOver },
+      v2vault: { art: "v2vaultgeist", label: "VAULTGEIST", cve: "THE BIG DRAIN", col: "#D9A0FF", hp: BAGS, noSoak: true, checkpoints: [8, 4], boss: true, hw: 40, depth: 18, tall: 80, think: vault, onHit: vaultHit, spawn: vaultSpawn, over: vaultOver },
       v2fist: { art: "v2vaultfist", label: "FIST", cve: "", col: E.CY, hp: 999, boss: true, noThrow: true, hw: 18, depth: 13, tall: 32, think: fist, onHit: fistHit },
       v2lever: { art: "v2vaultnone", noSpecial: true, label: "LEVER", cve: "", col: E.GOLD, hp: 1, boss: true, flying: true, hw: 10, depth: 16, tall: 32, think: () => {}, onHit: leverHit, over: leverOver },
-      v2cage: { art: "v2vaultnone", label: "FREEZE", cve: "", col: "#C6FF3D", hp: 4, boss: true, hw: 15, depth: 13, tall: 66, think: cage, onHit: cageHit, over: cageOver },
+      v2cage: { art: "v2vaultnone", label: "FREEZE", cve: "", col: "#C6FF3D", hp: 4, boss: true, noSoak: true, hw: 15, depth: 13, tall: 66, think: cage, onHit: cageHit, over: cageOver },
     },
     sections: [
-      { at: 100, text: "COINS FALL: WATCH THE SHADOWS, GRAB THEM BACK", waves: [[P("v2crab", null, null, "R"), P("v2crab", null, null, "L")], [P("v2job", null, 142, "R"), P("v2crab", null, null, "L"), P("v2job", null, 160, "L")]] },
-      { at: 440, text: "THAT CODING TEST IS NOT A TEST", waves: [[P("v2job", null, 140, "R"), P("v2job", null, 164, "L"), "v2crab"], ["v2job", "v2crab", "v2job", "v2crab"], [P("v2job", null, 138, "L"), P("v2job", null, 152, "R"), P("v2job", null, 166, "L"), "v2crab"]] },
-      { at: 780, boss: "v2recruit", text: "HE SEEMS REALLY NICE" },
-      { at: 1120, boss: "v2vault", text: "HIT A STUCK FIST TO OPEN IT" },
+      { at: 100, enter, text: "PICK UP THE COINS AND BANK THEM IN THE SAFE", waves: [["v2ledger"]] },       // 1: safe in the middle, one thief once two coins are in
+      { at: 440, enter, text: "THE SAFE IS FAR. FIVE COINS AT ONCE PAY EXTRA", waves: [["v2ledger"]] },     // 2: a long walk, thieves in threes
+      { at: 780, enter, boss: "v2recruit", text: "HE SEEMS REALLY NICE" },
+      { at: 1120, enter, text: "THE SAFE MOVES. THE WALLS TOO", waves: [["v2ledger"]] },                     // 3: sliding safe, closing walls
+      { at: 1460, enter, boss: "v2vault", text: "CARRY THE MONEY OUT" },
     ],
-    hazards: [coin(0), coin(0.7), coin(1.4), coin(2.1)],
     props: [
-      { kind: "monitor", x: 170, y: 136, drop: "coffee" }, { kind: "vending", x: 320, y: 133 }, { kind: "crate", x: 380, y: 166, drop: "keyboard" },
-      { kind: "parcel", x: 540, y: 134, drop: "patch" }, { kind: "parcel", x: 660, y: 135, drop: "coffee" }, { kind: "extinguisher", x: 730, y: 166 },
-      { kind: "monitor", x: 800, y: 135, drop: "crowbar" }, { kind: "cooler", x: 910, y: 134 }, { kind: "crate", x: 1060, y: 165, drop: "coffee" },
-      { kind: "crate", x: 1100, y: 134, drop: "firewall" }, { kind: "crate", x: 1180, y: 167, drop: "coffee" },
+      { kind: "monitor", x: 310, y: 136, drop: "coffee" }, { kind: "crate", x: 412, y: 166, drop: "coffee" },
+      { kind: "parcel", x: 610, y: 134, drop: "coffee" }, { kind: "crate", x: 742, y: 166, drop: "patch" }, { kind: "cooler", x: 770, y: 134 },
+      { kind: "crate", x: 1096, y: 166, drop: "coffee" }, { kind: "extinguisher", x: 1112, y: 136 }, { kind: "monitor", x: 1300, y: 136, drop: "coffee" },
+      { kind: "crate", x: 1440, y: 166, drop: "health" }, { kind: "crate", x: 1462, y: 134, drop: "firewall" },
     ],
-    pickups: [{ type: "backup", x: 1280, y: 166 }],
-    start() { coins = []; got = 0; },
-    retry(W) { coins = []; if (W.sIdx === 3) { W.pickups = W.pickups.filter((p) => !(p.x >= 1120)); W.pickups.push({ type: "backup", x: 1280, y: 166, z: 0, taken: false }); } },
+    pickups: [{ type: "coffee", x: 1110, y: 150 }, { type: "health", x: 1428, y: 150 }, { type: "coffee", x: 1446, y: 158 }],
+    onAttack, hitHost, guide, knocks: (W) => (W.sIdx === 2 ? 2 : 3),
+    start() { S = fresh(); }, retry: reset,
     update(W, dt) {
-      coinStep(W, dt);
-      const boss = W.foes.find((e) => e.type === "v2vault");
+      floorStep(W, dt);
+      const v = foe(W, "v2vault");
+      if (cfg(W)) coinStep(W, dt); else { S.coins = []; S.drops = []; S.carry = [0, 0]; }
+      hostStep(W, dt);
+      if (v) bagStep(W, dt, v); else { S.bags = []; if (!cfg(W)) S.wall = 0; }
       for (const c of W.foes) if (c.type === "v2cage" && !c.dead) { const h = W.hosts[c.mem.who]; h.x = c.x; h.y = c.y - 1; h.z = 0; h.vz = 0; h.moving = false; }
-      if (!boss || boss.dead) return;
-      // last phase: the vault holds on to whoever falls, so the partner has to come and pull them out
-      if (boss.mem.phase === 3) for (const h of W.hosts) if (h.down) h.down = Math.max(h.down, 7);
-      if (boss.mem.wall > 0) { const lo = W.camX + 12 + boss.mem.wall, hi = W.camX + 308 - boss.mem.wall; for (const h of W.hosts) h.x = clamp(h.x, lo, hi); if (boss.mem.lock) for (const l of boss.mem.lock.levers) l.x = l.mem.side < 0 ? lo + 8 : hi - 8; }
+      if (S.wall > 0) { for (const h of W.hosts) h.x = clamp(h.x, lo(W), hi(W)); if (v && v.mem.lock) for (const l of v.mem.lock.levers) l.x = l.mem.side < 0 ? lo(W) + 8 : hi(W) - 8; for (const c of W.foes) if (c.type === "v2cage") c.x = clamp(c.x, lo(W), hi(W)); }
+      if (cfg(W) && S.wall > 0) for (const c of W.foes) if (!c.dead && c.entered && (c.type === "v2job" || c.type === "v2crab")) c.x = clamp(c.x, lo(W) + 4, hi(W) - 4);
+      S.lit = Math.max(0, S.lit - dt); S.lostLit = Math.max(0, S.lostLit - dt);
+      S.flies = S.flies.filter((f) => (f.t += dt / 0.35) < 1); S.sucks = S.sucks.filter((f) => (f.t += dt / 0.6) < 1);
+    },
+    bossBar(W, g, boss) {
+      if (boss.type !== "v2vault") return false;
+      const n = BAGS - Math.ceil(boss.hp); R(78, 36, 164, 13, "rgba(5,7,13,.85)"); E.text("RECOVERED", 81, 40, S.lit > 0.2 ? E.WHITE : E.GOLD);
+      for (let i = 0; i < BAGS; i++) { const x = 120 + i * 7 + Math.floor(i / 4) * 2, on = i < n; R(x, 40, 6, 7, on ? "#FFD166" : "#2A3450"); R(x + 2, 38, 2, 2, on ? "#E8C25A" : "#2A3450"); if (on) R(x + 1, 41, 2, 2, "#FFF6B0"); }
+      E.text("OF $6.3B", 209, 40, E.WHITE); return true;
     },
     draw(W, g, cam, t) {
-      const boss = W.foes.find((e) => e.type === "v2vault");
-      if (boss && !boss.dead) for (const f of boss.mem.fists) {            // piston arms, and the slam shadow
-        const x0 = boss.x - cam + f.mem.side * 54, y0 = boss.y - 40, x1 = f.x - cam, y1 = Math.max(54, f.y - f.z - 24);
-        for (let k = 0; k <= 12; k++) { const u = k / 12, x = x0 + (x1 - x0) * u, y = Math.max(54, y0 + (y1 - y0) * u - Math.sin(u * 3.14) * 6); R(x - 4, y - 4, 9, 9, "#05060E"); R(x - 3, y - 3, 7, 7, k % 2 ? "#8A6A2E" : "#B8912E"); }
-        if (f.mem.state === "aim" || f.mem.state === "wind") E.oval(Math.round(x1), Math.round(f.y), 26, 7, f.mem.state === "wind" && Math.floor(t * 12) % 2 ? "rgba(255,61,90,.6)" : "rgba(255,61,90,.25)");
-        if (f.mem.state === "stuck") E.ctext("HIT " + "*".repeat(0) + f.mem.hp, x1, f.y - 46, E.GOLD);
+      const v = foe(W, "v2vault"), c = cfg(W);
+      for (const k in FLOORS) {                                               // safes, on the back wall
+        const f = FLOORS[k], now = c === f, x = Math.round(f.at + (now ? S.safe : f.safe) - cam); if (f.walls) R(f.at + 40 - cam, W.floor[0] - 2, 240, 2, "#8A6A2E"); if (x < -40 || x > 360) continue;
+        if (now && !S.over) mat(x, 20, W, W.hosts.some((h) => S.carry[h.i]));
+        safeArt(x, W.floor[0] + 1, now ? Math.min(9, 1 + S.banked) : W.sIdx > +k ? 0 : 1, now && S.lit > 0.15);
+        if (now && !S.over && W.hosts.some((h) => S.carry[h.i] > 1)) arrow(x, W.floor[0] - 48, W);
       }
-      for (const c of coins) { const x = Math.round(c.x - cam), w = 2 + Math.abs(Math.sin(t * 4 + c.x)) * 4 | 0; if (c.t < 2.5 && Math.floor(t * 10) % 2) continue; E.oval(x, Math.round(c.y), 5, 1, "rgba(3,4,10,.5)"); E.oval(x, Math.round(c.y - 6), w, 5, "#8A6A2E"); E.oval(x, Math.round(c.y - 6), Math.max(1, w - 1), 4, "#FFD166"); R(x, c.y - 9, 1, 6, "#8A6A2E"); }
+      const rec = foe(W, "v2recruit");
+      if (rec && rec.mem.mode === "offer") {                                  // the lane he will fall down: leave it when it turns red
+        const lock = rec.mem.t <= lockOf(rec.mem), st = staff(W), on = Math.floor(t * 14) % 2;
+        const strip = (e, col, a) => { const x = e.x - cam, y = Math.round(e.y); g.globalAlpha = a; R(e.face > 0 ? x : x - GRIP, y - 9, GRIP, 19, col); g.globalAlpha = lock ? 1 : 0.6; for (let k = 0; k < GRIP; k += 8) { R(x + e.face * k - 2, y - 9, 5, 1, "#FFF6B0"); R(x + e.face * k - 2, y + 9, 5, 1, "#FFF6B0"); } g.globalAlpha = 1; };
+        strip(rec, lock ? RED : E.GOLD, lock ? (on ? 0.7 : 0.4) : 0.22); if (st) strip(st, "#2E8CFF", lock ? (on ? 0.75 : 0.5) : 0.3);
+      }
+      for (const d of S.drops) { const u = clamp(1 - d.t / 1.2, 0, 1); E.oval(Math.round(d.x - cam), Math.round(d.y), Math.round(3 + u * 7), 2, Math.floor(t * 10) % 2 ? "rgba(255,209,102,.6)" : "rgba(3,4,10,.5)"); }
+      if (v) {
+        const x = Math.round(S.boxX), held = W.hosts.some((h) => bagOf(h)); mat(x, 18, W, held); boxArt(x, W.floor[0] + 1, S.lit > 0.2); if (held) arrow(x, W.floor[0] - 38, W);
+        for (const f of v.mem.fists) {                                        // piston arms, and the slam shadow
+          const x0 = v.x - cam + f.mem.side * 54, y0 = v.y - 40, x1 = f.x - cam, y1 = Math.max(54, f.y - f.z - 24);
+          for (let k = 0; k <= 12; k++) { const u = k / 12, x = x0 + (x1 - x0) * u, y = Math.max(54, y0 + (y1 - y0) * u - Math.sin(u * 3.14) * 6); R(x - 4, y - 4, 9, 9, "#05060E"); R(x - 3, y - 3, 7, 7, k % 2 ? "#8A6A2E" : "#B8912E"); }
+          if (f.mem.state === "aim" || f.mem.state === "wind") E.oval(Math.round(x1), Math.round(f.y), 28, 8, f.mem.state === "wind" && Math.floor(t * 12) % 2 ? "rgba(255,61,90,.6)" : "rgba(255,61,90,.25)");
+          if (f.mem.state === "stuck") E.ctext("HIT", x1, f.y - 46, E.GOLD);
+        }
+      }
+      for (const o of S.coins) { const x = Math.round(o.x - cam), w = 2 + Math.abs(Math.sin(t * 4 + o.seed)) * 4 | 0, y = Math.round(o.y - 6 - o.z); E.oval(x, Math.round(o.y), 5, 1, "rgba(3,4,10,.5)"); E.oval(x, y, w, 5, "#8A6A2E"); E.oval(x, y, Math.max(1, w - 1), 4, "#FFD166"); R(x, y - 3, 1, 6, "#8A6A2E"); }
+      for (const b of S.bags) if (!b.by) {                                     // a loose bag, with the time left before the vault takes it back
+        const x = Math.round(b.x - cam), y = Math.round(b.y - b.z); E.oval(x, Math.round(b.y), 12, 2, "rgba(3,4,10,.6)"); if (b.t > 2.5 || Math.floor(t * 10) % 2) bagArt(x, y);
+        R(x - 12, y - 32, 24, 4, E.INK); R(x - 11, y - 31, 22 * clamp(b.t / 8, 0, 1), 2, b.t < 3 ? RED : E.GOLD);
+      }
     },
     drawTop(W, g, cam, t) {
-      for (const h of W.hazards) {                      // the falling ones
-        if (!h.coin || h.x < 0 || h.state === "off") continue;
-        const x = Math.round(h.x - cam), y = Math.round(h.y), u = h.state === "on" ? 1 : clamp(1 - (h.period - 0.2 - (h.clock % h.period)) / 1, 0, 1), cy = Math.round(y - 8 - (1 - u * u) * 120);
-        if (h.state === "warn") { E.oval(x, y, Math.round(5 + u * 8), 3, Math.floor(t * 12) % 2 ? "rgba(255,61,90,.55)" : "rgba(3,4,10,.5)"); }
-        const w = h.state === "on" ? 13 : 3 + Math.abs(Math.sin(t * 9)) * 8 | 0;
-        E.oval(x, cy, w + 1, 11, "#05060E"); E.oval(x, cy, w, 10, "#B8912E"); E.oval(x, cy, Math.max(1, w - 2), 8, "#FFD166"); if (w > 6) E.ctext("$", x, cy - 4, "#8A6A2E", 2);
+      for (const d of S.drops) { const u = clamp(1 - d.t / 1.2, 0, 1), x = Math.round(d.x - cam), y = Math.round(d.y - 8 - (1 - u * u) * 130), w = 2 + Math.abs(Math.sin(t * 9)) * 5 | 0; E.oval(x, y, w + 1, 7, E.INK); E.oval(x, y, w, 6, "#FFD166"); }
+      for (const h of W.hosts) {
+        const x = Math.round(h.x - cam), y = Math.round(h.y - h.z);
+        for (let i = 0; i < S.carry[h.i]; i++) coinArt(x + h.face * 9 + (i % 2), y - 32 - i * 4 + (h.moving ? Math.floor(t * 8 + i) % 2 : 0), 7, 2);
+        const b = bagOf(h); if (b) bagArt(x - h.face * 3, y - 50 + (h.moving ? Math.floor(t * 8) % 2 : 0));
+        if (S.hired[h.i]) { E.ctext("HIRED", x, y - 84, "#C6FF3D"); R(x - 5, y - 46, 11, 8, E.INK); R(x - 4, y - 45, 9, 6, "#C6FF3D"); if (Math.floor(t * 4) % 2) E.ctext("HIT ME!", x, y - 94, E.GOLD); }
+        if (S.sick[h.i] > 0) { for (let i = 0; i < 3; i++) { const k = Math.floor(t * 2.2 + i * 1.7), px = x - 24 + (k * 17 + i * 23) % 40, py = y - 72 + (k * 29 + i * 13) % 56; R(px, py, 17, 11, E.INK); R(px + 1, py + 1, 15, 9, "#C9D4FF"); R(px + 1, py + 1, 15, 3, i % 2 ? "#B45CFF" : RED); R(px + 7, py + 5, 2, 3, RED); } R(x - 13, y - 82, 26, 4, E.INK); R(x - 12, y - 81, 24 * S.sick[h.i] / 8, 2, "#B45CFF"); }
       }
-      const boss = W.foes.find((e) => e.type === "v2vault");
-      if (boss && boss.mem.wall > 0) {                  // closing walls, kept under the HUD
-        const w = Math.round(boss.mem.wall);
-        for (const [x, edge] of [[0, w], [320 - w, 320 - w]]) { R(x, 52, w, 128, "#3A3038"); for (let y = 58; y < 180; y += 14) { R(x, y, w, 2, "#524450"); R(x + (x ? 4 : w - 7), y + 6, 3, 3, "#E8C25A"); } R(edge - 2, 52, 4, 128, "#FFD166"); for (let y = 52; y < 180; y += 8) R(edge - 2, y, 4, 4, "#05060E"); }
-        if (boss.mem.lock) E.ctext(String(Math.ceil(boss.mem.lock.t)), 160, 56, boss.mem.lock.t < 8 && Math.floor(t * 8) % 2 ? "#FF3D5A" : E.GOLD, 2);
+      for (const c of W.foes) if (c.mem.bag && !c.dead) bagArt(c.x - cam, c.y - 26);
+      for (const f of S.flies) { const x = f.x + (f.x1 - f.x) * f.t - cam, y = f.y + (f.y1 - f.y) * f.t - Math.sin(f.t * 3.14) * 14; if (f.bag) bagArt(x, y + 10); else coinArt(x, y, 4, 3); }
+      for (const f of S.sucks) { const x = f.x + (W.camX + 160 - f.x) * f.t - cam, y = f.y + (W.floor[0] - 40 - f.y) * f.t; for (let k = 0; k < 6; k++) R(x + (160 - x) * k / 6, y + (W.floor[0] - 40 - y) * k / 6, 3, 3, "#B45CFF"); bagArt(x, y + 10); }
+      const v = foe(W, "v2vault"), c = cfg(W);
+      if (S.wall > 0 && (c || v)) {                                           // closing walls, kept under the HUD
+        const w = Math.round(S.wall); for (const [x, edge] of [[0, w], [320 - w, 320 - w]]) { R(x, 52, w, 128, "#3A3038"); for (let y = 58; y < 180; y += 14) { R(x, y, w, 2, "#524450"); R(x + (x ? 4 : w - 7), y + 6, 3, 3, "#E8C25A"); } const hot = S.wall > 70 && Math.floor(t * 8) % 2; R(edge - 2, 52, 4, 128, hot ? RED : "#FFD166"); for (let y = 52; y < 180; y += 8) R(edge - 2, y, 4, 4, "#05060E"); }
+        if (v && v.mem.lock) { for (const l of v.mem.lock.levers) leverOver(l, g, Math.round(l.x - cam), Math.round(l.y - l.z), W); }
+      }
+      if (c) {                                                                // what is safely in, and what got away
+        R(104, 22, 112, 12, "rgba(5,7,13,.88)"); const n = Math.min(S.banked, c.target); E.text("SAFE " + n + "/" + c.target, 107, 24, S.lit > 0.15 ? E.WHITE : E.GOLD);
+        R(107, 31, 60, 2, "#1C2940"); R(107, 31, 60 * n / c.target, 2, E.LIME); if (S.lost) E.text("STOLEN " + S.lost, 213 - E.textW("STOLEN " + S.lost), 25, S.lostLit > 0 && Math.floor(t * 10) % 2 ? "#FFFFFF" : PALE);
       }
     },
+    probe: () => S,                                                           // read by tests only
   });
 })();
 
@@ -13035,8 +15918,8 @@ window.EKit || (window.EKit = (function () {
       g.fillStyle = `rgba(255,122,42,${0.08 + surge * 0.22})`; g.fillRect(Math.round(x), 62, 42, 64);
     }
     // wall signs
-    const sign = (wx, a, b, col) => { const x = wx - cam; if (x < -120 || x > 330) return; R(x, 58, 92, b ? 22 : 13, INK); R(x + 1, 59, 90, b ? 20 : 11, "#20101A"); E.ctext(a, x + 46, 62, col); if (b) E.ctext(b, x + 46, 71, "#FFD166"); };
-    sign(120, "COLD AISLE", "", "#5FD8E8"); sign(440, "HOT AISLE", "", "#FF7A3A"); sign(770, "TURBINE WALK", "", "#FFD166"); sign(1080, "SURGE HALL", "", "#FF4A55");
+    const sign = (wx, a, col) => { const x = wx - cam; if (x < -120 || x > 330) return; R(x + 8, 34, 1, 5, "#5A4A58"); R(x + 82, 34, 1, 5, "#5A4A58"); R(x, 38, 92, 13, INK); R(x + 1, 39, 90, 11, "#20101A"); E.ctext(a, x + 46, 42, col); };
+    sign(120, "COLD AISLE", "#5FD8E8"); sign(440, "HOT AISLE", "#FF7A3A"); sign(770, "TURBINE WALK", "#FFD166"); sign(1180, "SURGE HALL", "#FF4A55");
     // database hall: storage cabinets full of drives
     const kx = KIT - cam;
     if (kx < 320) {
@@ -13050,7 +15933,6 @@ window.EKit || (window.EKit = (function () {
         }
       }
       R(kx - 6, 52, 8, 76, INK); R(kx - 5, 52, 5, 76, "#8A8098");
-      E.ctext("CUSTOMER DATABASE", kx + 200, 60, "#A6F6FF");
     }
     // floor
     R(0, 124, 320, 56, "#241820"); R(0, 124, 320, 2, "#A0603A");
@@ -13110,13 +15992,14 @@ window.EKit || (window.EKit = (function () {
       const hx = Math.round(x + dir * (rx + 1)); E.oval(hx, y - 9 - lift, 5, 4, INK); E.oval(hx, y - 9 - lift, 4, 3, "#8A50C8"); R(hx + dir - 1, y - 11 - lift, 3, 3, "#FF4A55"); R(hx + dir * 5 - 1, y - 8 - lift, 2, 7, "#FFD166");
     } };
   const none = (name) => (ENEMIES[name] = { cve: "", name, anims: { idle: 1, die: 1 }, draw() {} });
-  none("furvalve"); none("furcable"); none("furstamp"); none("furfuse");
+  none("furvalve"); none("furcable"); none("furdeny");
 })();
 
 ;
 /* enemies/v2-furnace-chef.js */
 /* OL' YES-BOT: the coding agent that says yes to everything, as the data hall's own service robot. Its head is a chat window,
    its hammer is a DEL key, and it carries drives it has pulled. Original art on EKit. About 98 px tall.
+   The hammer tells the truth: held high it means this rack, low at its side (with a wink) it is a feint.
    Poses come from window.FUR.chef, set by the stage just before drawing. */
 (function () {
   const SHELL = ["#3A3448", "#6E6A80", "#A4A2B6", "#D4D2DA", "#F2F0EC", "#FFFFFF"], ORA = ["#4A1A08", "#8A3A10", "#D06A1C", "#FFA03C", "#FFD08A"],
@@ -13135,16 +16018,18 @@ window.EKit || (window.EKit = (function () {
     let by = -30, lean = 0, hx = 2, hy = -72, hand = [47, -46 + sway], face = "happy", droop = 0;
     if (a === "idle" || a === "walk") by += sway > 1 ? 1 : 0;
     if (a === "raise") { hand = [34, -92 - sway]; lean = -4; face = "grin"; }
-    if (a === "stuck") { lean = 9; hx = 8; by = -27; hand = null; face = "oops"; }
-    if (a === "bow") { lean = 16; hx = 34; hy = -50 + sway; by = -26; hand = [38, -10]; face = "sorry"; }
+    if (a === "march") { hand = [47, -86 - sway]; lean = 3; face = "grin"; by += sway > 1 ? 1 : 0; }          // the real thing: hammer up
+    if (a === "sneak") { hand = [34, -13]; lean = 6; hx = 5; face = "wink"; by += sway > 1 ? 1 : 0; }          // a feint: hammer low, one eye shut
+    if (a === "reach") { const u = f / 7; hand = [47, Math.round(-86 + u * 48)]; lean = Math.round(-3 + u * 9); hx = 2 + Math.round(u * 4); face = "grin"; }   // comes down as the bar fills
+    if (a === "split") { hand = null; by -= 2; face = "grin"; }
     if (a === "stall") { by = -24; hx = 5 + sway; hy = -64; lean = 5; hand = [44, -12]; face = "dizzy"; droop = 1; }
     if (a === "hurt") { lean = -6; hx = -5; face = "dizzy"; out.flash = f === 0; }
     if (a === "die") { by = -30 + Math.min(14, die * 20); hy = -72 + die * 26; hx = 2 + die * 16; lean = die * 10; hand = [46, -12]; face = "off"; droop = 1; out.dissolve = die < 0.4 ? 0 : (die - 0.4) * 1.45; if (f === 0) out.flash = true; }
     const sh = by - 36;                                       // shoulder line
     // back arms, each holding a drive it has pulled out
     [[-20, -46, -92], [-24, -54, -64], [-20, -45, -38], [16, 40, -88]].forEach(([sx, ex, ey], i) => {
-      if (i === 3 && (a === "raise" || a === "bow")) return;
-      const w = Math.round(Math.sin(f * 1.57 + i * 2) * 2), x = ex + lean, y = ey + w + droop * (30 - i * 4) + (a === "bow" ? 8 : 0), Y = Math.min(-8, y);
+      if (a === "split" || (i === 3 && ["raise", "march", "reach"].includes(a))) return;
+      const w = Math.round(Math.sin(f * 1.57 + i * 2) * 2), x = ex + lean, y = ey + w + droop * (30 - i * 4), Y = Math.min(-8, y);
       S.tube([[sx + lean * 0.6, sh + 6, 3.4], [(sx + x) / 2 + (i === 3 ? 6 : -8), (sh + Y) / 2 - 2, 2.6], [x, Y, 2.4]], STEEL); S.ball(x, Y, 4, 4, ORA); drive(S, x + (i === 3 ? 4 : -4), Y - 7, (f + i) % 3);
     });
     // legs and feet
@@ -13159,46 +16044,43 @@ window.EKit || (window.EKit = (function () {
     // the borrowed admin key on its belt
     S.disc(-13, by + 5, 3, 3, "#FFD166"); S.disc(-13, by + 5, 1, 1, "#3A3448"); S.rect(-14, by + 8, 2, 8, "#FFD166"); S.rect(-12, by + 12, 2, 1, "#FFD166"); S.rect(-12, by + 14, 2, 1, "#FFD166");
     const hammer = () => { if (hand) { const sx = 25 + L, x = hand[0] + lean * 0.4, y = hand[1]; S.tube([[sx, sh + 3, 5], [(sx + x) / 2 + 7, (sh + y) / 2 + 8, 4], [x, y, 4]], SHELL); S.ball(x, y, 5, 5, ORA); delKey(S, x + 4, Math.min(-12, y - (a === "raise" ? 10 : 6))); } };
-    if (a === "bow") hammer();                                 // behind the head, so the target stays clear
     // head: a chat window, tail and all
     { const x = hx + L, y = hy;
       S.tube([[L, sh + 1, 5], [x - 1, y + 2, 4]], STEEL);
       S.tube([[x + 14, y - 27, 1.5], [x + 18, y - 35, 1.5]], STEEL); S.ball(x + 18, y - 36, 3, 3, ORA);
       S.poly([[x - 20, y - 4], [x - 6, y - 4], [x - 22, y + 9]], SHELL, { v: 0.5 });
       S.box(x - 25, y - 28, 50, 29, SHELL, { bevel: 4, v: 0.62 });
-      S.rect(x - 21, y - 25, 42, 22, "#0A1A2C"); S.halo(x, y - 14, 26, face === "sorry" || face === "dizzy" ? "#FFB43D" : "#35E6FF", 0.13);
-      const c = { happy: "#35E6FF", grin: "#35E6FF", oops: "#FFD166", sorry: "#FFD166", dizzy: "#FF7A3A", off: "#43486A" }[face];
+      S.rect(x - 21, y - 25, 42, 22, "#0A1A2C"); S.halo(x, y - 14, 26, face === "dizzy" ? "#FFB43D" : "#35E6FF", 0.13);
+      const c = { happy: "#35E6FF", grin: "#35E6FF", wink: "#FFD166", dizzy: "#FF7A3A", off: "#43486A" }[face];
       for (const e of [-11, 7]) {
         const ex = x + e, ey = y - 20;
-        if (face === "happy" || face === "grin") { S.rect(ex, ey + 2, 2, 4, c); S.rect(ex + 1, ey + 1, 4, 2, c); S.rect(ex + 4, ey + 2, 2, 4, c); }        // ^ ^
-        else if (face === "sorry") { S.rect(ex, ey + 1, 6, 6, c); S.rect(ex + 1, ey + 2, 2, 2, "#FFFFFF"); S.rect(ex + 3, ey + 9 + (f % 3), 2, 3, "#35E6FF"); }
+        if (face === "wink" && e < 0) S.rect(ex, ey + 4, 6, 2, c);
+        else if (face === "happy" || face === "grin" || face === "wink") { S.rect(ex, ey + 2, 2, 4, c); S.rect(ex + 1, ey + 1, 4, 2, c); S.rect(ex + 4, ey + 2, 2, 4, c); }        // ^ ^
         else if (face === "off") S.rect(ex, ey + 4, 6, 1, c);
-        else if (face === "oops") { S.rect(ex, ey, 6, 7, c); S.rect(ex + 2, ey + 2, 2, 3, "#0A1A2C"); }
         else { S.line(ex, ey + 1, ex + 5, ey + 6, c); S.line(ex, ey + 6, ex + 5, ey + 1, c); }
       }
       if (face === "happy" || face === "grin") { S.rect(x - 9, y - 11, 19, 5, "#FFFFFF"); S.rect(x - 7, y - 6, 15, 1, "#FFFFFF"); for (let k = 0; k < 5; k++) S.rect(x - 6 + k * 4, y - 11, 1, 5, "#0A1A2C"); }
-      else if (face === "sorry") { S.rect(x - 4, y - 9, 9, 1, c); S.rect(x - 6, y - 8, 2, 2, c); S.rect(x + 5, y - 8, 2, 2, c); }
       else if (face !== "off") S.rect(x - 4, y - 10, 9, 4, c);
-      if (a === "bow") { S.halo(x, y - 14, 32, "#FFD166", 0.2 + (f % 2) * 0.1); S.line(x - 14, y - 25, x - 6, y - 16, "#FFFFFF"); S.line(x - 6, y - 16, x - 10, y - 9, "#FFFFFF"); }                        // cracked screen: the target
     }
-    if (a !== "bow") hammer();
+    hammer();
     if (a === "die" && f > 2) for (let i = 0; i < 36; i++) S.glow((EKit.hash(i, 5) - 0.5) * f * 18, -14 - EKit.hash(5, i) * f * 10, i % 2 ? "#35E6FF" : "#FFD166");
     return out;
   }
-  EKit.define("furchef", { cve: "", name: "OL' YES-BOT", anims: { idle: 4, walk: 4, raise: 4, stuck: 4, bow: 4, stall: 4, attack: 4, hurt: 2, die: 12 }, rim: "#FFB43D", bits: ["#D4D2DA", "#FFA03C", "#35E6FF"], shadow: 36, tall: 98 }, (S, a, f) => pose(S, a === "attack" ? "raise" : a, f));
+  EKit.define("furchef", { cve: "", name: "OL' YES-BOT", anims: { idle: 4, walk: 4, raise: 4, march: 4, sneak: 4, reach: 8, split: 4, stall: 4, attack: 4, hurt: 2, die: 12 }, rim: "#FFB43D", bits: ["#D4D2DA", "#FFA03C", "#35E6FF"], shadow: 36, tall: 98 }, (S, a, f) => pose(S, a === "attack" ? "raise" : a, f));
   const def = ENEMIES.furchef, base = def.draw;
   def.anims = { idle: 4, walk: 6, attack: 3, hurt: 2, die: 12 };              // what the engine animates; the poses below come from the stage
   def.draw = (g, a, f, x, y, dir) => {
     const s = window.FUR.chef || {}, k = Math.floor(E.world.t * 5) % 4;
     if (a === "die") return base(g, "die", f, x, y, dir);
     if (a === "hurt" && !s.pose) return base(g, "hurt", f, x, y, dir);
-    base(g, s.pose || (s.open ? "stall" : a === "walk" ? "walk" : "idle"), k, x, y, dir);
+    base(g, s.pose || (s.open ? "stall" : a === "walk" ? "walk" : "idle"), s.pose === "reach" ? Math.min(7, Math.floor((s.u || 0) * 8)) : k, x, y, dir);
   };
 })();
 
 ;
 /* stages/v2-furnace.js */
-/* TOKEN FURNACE: shared heat meter, coolant valves, hazards on one 4 s beat, and OL' YES-BOT. */
+/* TOKEN FURNACE. The level: every swing heats the hall, standing back cools it, hogs on the power cables keep heating it.
+   The boss, OL' YES-BOT: it ignores you and goes for three backup racks. Hit DENY on the rack it is deleting. */
 (function () {
   const { clamp } = E, BEAT = 4, PER = 32;       // boss HP per phase
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
@@ -13206,80 +16088,149 @@ window.EKit || (window.EKit = (function () {
   const live = (W, type) => W.foes.filter((e) => e.type === type && !e.dead);
   const chefOf = (W) => W.foes.find((e) => e.type === "furchef");
   const inside = (W, x) => clamp(x, W.camX + 20, W.camX + 300);
+  const people = (W) => W.hosts.filter((h) => !h.cpu);
 
-  /* ---------- heat ---------- */
-  function heat(W, dt) {
-    const f = W.flags, s = W.sIdx;
-    if (f.heat == null) f.heat = 0;
-    f.heat += dt * (!W.locked ? -6 : [1.6, 4, 3.2, 5, 2.4][s] || 2);
-    for (const h of W.hosts) {
-      if (h.spin > 0 && !h.spun) f.heat += 15;
-      h.spun = h.spin > 0;
-      if (!h.down && W.hazards.some((z) => z.style === "fire" && z.state === "on" && Math.abs(z.x - h.x) < 40)) f.heat += 4 * dt;
+  /* ---------- heat: made by swings, not by the clock ---------- */
+  const HEAT = { punch: 5, kick: 8, jumpkick: 7.5 };
+  const COOL = 9, REST = 0.6, FEED = 7, SAFE = 40, BURN = 15;      // cooling per second (boss), pause before it starts, heat per second from a feeding hog
+  const NEAR = 2, FAR = 19;                                          // cooling per second beside an enemy, and out of its reach
+  const COLD = 36, WARM = 64, PAY = { cold: 2, warm: 0.8, hot: 0.3 };   // what a swing is worth, by the heat it started from
+  const zone = (v) => (v <= COLD ? "cold" : v < WARM ? "warm" : "hot");
+  const SURGE = { every: 9, warn: 5.4, on: 6.7, times: 2.5 };
+  const surge = (W) => { if (!W.locked || W.sIdx !== 3) return ""; const q = (W.flags.surge || 0) % SURGE.every; return q > SURGE.on ? "on" : q > SURGE.warn ? "warn" : ""; };
+  const share = (W, h) => (people(W).length === 2 ? 0.7 : h.cpu ? 0.5 : 1);      // a computer's swings count half; two people share the room
+  const inWind = (W, h) => W.hazards.some((z) => z.type === "wind" && z.state === "on" && Math.abs(h.x - z.x) < z.w / 2);
+  /* something a host may still hit with overheated hands: the way out of the trouble */
+  const relief = (W, h) => W.foes.some((e) => !e.dead && !e.hidden && (e.type === "furvalve" || (e.type === "furdeny" && e.mem.state === "live")) && Math.abs(e.x - h.x) < 48 && Math.abs(e.y - h.y) < 17);
+
+  function swing(h, kind, W) {
+    const f = W.flags; if (!h.cpu) f.swungAt = W.t;
+    if (f.hot && !E.diff.soft && !relief(W, h)) {
+      if (!h.cpu) { E.sfx("miss"); W.say("TOO HOT", h.x, h.y - 96, "#FF7A3A", 0.5); }
+      return false;
     }
-    f.heat = clamp(f.heat, 0, 100);
-    f.hot = f.heat >= 100 || (f.hot && f.heat > 75);
-    for (const h of W.hosts) {
-      if (f.hot && !h.down && !h.fall) {
-        if (h.lastX != null && h.moving && h.z <= 0) h.x -= clamp(h.x - h.lastX, -3, 3) * 0.35;      // overheated: drag
-        h.hp = Math.max(Math.min(h.hp, 8), h.hp - 2.5 * dt);
-      }
-      h.lastX = h.x;
+    h.temper = zone(f.heat || 0);
+    f.heat = Math.min(100, (f.heat || 0) + (HEAT[kind] || 4) * share(W, h) * (surge(W) === "on" ? SURGE.times : 1));
+    f.kick = 0.15;
+    if (!h.cpu || !people(W).length) f.rest = h.cpu ? 0 : REST;
+    // punching the robot does nothing: say so
+    const e = chefOf(W);
+    if (e && !e.dead && e.hidden && !h.cpu && Math.abs(e.x - h.x) < 56 && Math.abs(e.y - h.y) < 16 && !e.mem.racks.some((r) => Math.abs(r.x - h.x) < 46 && Math.abs(r.y - h.y) < 17)) {
+      E.sfx("block"); e.mem.vain = (e.mem.vain || 0) + 1;
+      if (e.mem.vain % 4 === 0) W.say("IT IGNORES YOU. HIT THE DENY BUTTON", h.x, 90, E.GOLD, 2.2);
+    }
+  }
+  /* cold fists hit twice as hard; hot ones hardly mark it, never floor it and never stop what it is doing.
+     Returns the damage, or false when the weak blow has been dealt here */
+  function blow(e, h, move, n, W) {
+    if (move === "throw" || !h.temper) return n;
+    const help = E.hosts.helper(h), carry = help && !people(W).some((p) => p.down) && W.t - (W.flags.swungAt || 0) > 6 ? 0.3 : 1;      // he backs a human up; he does not fight for one who stands and watches
+    if (move === "special") return n * carry;
+    const k = help ? Math.min(1, PAY[h.temper]) : PAY[h.temper], x = e.x - h.face * e.def.hw * 0.6, y = h.y - h.z - 34;
+    if (h.temper === "warm" || (help && h.temper === "cold")) return n * k * carry;
+    h.pop = { x, y, t: 0.32, cold: h.temper === "cold" };
+    if (h.temper === "cold") { E.sfx("zap"); W.burst(x, y, 12, ["#FFFFFF", "#A6F6FF", "#35E6FF"]); return n * k; }
+    E.sfx("block"); W.burst(x, y, 5, ["#6A6470", "#8A8098"]); E.power.gain(h, 1);
+    E.foes.hurt(e, n * k, h.face, false, 0, true); return false;
+  }
+  /* 0 = beside an enemy or walking at one, 1 = out of reach of all of them */
+  function apart(W, dt) {
+    for (const h of W.hosts) { h.drift = (h.drift || 0) * 0.8 + 0.2 * clamp((h.x - (h.wasX == null ? h.x : h.wasX)) / dt, -99, 99); h.wasX = h.x; }
+    const who = (people(W).length ? people(W) : W.hosts).filter((h) => !h.down), foes = W.foes.filter((e) => !e.dead && !e.def.fixture && !e.fake);
+    if (!who.length || !foes.length) return 1;
+    const gap = (h, e) => Math.hypot(e.x - h.x, (e.y - h.y) * 1.5) - e.def.hw;
+    return who.reduce((a, h) => { const e = foes.reduce((p, q) => (gap(h, q) < gap(h, p) ? q : p)); return a + (h.drift * Math.sign(e.x - h.x) > 25 ? 0 : clamp((gap(h, e) - 36) / 24, 0, 1)); }, 0) / who.length;
+  }
+  function overheat(W) {
+    const f = W.flags; f.hot = true; f.trips = (f.trips || 0) + 1; E.sfx("explode"); W.impact(0.08, 4);
+    for (const h of W.standing()) {
+      W.burst(h.x, h.y - 40, 26, ["#FF7A3A", "#FFD166", "#FF4A55"]);
+      const n = Math.min(h.cpu ? BURN / 0.7 : BURN, (h.hp - 5) / (h.cpu ? 0.7 : 1));      // it hurts, it never finishes anybody
+      if (n > 0) { h.inv = 0; E.hosts.damage(h, n, 0, true); }
+    }
+    W.say("OVERHEATED! BACK OFF UNTIL IT COOLS", W.camX + 160, 90, "#FF7A3A", 2.4);
+  }
+  function heat(W, dt) {
+    const f = W.flags; if (f.heat == null) f.heat = 0;
+    if (!W.locked || f.swungAt > W.t) f.swungAt = W.t;
+    f.rest = Math.max(0, (f.rest || 0) - dt); f.kick = Math.max(0, (f.kick || 0) - dt);
+    for (const h of W.hosts) { if (h.spin > 0 && !h.spun) f.heat += 12; h.spun = h.spin > 0; }
+    const fed = W.foes.filter((e) => !e.dead && e.mem.feeding).length, was = f.heat;
+    const wind = W.standing().some((h) => (!h.cpu || !people(W).length) && inWind(W, h));
+    if (f.hot) f.heat -= 22 * dt;
+    else {
+      f.heat += fed * FEED * E.diff.pace * (surge(W) === "on" ? 1.4 : 1) * dt;
+      f.away = W.bossFight() ? 1 : apart(W, dt);
+      if (f.rest <= 0 || wind) f.heat -= ((W.bossFight() ? COOL : NEAR + (FAR - NEAR) * f.away) + (wind ? 18 : 0) + (W.locked ? 0 : 10)) * dt;
+    }
+    f.heat = clamp(f.heat, 0, 100); f.dir = f.heat < was - 1e-6 ? -1 : 1; f.windy = wind;
+    if (f.hot && f.heat <= SAFE) { f.hot = false; E.sfx("ready"); }
+    if (!f.hot && f.heat >= 100) overheat(W);
+    f.back = f.hot || f.heat > 78 || (f.back && f.heat > 45);        // computers playing alone step back on this
+    if (f.heat > WARM && !f.hot && !W.bossFight() && !(f.toldAt > W.t - 14) && people(W).length) {
+      f.toldAt = W.t;
+      const v = live(W, "furvalve").some((e) => !e.hidden);
+      W.say(v ? "HOT FISTS HIT WEAK: PUNCH THE BLUE VALVE" : "HOT FISTS HIT WEAK: STEP AWAY TO COOL", W.camX + 160, 90, "#FF7A3A", 2);
     }
   }
 
-  /* ---------- coolant valve: a fixture the hosts (and the CPU) can punch when it is hot ---------- */
+  /* ---------- coolant valve: empties the heat at once, then refills for a while ---------- */
+  const REFILL = 16;
   function valve(e, W, dt) {
     const m = e.mem; e.x = m.x; e.y = m.y;
     m.cd = Math.max(0, (m.cd || 0) - dt); m.steam = Math.max(0, (m.steam || 0) - dt);
-    e.hidden = m.cd > 0 || (W.flags.heat || 0) < 55;
-    if (m.steam > 0) for (const o of W.foes) if (o !== e && !o.def.boss && !o.def.fixture && !o.dead && Math.abs(o.x - e.x) < 52 && Math.abs(o.y - e.y) < 26) { o.stun = Math.max(o.stun, 0.3); o.wind = null; o.threat = null; o.mem.dash = 0; }
+    e.hidden = m.cd > 0 || (W.flags.heat || 0) < 30;
+    if (m.steam > 0) for (const o of W.foes) if (o !== e && !o.def.boss && !o.def.fixture && !o.dead && Math.abs(o.x - e.x) < 52 && Math.abs(o.y - e.y) < 26) { o.stun = Math.max(o.stun, 0.3); o.wind = null; o.threat = null; o.mem.dash = 0; o.mem.feeding = false; }
   }
   function valveHit(e, h, move, dmg, W) {
-    e.mem.cd = 9; e.mem.steam = 2.5; W.flags.heat = Math.max(0, W.flags.heat - 55); W.flags.hot = false; E.sfx("steam"); W.say("COOLANT!", e.x, e.y - 46, E.CY, 1.2);
+    e.mem.cd = REFILL; e.mem.steam = 2.5; W.flags.heat = 0; W.flags.hot = W.flags.back = false; E.sfx("steam"); W.say("COOLED DOWN", e.x, e.y - 46, E.CY, 1.2);
     return false;
   }
   function valveOver(e, g, x, y, W) {
-    const m = e.mem, ready = !(m.cd > 0);
-    R(x - 4, y - 28, 8, 28, "#07040A"); R(x - 3, y - 27, 6, 27, "#1E4A5A"); R(x - 3, y - 27, 2, 27, "#5FD8E8");
-    const c = !ready ? "#5A4A50" : e.hidden ? "#C0283A" : Math.floor(W.t * 8) % 2 ? "#FFD166" : "#FF4A55";
-    const a = ready ? 0 : W.t * 8;
-    for (let i = 0; i < 12; i++) R(x - 1 + Math.cos(a + i * 0.524) * 9, y - 31 + Math.sin(a + i * 0.524) * 9, 3, 3, c);
-    R(x - 9, y - 31, 19, 2, c); R(x - 1, y - 39, 2, 19, c);
-    if (!e.hidden) E.ctext("VALVE", x, y - 50, E.CY);
+    const m = e.mem, empty = m.cd > 0, h = W.flags.heat || 0, call = !e.hidden && (W.flags.hot || h > 55), blink = Math.floor(W.t * 8) % 2;
+    R(x - 6, y - 28, 12, 28, "#07040A"); R(x - 5, y - 27, 10, 27, "#123040");
+    const full = Math.round(25 * (empty ? 1 - m.cd / REFILL : 1)); R(x - 4, y - 1 - full, 8, full, empty ? "#2A6A80" : "#35C8E8"); R(x - 4, y - 1 - full, 2, full, empty ? "#3A8AA0" : "#A6F6FF");   // the tank shows how much coolant is back
+    const c = empty ? "#4A5A66" : call && blink ? "#EAF6FF" : "#35E6FF", a = m.steam > 0 ? W.t * 8 : 0;
+    for (let i = 0; i < 12; i++) R(x - 1 + Math.cos(a + i * 0.524) * 9, y - 34 + Math.sin(a + i * 0.524) * 9, 3, 3, c);
+    R(x - 9, y - 34, 19, 2, c); R(x - 1, y - 42, 2, 19, c);
+    if (call) { const b = y - 58 - (Math.floor(W.t * 5) % 3); E.ctext("COOL", x, b - 8, E.CY); for (let i = 0; i < 5; i++) R(x - 5 + i, b + i, 11 - i * 2, 1, blink ? "#EAF6FF" : E.CY); }
     if (m.steam > 0) for (let i = 0; i < 22; i++) { const u = (W.t * 1.5 + i * 0.173) % 1; E.g.globalAlpha = 0.6 * (1 - u); E.oval(Math.round(x + Math.sin(i * 5) * u * 50), Math.round(y - 30 + Math.cos(i * 3) * u * 20), 3 + (u * 5 | 0), 3 + (u * 4 | 0), "#D8F4FF"); E.g.globalAlpha = 1; }
   }
-  /* ---------- power cable: hogs feed on it; cut it ---------- */
+  /* ---------- power cable: a hog plugged into it heats the hall; cut it and nobody feeds there ---------- */
   function cable(e) { e.x = e.mem.x; e.y = e.mem.y; }
-  function cableHit(e, h, move, dmg, W) { E.sfx("zap"); W.say("ZZT", e.x, e.y - 30, E.GOLD, 0.5); E.power.gain(h, 2); E.foes.hurt(e, dmg, 0, false, 0); e.stun = 0; return false; }
+  function cableHit(e, h, move, dmg, W) { E.sfx("zap"); W.say("ZZT", e.x, e.y - 30, E.GOLD, 0.5); E.power.gain(h, 2); E.foes.hurt(e, dmg * (E.hosts.helper(h) || !h.temper ? 1 : PAY[h.temper]), 0, false, 0); e.stun = 0; return false; }
   function cableOver(e, g, x, y, W) {
     if (e.dead) { R(x - 8, y - 4, 5, 4, "#2A2430"); R(x + 4, y - 4, 5, 4, "#2A2430"); return; }
-    for (let k = 0; k < 24; k++) R(x + Math.sin(k * 0.45) * 4, y - 6 - k * 3, 4, 4, k % 5 === ((W.t * 9 | 0) % 5) ? "#FFD166" : "#2A2430");
+    const hot = W.foes.some((o) => !o.dead && o.mem.feeding && o.mem.food === e);
+    for (let k = 0; k < 24; k++) R(x + Math.sin(k * 0.45) * 4, y - 6 - k * 3, 4, 4, k % 5 === ((W.t * (hot ? 22 : 9) | 0) % 5) ? "#FFD166" : hot ? "#8A2A1C" : "#2A2430");
     R(x - 9, y - 10, 19, 11, "#07040A"); R(x - 8, y - 9, 17, 9, "#FFB43D"); R(x - 4, y - 7, 3, 4, "#07040A"); R(x + 3, y - 7, 3, 4, "#07040A");
   }
 
-  /* ---------- Watt Hog ---------- */
+  /* ---------- Watt Hog: plugs in and heats the hall until somebody hits it off the cable; loose, it charges ---------- */
   function hog(e, W, dt) {
-    const m = e.mem, t = E.foes.target(e); if (!t) return;
-    m.size = m.size || 1;
+    const m = e.mem, t = E.foes.target(e); m.feeding = false; if (!t) return;
+    m.size = m.size || 1; m.off = Math.max(0, (m.off || 0) - dt);
     if (m.dash > 0) {
       e.anim = "attack"; e.animFrame = 3 + (Math.floor(e.clock * 10) % 2);
       e.x += e.face * 165 * dt; m.dash -= dt; e.moving = true;
       for (const h of W.standing()) if (Math.abs(h.x - e.x) < e.def.hw * m.size && Math.abs(h.y - e.y) < 11 && h.z < 24) E.hosts.damage(h, m.size > 1 ? 22 : 18, e.face);
-      if (m.dash <= 0 || e.x < W.camX + 20 || e.x > W.camX + 300) { m.dash = 0; m.pant = 2.4; e.cool = 3.4; }
+      if (m.dash <= 0 || e.x < W.camX + 20 || e.x > W.camX + 300) { m.dash = 0; m.pant = 2.4; e.cool = 3.2; }
       return;
     }
     if (m.pant > 0) { m.pant -= dt; e.anim = "pant"; e.animFrame = Math.floor(e.clock * 9) % 3; return; }
     e.anim = null;
-    const food = m.size === 1 && live(W, "furcable")[0];
-    if (food && e.clock % 9 > 4) {
-      if (Math.abs(food.x - e.x) < 30 && Math.abs(food.y - e.y) < 9) {
-        e.face = food.x < e.x ? -1 : 1; e.anim = "eat"; e.animFrame = Math.floor(e.clock * 8) % 4;
-        m.eat = (m.eat || 0) + dt;
-        if (m.eat > 1.6) { m.size = 1.25; e.hp += 4; e.max += 4; E.sfx("split"); W.say("POWERED UP!", e.x, e.y - 60, E.GOLD, 1.2); }
+    const taken = (c) => W.foes.some((o) => o !== e && !o.dead && o.type === "furhog" && o.mem.food === c);
+    if (m.food && (m.food.dead || !W.foes.includes(m.food))) m.food = null;
+    if (!m.food && m.off <= 0 && m.size === 1) m.food = live(W, "furcable").filter((c) => !taken(c)).sort((a, b) => Math.abs(a.x - e.x) - Math.abs(b.x - e.x))[0] || null;
+    if (m.food && m.off <= 0 && m.size === 1) {
+      const food = m.food, side = food.x < W.camX + 160 ? 1 : -1;           // it stands on the room's side of the plug, fan towards the room
+      if (Math.abs(food.x + side * 27 - e.x) < 7 && Math.abs(food.y + 2 - e.y) < 6) {
+        e.face = -side; e.anim = "eat"; e.animFrame = Math.floor(e.clock * 8) % 4; m.feeding = true; m.eat = (m.eat || 0) + dt;
+        if (!W.flags.toldHog && people(W).length) { W.flags.toldHog = true; W.say("A HOG ON A CABLE HEATS THE HALL. HIT IT", e.x, 90, E.GOLD, 2.6); }
+        if (m.eat > 11) { m.size = 1.25; m.food = null; e.hp += 5; e.max += 5; E.sfx("split"); W.say("POWERED UP!", e.x, e.y - 60, E.GOLD, 1.2); }
         return;
       }
-      e.face = food.x < e.x ? -1 : 1; return E.foes.move(e, food.x + (e.x < food.x ? -24 : 24), food.y, e.def.speed, dt);
+      const tx = food.x + side * 27; e.face = tx < e.x ? -1 : 1; return E.foes.move(e, tx, food.y + 2, e.def.speed * 2, dt);
     }
     e.face = t.x < e.x ? -1 : 1;
     const on = e.x > W.camX + 16 && e.x < W.camX + 304;
@@ -13287,9 +16238,19 @@ window.EKit || (window.EKit = (function () {
     E.foes.move(e, on ? (Math.abs(t.x - e.x) > 90 ? t.x - e.face * 80 : e.x) : W.camX + 160, t.y, e.def.speed, dt);
   }
   function hogHit(e, h, move, dmg, W, behind) {
-    if (e.mem.pant > 0) return dmg * 2;
-    if (behind) return dmg * 2;
-    return move === "punch" ? 0.75 : dmg;
+    const m = e.mem;
+    if (!E.hosts.helper(h)) {                                                // the partner's jabs do not shift it: which hog comes off first is yours to choose
+      if (m.food && m.off <= 0) W.say("UNPLUGGED", e.x, e.y - 62, E.CY, 0.8);
+      m.off = 5; m.feeding = false; m.food = null; m.eat = 0;               // off the cable: now it hunts for a while
+    }
+    return blow(e, h, move, m.pant > 0 || behind ? dmg * 2 : move === "punch" ? 0.75 : dmg, W);                                    // thick skin in front: a waste of heat
+  }
+  function hogOver(e, g, x, y, W) {
+    FUR.scale = 1;
+    if (!e.mem.feeding || e.dead) return;
+    const b = Math.floor(W.t * 5) % 3;
+    for (let i = 0; i < 9; i++) { const u = (W.t * 1.3 + i * 0.31) % 1; E.g.globalAlpha = 0.9 * (1 - u); R(x - 14 + (i * 13) % 30 + Math.sin(u * 7 + i) * 3, y - 48 - u * 30, 3, 4, i % 2 ? "#FF7A3A" : "#FFD166"); E.g.globalAlpha = 1; }
+    E.ctext("+ HEAT", x, y - 74 - b, "#FF7A3A");
   }
 
   /* ---------- Scraper Tick ---------- */
@@ -13314,171 +16275,269 @@ window.EKit || (window.EKit = (function () {
     }
     e.face = t.x < e.x ? -1 : 1;
     if (e.cool <= 0 && Math.abs(t.y - e.y) < 8 && Math.abs(t.x - e.x) < 62 && e.x > W.camX + 16 && e.x < W.camX + 304) return E.foes.windup(e, 0.6, () => { E.sfx("dash"); m.leap = 0.4; }, E.foes.ahead(e, 70));
-    E.foes.move(e, t.x - e.face * 34, t.y, e.def.speed * (m.fed ? 0.5 : 1), dt);
+    E.foes.move(e, inside(W, t.x - e.face * 34), t.y, e.def.speed * (m.fed ? 0.5 : 1), dt);
   }
+  const tickHit = (e, h, move, dmg, W) => blow(e, h, move, dmg, W);
   function tickDeath(e, W) {
     if (!e.mem.fed) return;
     W.pickups.push({ type: e.mem.fed, x: inside(W, e.x), y: e.y, z: 0, taken: false, loot: true }); W.say("GIVEN BACK", e.x, e.y - 30, E.LIME);
   }
 
   /* ---------- OL' YES-BOT: the agent that deleted a database and its backups ---------- */
+  const SPOTS = [46, 146, 246], LANE = 149;                                  // the racks, from the left edge of the last screen; the robot's own lane
+  const BAR = [3.2, 2.4, 3.3], WALK = [70, 90, 90], BITE = [6, 6, 3.5];         // per phase: seconds to delete, walking speed, health lost per denial
+  const OPEN = 2.3, JAM = () => E.diff.by(0, 0.5, 1.2, 1.2), BLEED = () => E.diff.by(8, 5, 3, 3);                                     // an early press jams the button; the opening after a denial
   const phaseOf = (e) => (e.hp > PER * 2 ? 1 : e.hp > PER ? 2 : 3);
   const floorOf = (ph) => (ph === 1 ? PER * 2 : ph === 2 ? PER : 0);
   /* damage that can never skip a phase */
   function wound(e, n, dir) { const v = Math.min(n, e.hp - floorOf(e.mem.phase)); if (v > 0) E.foes.hurt(e, v, dir, false); }
   const say = (W, e, str, col = E.GOLD, life = 1.6) => W.say(str, inside(W, e.x), 94, col, life);
+  const standing = (m) => m.racks.filter((r) => r.mem.state !== "lost");
+  const haste = (m) => 1 + 0.16 * (3 - standing(m).length);                   // each lost rack makes it faster
 
   function chefSpawn(e, W) {
-    const m = e.mem; m.phase = 1; m.mode = "walk"; m.t = 0; m.clock = 9; m.n = 0; m.tiles = []; m.tileT = 1;
-    W.flags.jars = 3; e.hidden = true;
-    m.stamp = E.foes.spawn("furstamp", { x: e.x, y: e.y, minion: true }); m.stamp.mem.chef = e; m.stamp.hidden = true;
-    m.fuses = [];
-  }
-  function fuses(e, W) {
-    const m = e.mem;
-    for (const f of m.fuses) f.dead = -1;
-    m.fuses = [-1, 1].map((s) => { const f = E.foes.spawn("furfuse", { x: e.x + s * 40, y: e.y + 4, minion: true }); f.mem.chef = e; f.mem.side = s; f.entered = true; return f; });
+    const m = e.mem; m.phase = 1; m.mode = "rest"; m.t = 0.6; m.n = 0; m.tiles = []; m.targets = []; m.feint = null; m.last = null; e.hidden = true;
+    m.racks = SPOTS.map((x, i) => { const f = E.foes.spawn("furdeny", { x: W.gateX() + x, y: 134, minion: true }); f.entered = true; f.need = "deny"; Object.assign(f.mem, { x: f.x, y: 134, i, chef: e, state: "idle", u: 0, jam: 0, stall: 0, held: 0, flash: 0 }); return f; });
   }
   function pan(e, W, y, v) {
     W.shoot({ x: e.x + e.face * 30, y, h: 24, vx: e.face * v, dmg: 11, draw(g, x, y2, p) {
       const a = p.clock * 16; const up = Math.sin(a) > 0, w = up ? 18 : 12, h = up ? 11 : 16; R(x - 11, y2 - 9, 23, 19, "rgba(53,230,255,.18)"); R(x - w / 2 - 1, y2 - h / 2 - 1, w + 2, h + 2, "#07040A"); R(x - w / 2, y2 - h / 2, w, h, "#5A6486"); R(x - w / 2, y2 - h / 2, w, 2, "#C4CCEC"); E.oval(x, y2, 4, 4, "#C4CCEC"); R(x - 1, y2 - 1, 2, 2, "#07040A"); R(x + w / 2 - 3, y2 + h / 2 - 3, 2, 2, "#FF4A55"); } });
   }
+  const beside = (e, r) => r.x + (r.mem.i === 0 ? 58 : r.mem.i === 2 ? -58 : e.x < r.x ? -58 : 58);
+  function pick(e, W) {
+    const m = e.mem, left = standing(m), any = (l) => l[(Math.random() * l.length) | 0], near = people(W).filter((h) => !h.down).sort((a, b) => Math.abs(a.x - e.x) - Math.abs(b.x - e.x))[0] || E.foes.target(e);
+    // it goes for the rack nobody is looking after: far from the human nearest to it (a partner does not count), and a walk away
+    const worst = (l) => l.map((r) => [Math.abs(r.x - near.x) * 0.6 + Math.abs(beside(e, r) - e.x) * 0.5 + Math.random() * 110, r]).sort((a, b) => b[0] - a[0])[0][1];
+    for (const r of left) Object.assign(r.mem, { state: "idle", u: 0, stall: 0, held: 0 });
+    m.feint = null; m.done = 0;
+    if (m.phase === 3 && left.length > 1) {
+      const out = left.length === 3 ? any(left.filter((r) => r !== m.last)) : null; m.last = out;       // which rack it leaves alone this time
+      m.targets = left.filter((r) => r !== out); m.goal = (m.targets[0].x + m.targets[1].x) / 2;
+    } else {
+      const to = worst(left); m.targets = [to];
+      const decoys = left.filter((r) => r !== to && Math.abs(beside(e, r) - e.x) > 70);
+      if (m.phase === 2 && decoys.length && (m.n % 3 === 0 || Math.random() < 0.7)) m.feint = any(decoys);
+      m.n++; m.goal = beside(e, m.feint || to);
+    }
+    m.mode = "march"; m.t = 0.9; m.turn = 0; m.bumped = new Set();
+  }
+  /* the bar starts to fill: from here on the button works */
+  function begin(e) {
+    const m = e.mem, T = E.diff.by(1.6, 1.25, 1, 1) * BAR[m.phase - 1] / haste(m) * (m.phase === 1 && m.n === 1 ? 1.5 : 1); m.mode = "del"; m.panT = [1.2, 0.5, 0.9][m.phase - 1]; E.sfx("boss");
+    for (const r of m.targets) Object.assign(r.mem, { state: "live", u: 0, stall: 0, held: 0, T });
+  }
+  /* the DEL key on the floor: red lanes first, then the blow */
+  function slam(e, W, lane, then) {
+    const m = e.mem, x1 = e.face < 0 ? W.camX : e.x, x2 = e.face < 0 ? e.x : W.camX + 320;
+    m.lanes = [lane]; if (m.phase > 1) m.lanes.push(lane > 150 ? lane - 22 : lane + 22);
+    m.mode = "swing";
+    E.foes.windup(e, 0.95, () => {
+      E.sfx("slam"); W.impact(0.03, 3); for (const h of W.standing()) if (h.x > x1 && h.x < x2 && h.z < 22 && m.lanes.some((l) => Math.abs(h.y - l) < 8)) E.hosts.damage(h, standing(m).length === 1 ? 32 : 14, e.face);
+      for (const l of m.lanes) W.burst(e.x + e.face * 62, l, 24, ["#FFF6B0", "#C9D4FF"]); then();
+    }, { x0: x1, x1: x2, y: lane, d: 9 });
+  }
   function chef(e, W, dt) {
     const m = e.mem, t = E.foes.target(e); if (!t) return;
-    const [top, bot] = W.floor, ph = phaseOf(e);
+    const ph = phaseOf(e), k = haste(m), duo = people(W).length === 2;
     if (ph !== m.phase) {
-      m.phase = ph; m.mode = "walk"; m.t = ph === 2 ? 0.2 : 1.2; e.cool = 1.5; e.anim = null; m.stamp.hidden = true;
-      for (const f of m.fuses) f.dead = -1; m.fuses = [];
-      E.sfx("boss"); say(W, e, ph === 2 ? "DELETING THE BACKUPS. GREAT IDEA!" : "SO SORRY! DELETING THE FLOOR!", E.GOLD, 2.6);
+      m.phase = ph; m.mode = "rest"; m.t = 1.6; m.targets = []; m.feint = null; m.last = null; e.hidden = true; m.n = 0;
+      E.sfx("boss"); W.say(ph === 2 ? "WATCH ITS HAMMER: LOW MEANS A FAKE" : duo ? "TWO RACKS AT ONCE: TAKE ONE EACH" : "TWO RACKS AT ONCE: JOÃO HOLDS ONE", e.x, 94, E.GOLD, 3.2);
     }
-    const rage = e.hp < 18;
-    if (e.entered === false && e.x > W.camX + 270) return E.foes.move(e, W.camX + 240, 156, 60, dt);
-    m.t -= dt;
-    if (ph === 1) {
-      e.hidden = true;
-      if (m.mode === "walk") {
-        e.face = t.x < e.x ? -1 : 1;
-        E.foes.move(e, inside(W, clamp(t.x - e.face * 120, W.camX + 70, W.camX + 250)), clamp(t.y, 152, 166), 34, dt);
-        m.panT = (m.panT == null ? 2.5 : m.panT) - dt;
-        if (m.panT <= 0 && !e.wind && Math.abs(t.x - e.x) > 70) { m.panT = 2.8; const y = t.y, face = e.face; return E.foes.windup(e, 0.65, () => pan(e, W, y, 110), { x0: face < 0 ? W.camX : e.x, x1: face < 0 ? e.x : W.camX + 320, y, d: 9 }); }
-        if (m.t <= 0 && e.cool <= 0 && !e.wind) {
-          const lane = clamp(t.y, top + 6, bot - 4), x1 = e.face < 0 ? W.camX : e.x, x2 = e.face < 0 ? e.x : W.camX + 320;
-          m.lanes = [lane]; if (e.hp <= PER * 2.7) m.lanes.push(lane > 150 ? lane - 22 : lane + 22);
-          m.mode = "raise"; say(W, e, ["YES, OF COURSE!", "GREAT IDEA!", "DROPPING TABLES!"][m.n++ % 3], E.WHITE, 1);
-          E.foes.windup(e, 0.95, () => {
-            E.sfx("slam"); for (const h of W.standing()) if (h.x > x1 && h.x < x2 && h.z < 22 && m.lanes.some((l) => Math.abs(h.y - l) < 8)) E.hosts.damage(h, 18, e.face);
-            W.burst(e.x + e.face * 62, lane, 30, ["#FFF6B0", "#C9D4FF"]); m.mode = "stuck"; m.t = 3.8; e.anim = "idle";
-            const st = m.stamp; st.x = inside(W, e.x + e.face * 62); st.y = lane; st.hidden = false; st.entered = true;
-          }, { x0: x1, x1: x2, y: lane, d: 9 });
-        }
-      } else if (m.mode === "stuck" && m.t <= 0) { m.mode = "walk"; m.t = 1; e.cool = 0.4; e.anim = null; m.stamp.hidden = true; }
-    } else if (ph === 2) {
-      if (m.mode === "walk") {
-        e.hidden = true;
-        if (m.t <= 0) { m.mode = "count"; m.clock = 12; m.panT = 1.4; m.from = e.x; fuses(e, W); say(W, e, "9 SECONDS! HIT BOTH HEEL FUSES", "#FF4A55", 2); }
-      } else if (m.mode === "count") {
-        e.hidden = true;
-        const was = Math.ceil(m.clock * 0.75); m.clock -= dt; if (Math.ceil(m.clock * 0.75) < was) E.sfx("warn");
-        e.face = t.x < e.x ? -1 : 1; E.foes.move(e, W.camX + 96, 156, 13, dt);
-        m.panT -= dt;
-        if (m.panT <= 0 && !e.wind && Math.abs(t.x - e.x) > 40) { m.panT = 1.7; const y = t.y, face = e.face; E.foes.windup(e, 0.65, () => pan(e, W, y, 115), { x0: face < 0 ? W.camX : e.x, x1: face < 0 ? e.x : W.camX + 320, y, d: 9 }); }
-        if (m.fuses.every((f) => f.mem.out)) { m.mode = "stall"; m.t = 5; e.wind = null; e.threat = null; say(W, e, "FUSES OUT! HIT HIM!", E.LIME, 2); }
-        else if (m.clock <= 0) {
-          m.mode = "walk"; m.t = 2.4; W.flags.jars = Math.max(0, W.flags.jars - 1); E.sfx("explode");
-          for (const h of W.standing()) E.hosts.damage(h, 14, h.x < e.x ? -1 : 1);
-          W.burst(W.camX + 30, 100, 50, ["#35E6FF", "#EAF6FF"]); say(W, e, "BACKUP DELETED. SO SORRY!", "#FF4A55", 2);
-          for (const f of m.fuses) f.dead = -1;
-        }
-      } else if (m.mode === "stall") { e.hidden = false; e.anim = "idle"; if (m.t <= 0) { m.mode = "walk"; m.t = 1; e.anim = null; e.hidden = true; for (const f of m.fuses) f.dead = -1; } }
-    } else {
-      if (m.mode === "walk") {
-        e.hidden = true; e.anim = null; e.face = t.x < e.x ? -1 : 1;
-        E.foes.move(e, inside(W, clamp(t.x - e.face * 100, W.camX + 60, W.camX + 260)), clamp(t.y, 152, 166), 46, dt);
-        if (e.cool <= 0 && !e.wind && m.n % 3 < 2) {
-          const y = t.y, face = e.face;
-          e.cool = rage ? 0.9 : 1.3; m.n++; E.foes.windup(e, 0.65, () => { pan(e, W, y, 125); if (rage) pan(e, W, y > 150 ? y - 20 : y + 20, 100); }, { x0: face < 0 ? W.camX : e.x, x1: face < 0 ? e.x : W.camX + 320, y, d: 9 });
-        } else if (e.cool <= 0 && !e.wind) { m.n++; m.mode = "bow"; m.t = 4.6; e.anim = "idle"; m.paid = 0; say(W, e, "SOOO SORRY! - JUMP KICK THE SCREEN", E.GOLD, 2.4); }
-      } else if (m.mode === "bow" && m.t <= 0) { m.mode = "walk"; e.cool = 0.8; }
-      e.hidden = m.mode !== "bow";
-    }
-    e.need = ph === 3 && m.mode === "bow" ? "jumpkick" : null;
+    if (!e.entered) return E.foes.move(e, W.camX + 196, LANE, 80, dt);
+    m.t -= dt; e.hidden = m.mode !== "open" && !E.diff.soft;
+    if (m.mode === "rest") {
+      e.threat = null; E.foes.move(e, e.x, LANE, 40, dt);
+      if (m.t <= 0) { if (!m.told) { m.told = true; W.say("WHEN A BUTTON TURNS GREEN: HIT DENY", e.x, 94, E.LIME, 3); } pick(e, W); }
+    } else if (m.mode === "march") {
+      if (m.turn > 0) { m.turn -= dt; e.threat = null; if (m.turn <= 0) { m.goal = beside(e, m.targets[0]); m.t = 0.5; } return; }
+      const dx = m.goal - e.x, far = Math.abs(dx);
+      if (far > 4) e.face = Math.sign(dx);
+      E.foes.move(e, m.goal, LANE, WALK[m.phase - 1] * k, dt);
+      e.threat = far > 14 ? { x0: Math.min(e.x, e.x + e.face * 60), x1: Math.max(e.x, e.x + e.face * 60), y: LANE, d: 11, t: 1 } : null;
+      // it walks through whoever is standing on its line
+      if (far > 6) for (const h of W.standing()) if (!m.bumped.has(h) && Math.abs(h.x - e.x) < 24 && Math.abs(h.y - e.y) < 12 && h.z < 30) { m.bumped.add(h); E.hosts.damage(h, 9, e.face); }
+      if (m.feint && (far < 40 || (m.t < -0.6 && far < 60))) { m.feint = null; m.turn = 0.4; E.sfx("warn"); say(W, e, "JUST KIDDING!", E.GOLD, 1); return; }
+      if (!m.feint && far < 6 && m.t <= 0) {
+        e.threat = null; if (m.targets.length === 1) e.face = m.targets[0].x < e.x ? -1 : 1;
+        // guarding the button: with one rack left always, from phase 2 now and then, it first clears the lane in front of the rack
+        if (m.targets.length === 1 && (standing(m).length === 1 || (m.phase === 2 && m.n % 2 === 0))) slam(e, W, 141, () => begin(e));
+        else begin(e);
+      }
+    } else if (m.mode === "del") {
+      m.panT -= dt;
+      if (m.panT <= 0 && Math.abs(t.x - e.x) > 34) {
+        m.panT = [2.2, 1.5, 1.9][m.phase - 1] / k; const y = t.y, dir = t.x < e.x ? -1 : 1, keep = e.face;
+        E.foes.windup(e, 0.7, () => { e.face = dir; pan(e, W, y, 112); e.face = keep; }, { x0: dir < 0 ? W.camX : e.x, x1: dir < 0 ? e.x : W.camX + 320, y, d: 9 });
+      }
+    } else if (m.mode === "open") {
+      if (m.t <= 0) { m.mode = "slam"; e.cool = 0; }
+    } else if (m.mode === "slam") {                                            // sore loser: the hammer comes down along your lane
+      e.face = t.x < e.x ? -1 : 1; slam(e, W, clamp(t.y, W.floor[0] + 6, W.floor[1] - 4), () => { m.mode = "rest"; m.t = 0.7; });
+    } else if (m.mode === "gloat" && m.t <= 0) { m.mode = "rest"; m.t = 0.3; }
   }
-  function chefHit(e, h, move, dmg, W) {
+  /* the bars run here because a boss does not think while it winds up a throw */
+  function bars(e, W, dt) {
     const m = e.mem;
-    if (m.phase === 2 && m.mode === "stall") return Math.min(dmg, 5, e.hp - PER);
-    if (m.phase === 3 && m.mode === "bow") {
-      if (move === "punch" || move === "kick") { W.say("TOO HIGH: JUMP KICK", e.x, e.y - 40, E.WHITE, 0.6); return false; }
-      W.burst(e.x, e.y - 60, 14, ["#FF7A3A", "#FFF6B0"]); return Math.min(move === "special" ? dmg : 2, 5);
+    for (const f of m.racks) { const r = f.mem; f.x = r.x; f.y = r.y; r.jam = Math.max(0, r.jam - dt); r.flash = Math.max(0, r.flash - dt); }
+    if (m.mode !== "del") return;
+    for (const f of m.targets) {
+      const r = f.mem; if (r.state !== "live") continue;
+      if (r.stall > 0) { r.stall -= dt; r.held += dt; continue; }
+      const was = Math.floor(r.u * 6); r.u += dt / r.T; if (Math.floor(r.u * 6) > was) E.sfx("warn");
+      if (r.u >= 1) lose(e, f, W);
     }
+    if (m.mode === "del" && !m.targets.some((f) => f.mem.state === "live")) {
+      e.wind = null; e.threat = null;
+      if (m.done) { m.mode = "open"; m.t = OPEN; m.bled = 0; e.hidden = false; e.hurt = 0.3; }
+      else { m.mode = "gloat"; m.t = 1.3; }
+    }
+  }
+  function lose(e, f, W) {
+    const r = f.mem; r.state = "lost"; f.hidden = true; E.sfx("explode"); W.impact(0.08, 5);
+    W.burst(f.x, 100, 60, ["#35E6FF", "#EAF6FF", "#FF4A55"]);
+    const left = standing(e.mem).length;
+    W.say("BACKUP " + (r.i + 1) + " DELETED" + (left === 1 ? ". ONE LEFT!" : left ? ". IT GETS FASTER" : ""), f.x, 90, "#FF4A55", 2.4);
+    if (left) return;
+    W.flags.wiped = true;
+    // nothing left to restore from: the attempt is over for both
+    for (const h of W.hosts) { h.buffs.fire = h.buffs.backup = 0; h.inv = h.fall = 0; E.hosts.damage(h, 999, h.x < e.x ? -1 : 1, true); }
+  }
+  function denyHit(f, h, move, dmg, W) {
+    const r = f.mem, c = r.chef, m = c.mem; if (c.dead || r.state === "lost" || r.state === "denied") return false;
+    const help = E.hosts.helper(h);
+    if (r.state !== "live" || r.jam > 0) {
+      if (help) return false;
+      const fresh = r.jam <= 0; r.jam = JAM(); if (fresh && !E.diff.soft) W.flags.heat = Math.min(100, (W.flags.heat || 0) + 15); E.sfx(fresh ? "zap" : "miss"); W.burst(f.x, f.y - 22, 6, ["#FFD166", "#FF7A3A"]);
+      W.say(r.state === "live" ? "JAMMED: WAIT" : "TOO EARLY", f.x, f.y - 44, "#FF7A3A", 0.7); return false;
+    }
+    if (help) {
+      const other = m.targets.find((q) => q !== f), after = other && other.mem.state === "denied";
+      if (!after) {                                                            // he can hold a rack for you; he cannot win it for you
+        if (r.held < (other ? 2.6 : 1.2)) { if (r.stall <= 0) W.say("HOLDING IT!", f.x, f.y - 44, h.col, 0.9); r.stall = 0.8; E.sfx("block"); }
+        return false;
+      }
+    }
+    r.state = "denied"; r.flash = 0.6; m.done++; W.flags.heat = 0; W.flags.hot = false; E.power.gain(h, 6);
+    E.sfx("patched"); W.impact(0.09, 4); W.burst(f.x, f.y - 24, 34, [E.LIME, "#EAF6FF", "#FFD166"]); W.say("DENIED!", f.x, f.y - 44, E.LIME, 1.2);
+    wound(c, BITE[m.phase - 1], Math.sign(c.x - f.x) || 1);
     return false;
   }
-  const tidy = (e) => { const m = e.mem; m.tiles = []; m.stamp.dead = -1; for (const f of m.fuses) f.dead = -1; };
+  function chefHit(e, h, move, dmg) {
+    const m = e.mem;
+    if (m.mode !== "open") return E.diff.soft && !E.hosts.helper(h) && move !== "special" ? Math.max(0, Math.min(dmg * E.diff.by(0.15, 0.1, 0, 0), e.hp - floorOf(m.phase))) : false;
+    const n = Math.min(dmg * 0.5, BLEED() - m.bled, e.hp - floorOf(m.phase)); if (n <= 0) return false;
+    m.bled += n; return n;
+  }
   function chefDeath(e, W) {
-    tidy(e); W.gaps.length = 0; W.shots = [];
+    for (const f of e.mem.racks) f.dead = -1;
+    W.gaps.length = 0; W.shots = []; e.mem.tiles = [];
     say(W, e, "KEYS RETURNED. POWERING OFF.", E.LIME, 2);
-    for (let i = 0; i < W.flags.jars; i++) W.pickups.push({ type: "coffee", x: inside(W, W.camX + 60 + i * 30), y: 160, z: 0, taken: false, loot: true });
   }
-  function chefUnder(e, g, x, y, W) {
-    const m = e.mem;
-    FUR.chef = { pose: m.mode === "raise" ? "raise" : m.mode === "stuck" ? "stuck" : m.mode === "bow" ? "bow" : "", open: !e.hidden || m.mode === "stuck" };
-  }
-  function chefOver(e, g, x, y, W) {
-    if (e.dead) return;
-    if (e.mem.mode === "stall" && Math.floor(W.t * 8) % 2) E.ctext("HIT ME", x, y + 4, E.GOLD);
-  }
-  /* the stuck cleaver arm and the approval stamp on its wrist */
-  function stampOver(s, g, x, y, W) {
-    const c = s.mem.chef; if (c.dead || s.hidden) return;
-    const sx = c.x - W.camX + c.face * 24, sy = c.y - 54;
-    for (let k = 0; k <= 10; k++) { const u = k / 10; R(sx + (x - sx) * u - 4, sy + (y - 14 - sy) * u - 4, 8, 8, "#07040A"); R(sx + (x - sx) * u - 3, sy + (y - 14 - sy) * u - 3, 6, 6, "#B8C0D8"); }
-    const b = x + c.face * 8;
-    R(b - 15, y - 17, 31, 20, "#07040A"); R(b - 14, y - 16, 29, 18, "#A8AEC8"); R(b - 11, y - 14, 23, 13, "#F4F6FF"); E.ctext("DEL", b + 1, y - 12, "#D0283A", 2);
-    const glow = Math.floor(W.t * 8) % 2;
-    R(x - 14, y - 32, 28, 14, "#07040A"); R(x - 13, y - 31, 26, 12, glow ? "#2FA83A" : "#1E7A2C"); R(x - 13, y - 31, 26, 2, "#F4FFD8"); E.text("ALLOW", x - 10, y - 27, E.WHITE);
-    if (glow) E.ctext("V", x, y - 42, E.GOLD);
-  }
-  function stampThink(s) { s.entered = true; }
-  function stampHit(s, h, move, dmg, W) {
-    const c = s.mem.chef; if (c.dead || c.mem.mode !== "stuck") return false;
-    E.sfx("hit"); W.burst(s.x, s.y - 18, 10, ["#FFD166", "#FFF6B0"]); E.power.gain(h, 3);
-    wound(c, Math.min(5, dmg * 0.7), h.face);
-    return false;
-  }
-  function fuseThink(f) {
-    const c = f.mem.chef; f.entered = true; f.x = c.x + f.mem.side * 40; f.y = c.y + 4;
-    f.hidden = !!f.mem.out;
-  }
-  function fuseHit(f, h, move, dmg, W) {
-    if (f.mem.out) return false;
-    f.mem.n = (f.mem.n || 0) + dmg; E.sfx("hit"); W.burst(f.x, f.y - 10, 8, ["#35E6FF", "#FFF6B0"]); E.power.gain(h, 3);
-    if (f.mem.n >= 7) { f.mem.out = true; f.hidden = true; E.sfx("zap"); W.say("FUSE OUT", f.x, f.y - 34, E.LIME); }
-    return false;
-  }
-  function fuseOver(f, g, x, y, W) {
-    if (f.dead || f.mem.chef.dead) return;
-    R(x - 7, y - 20, 14, 20, "#07040A"); R(x - 6, y - 19, 12, 4, "#C9D4FF"); R(x - 6, y - 4, 12, 4, "#C9D4FF");
-    R(x - 5, y - 15, 10, 11, f.mem.out ? "#2A2430" : Math.floor(W.t * 9) % 2 ? "#FF4A55" : "#FFB43D");
-    if (!f.mem.out) { E.ctext("FUSE", x, y - 30, E.WHITE); R(x - 7, y + 2, 14, 2, "#07040A"); R(x - 7, y + 2, 14 * (1 - (f.mem.n || 0) / 7), 2, "#35E6FF"); }
+  /* where the computers go. A partner covers the rack farthest from the human, a step late. Two computers split the racks */
+  function bossJob(h, W, e) {
+    const m = e.mem, o = W.hosts[1 - h.i], help = E.hosts.helper(h), left = standing(m); if (!left.length) return null;
+    if (m.mode === "open" && m.bled < BLEED() && !e.hidden) { const s = h.x < e.x ? -1 : 1; return { x: e.x + s * 42, y: e.y - 2, tol: 7, face: -s, act: "punch", wait: help ? 0.6 : 0.3 }; }
+    const busy = (m.mode === "march" || m.mode === "swing" ? (m.feint ? [m.feint] : m.targets) : m.mode === "del" ? m.targets : []).filter((r) => !["denied", "lost"].includes(r.mem.state));
+    const by = (l, x, s) => l.slice().sort((a, b) => s * (Math.abs(a.x - x) - Math.abs(b.x - x)))[0];
+    let r;
+    if (help) r = by(busy.length === 2 || (busy.length && m.targets.length === 2 && m.mode === "del") ? busy : left, o.x, -1);
+    else if (busy.length === 2) { const l = busy.slice().sort((a, b) => a.x - b.x); r = l[h.x < o.x || (h.x === o.x && h.i === 0) ? 0 : 1]; if (o.down) r = by(busy, h.x, 1); }
+    else if (busy.length) { const mine = o.down || Math.abs(h.x - busy[0].x) <= Math.abs(o.x - busy[0].x); const rest = left.filter((q) => q !== busy[0]); r = mine || !rest.length ? busy[0] : by(rest, h.x, 1); }
+    else r = by(left, W.camX + (h.i ? 210 : 90), 1);
+    const ai = h.ai;                                                           // thinks for a moment before it changes its mind
+    if (!ai.rack || !left.includes(ai.rack)) ai.rack = r;
+    if (r === ai.rack) ai.rackT = W.t; else if (W.t - (ai.rackT || 0) > (help ? 0.7 : 0.3)) { ai.rack = r; ai.rackT = W.t; }
+    r = ai.rack; const s = e.x > r.x ? -1 : 1;
+    return { x: r.x + s * 20, y: 141, tol: 6, face: -s, act: r.mem.state === "live" && r.mem.jam <= 0 ? "punch" : null, wait: help ? 0.7 : 0.5 };
   }
 
-  /* floor tiles deleted in phase 3: flash, open for a while, then restored */
+  /* ---------- drawing the racks, the line on the floor, the arms ---------- */
+  function drawRack(x, i, r, W) {
+    const state = r ? r.state : "idle", on = state === "live", lost = state === "lost", blink = Math.floor(W.t * 8) % 2;
+    const edge = lost ? "#3A1A22" : on ? (blink ? "#FF4A55" : "#FFB43D") : r && r.flash > 0 ? E.LIME : "#7CC4FF";
+    R(x - 24, 70, 48, 58, "#07040A"); R(x - 23, 71, 46, 56, edge); R(x - 21, 73, 42, 53, lost ? "#120C14" : "#1C2C48");
+    R(x - 21, 73, 42, 11, lost ? "#1E1218" : "#0C1830"); E.ctext("BACKUP " + (i + 1), x, 76, lost ? "#6A3A44" : "#A6F6FF");
+    for (let j = 0; j < 5; j++) {
+      const y = 87 + j * 8;
+      if (lost) { R(x - 18, y, 36, 6, "#07040A"); if ((i + j) % 2) R(x - 14 + j * 5, y + 2, 7, 3, "#3A2A34"); continue; }
+      const gone = on && j < Math.floor(r.u * 5.5); R(x - 18, y, 36, 6, gone ? "#3A1018" : "#2E4468"); if (!gone) R(x - 18, y, 36, 1, "#5A7CB0");
+      for (let k = 0; k < 4; k++) R(x - 15 + k * 6, y + 2, 4, 2, gone ? "#5A1A24" : "#12203A"); R(x + 13, y + 2, 2, 2, gone ? "#FF4A55" : Math.floor(W.t * 4 + j + i) % 3 ? "#35E6FF" : "#C6FF3D");
+    }
+    if (lost) { E.ctext("X", x, 84, "#FF4A55", 4); for (let k = 0; k < 6; k++) { const u = (W.t * 0.5 + k * 0.17) % 1; E.g.globalAlpha = 0.35 * (1 - u); E.oval(Math.round(x - 12 + k * 5), Math.round(74 - u * 22), 3 + (u * 4 | 0), 3, "#8A8098"); E.g.globalAlpha = 1; } }
+  }
+  /* the button stands on the floor in front of its rack: grey = wait, green = hit it, amber = jammed */
+  function denyOver(f, g, x, y, W) {
+    const r = f.mem; if (r.chef.dead) return;
+    const on = r.state === "live", lost = r.state === "lost", jam = r.jam > 0 && !lost, blink = Math.floor(W.t * 10) % 2;
+    R(x - 4, y - 14, 8, 14, "#07040A"); R(x - 3, y - 14, 6, 13, "#505A88"); R(x - 8, y - 2, 16, 4, "#07040A"); R(x - 7, y - 1, 14, 2, "#8690BC");
+    const c = lost ? "#241A22" : jam ? (blink ? "#FFB43D" : "#8A5A10") : on ? (blink ? "#7CFF4A" : "#2FC83A") : r.state === "denied" ? "#1E7A2C" : "#3E465E";
+    if (on && !jam) { E.g.globalAlpha = 0.3; E.oval(x, y - 21, 21, 14, "#7CFF4A"); E.g.globalAlpha = 1; }
+    R(x - 13, y - 29, 27, 16, "#07040A"); R(x - 12, y - 28, 25, 14, c); R(x - 12, y - 28, 25, 2, lost ? "#3A2A34" : "#FFFFFF"); R(x - 12, y - 16, 25, 2, "rgba(0,0,0,.35)");
+    E.ctext(lost ? "GONE" : jam ? "JAM" : "DENY", x + 1, y - 23, lost ? "#6A4A54" : on || jam ? E.WHITE : "#9AA4C0");
+    if (jam) for (let k = 0; k < 4; k++) R(x - 14 + Math.random() * 28, y - 32 + Math.random() * 18, 2, 1, "#FFF6B0");
+  }
+  function drawLine(W, e, cam) {
+    const m = e.mem, guard = m.mode === "swing" && m.targets.length === 1 && m.targets[0].mem.state === "idle";
+    if (e.dead || (m.mode !== "march" && m.mode !== "del" && !guard)) return;
+    const fake = !!m.feint, go = m.mode === "march", list = fake ? [m.feint] : m.targets, y = LANE;
+    for (const r of list) {
+      if (["denied", "lost"].includes(r.mem.state)) continue;
+      const x0 = Math.round(e.x - cam), x1 = Math.round(r.x - cam), s = Math.sign(x1 - x0) || 1, len = Math.abs(x1 - x0), turned = m.turn > 0;
+      const c = fake ? "#C9B870" : turned ? "#FFB43D" : "#FF3D5A", o = Math.floor(W.t * 40) % 16;
+      if (fake) for (let i = 0; i < len; i += 12) R(x0 + s * i - 2, y, 5, 2, c);                                  // thin and broken: not decided
+      else {                                                                                                     // solid with running arrows: this one
+        E.g.globalAlpha = 0.55; R(Math.min(x0, x1), y - 3, len, 7, c); E.g.globalAlpha = 1;
+        for (let i = o; i < len; i += 16) for (let k = 0; k < 4; k++) { R(x0 + s * (i - k), y - k, 2, 1, "#FFF6B0"); R(x0 + s * (i - k), y + k, 2, 1, "#FFF6B0"); }
+      }
+      for (let k = 130; k < y; k += fake ? 6 : 1) R(x1 - (fake ? 1 : 3), k, fake ? 2 : 7, fake ? 3 : 1, c);         // and up to the rack
+      if (go) { const b = 128 + (Math.floor(W.t * 6) % 2); for (let k = 0; k < 6; k++) R(x1 - 6 + k, b + 5 - k, 13 - k * 2 > 0 ? 13 - k * 2 : 1, 1, c); }
+    }
+  }
+  /* what it is about to delete, over the rack, with the bar */
+  function drawBars(W, e, cam) {
+    const m = e.mem;
+    for (const f of m.targets) {
+      const r = f.mem, x = Math.round(f.x - cam); if (r.state !== "live" || m.mode !== "del") continue;
+      const blink = Math.floor(W.t * 8) % 2, hold = r.stall > 0;
+      R(x - 38, 51, 76, 18, hold ? E.PINK : blink && r.u > 0.6 ? "#FFF6B0" : "#FF4A55"); R(x - 37, 52, 74, 16, "#0A0F1C");
+      E.ctext("DELETE BACKUP " + (r.i + 1) + "?", x, 54, E.WHITE); R(x - 34, 62, 68, 4, "#3A2830"); R(x - 34, 62, 68 * Math.min(1, r.u), 4, hold ? E.PINK : "#FF4A55");
+    }
+  }
+  /* phase 3: two long arms, a DEL key on each rack */
+  function drawArms(W, e, cam) {
+    const m = e.mem; if (m.targets.length < 2 || e.dead || (m.mode !== "del" && m.mode !== "march")) return;
+    const bx = Math.round(e.x - cam), by = Math.round(e.y) - 62;
+    for (const f of m.targets) {
+      const r = f.mem; if (["denied", "lost"].includes(r.state)) continue;
+      const s = f.x < e.x ? -1 : 1, up = m.mode === "march", u = up ? 0 : r.u;
+      const hx = up ? bx + s * 46 : Math.round(f.x - cam) - s * 10, hy = up ? by - 18 : 80 + u * 14, sx = bx + s * 24;
+      for (let k = 0; k <= 16; k++) { const q = k / 16, x = sx + (hx - sx) * q, y = by + (hy - by) * q - Math.sin(q * Math.PI) * 12; R(x - 4, y - 4, 8, 8, "#07040A"); R(x - 3, y - 3, 6, 6, k % 4 ? "#D4D2DA" : "#FFA03C"); R(x - 3, y - 3, 6, 1, "#FFFFFF"); }
+      R(hx - 13, hy - 10, 26, 20, "#07040A"); R(hx - 12, hy - 9, 24, 18, "#A8AEC8"); R(hx - 10, hy - 8, 20, 13, "#F4F6FF"); E.ctext("DEL", hx + 1, hy - 5, "#D0283A", 1);
+    }
+  }
+  function chefUnder(e, g, x, y, W) {
+    if (!e.dead && people(W).some((h) => !h.down && h.y < e.y && Math.abs(h.x - e.x) < 36)) g.globalAlpha = 0.6;      // never hide a player behind it
+    const m = e.mem, two = m.targets.length === 2, del = m.mode === "del";
+    const pose = m.mode === "swing" ? "raise" : m.mode === "gloat" ? "raise" : two && (del || m.mode === "march") ? "split" : del ? "reach" : m.mode === "march" ? (m.feint ? "sneak" : "march") : "";
+    FUR.chef = { pose, open: m.mode === "open", u: del && !two ? m.targets[0].mem.u : 0 };
+  }
+  function chefOver(e, g, x, y, W) {
+    g.globalAlpha = 1;
+    if (!e.dead && e.mem.mode === "open" && e.mem.bled < BLEED() && Math.floor(W.t * 8) % 2) E.ctext("HIT IT NOW", x, y + 5, E.GOLD);
+  }
+
+  /* phase 3: a floor tile is deleted away from the robot: flashes, opens for a while, then is back */
   function tiles(e, W, dt) {
     const m = e.mem;
-    if (m.phase === 3 && !e.dead) {
-      m.tileT -= dt;
-      if (m.tileT <= 0 && m.tiles.length < 2) {
-        const h = W.standing()[(Math.random() * W.standing().length) | 0];
-        const x = h ? clamp(h.x - 20, W.camX + 50, W.camX + 232) : W.camX + 140;
-        if (!m.tiles.some((q) => Math.abs(q.x - x) < 90)) { m.tiles.push({ x, w: 40, t: 0 }); m.tileT = 2.6; E.sfx("warn"); }
-      }
+    if (m.phase === 3 && !e.dead && m.mode === "del" && !m.tiles.length && (m.tileT = (m.tileT || 0) + dt) > 0.9) {
+      const spots = [96, 196].map((x) => W.camX + x).filter((x) => Math.abs(x - e.x) > 44);
+      const h = E.foes.target(e); if (spots.length && h) { spots.sort((a, b) => Math.abs(a - h.x) - Math.abs(b - h.x)); m.tileT = -2; m.tiles.push({ x: spots[0] - 18, w: 36, t: 0 }); E.sfx("warn"); }
     }
     for (const q of m.tiles) {
       q.t += dt;
-      if (q.t < 1.3) {
-        // the CPU partner steps off a flashing tile, though not always in time
-        for (const h of W.standing()) if (h.cpu && q.t > 0.55 && h.z <= 0 && h.x > q.x - 4 && h.x < q.x + q.w + 4) h.x += (h.x < q.x + q.w / 2 ? -1 : 1) * 56 * dt;
-      } else if (!q.gap) { q.gap = { x: q.x, w: q.w }; W.gaps.push(q.gap); E.sfx("splash"); }
-      if (q.t > 5) { const i = W.gaps.indexOf(q.gap); if (i >= 0) W.gaps.splice(i, 1); q.done = true; }
+      if (q.t < 1.3) { for (const h of W.standing()) if (h.cpu && q.t > 0.55 && h.z <= 0 && h.x > q.x - 4 && h.x < q.x + q.w + 4) h.x += (h.x < q.x + q.w / 2 ? -1 : 1) * 56 * dt; }   // a computer steps off, not always in time
+      else if (!q.gap) { q.gap = { x: q.x, w: q.w }; W.gaps.push(q.gap); E.sfx("splash"); }
+      if (q.t > 4.6) { const i = W.gaps.indexOf(q.gap); if (i >= 0) W.gaps.splice(i, 1); q.done = true; }
     }
     m.tiles = m.tiles.filter((q) => !q.done);
   }
@@ -13489,7 +16548,7 @@ window.EKit || (window.EKit = (function () {
     W.shoot({ x: W.camX + 344, y: t.y, h: 24, vx: -120, dmg: 15, life: 4, draw(g, x, y, p) {
       const a = p.clock * 18; for (let k = 0; k < 3; k++) for (let r = 2; r < 11; r += 2) R(x + Math.cos(a + k * 2.09) * r - 1, y + Math.sin(a + k * 2.09) * r - 1, 3, 3, r > 7 ? "#FFF6B0" : "#C9D4FF"); R(x - 2, y - 2, 4, 4, "#FF7A3A"); } });
   }
-  function fixtures(W, list) { for (const [type, x, y] of list) { const f = E.foes.spawn(type, { x, y, minion: true }); f.mem.x = x; f.mem.y = y; } }
+  function fixtures(W, list) { for (const [type, x, y] of list) { const f = E.foes.spawn(type, { x: W.camX + x, y, minion: true }); f.mem.x = f.x; f.mem.y = y; } }
 
   const vent = (x, y, style, phase, o) => Object.assign({ type: "vent", style, x, y, w: 30, d: 8, period: BEAT, phase, warn: 0.9, on: 0.8, dmg: 16 }, o);
   const belt = (x, y, w, v) => ({ type: "belt", x, y, w, h: 12, v, draw(g, W, h, sx) {
@@ -13497,102 +16556,143 @@ window.EKit || (window.EKit = (function () {
     R(sx - 2, h.y - 1, h.w + 4, h.h + 3, "#07040A"); R(sx, h.y, h.w, h.h, "#2A2230"); R(sx, h.y, h.w, 1, "#8A7080");
     const o = ((W.t * h.v) % 12 + 12) % 12; for (let i = o; i < h.w - 3; i += 12) R(sx + i, h.y + 2, 3, h.h - 4, "#FFB43D");
   } });
-  const hogW = (x, y, o) => Object.assign({ type: "furhog", x, y }, o);
+  const hg = (side, delay, y) => ({ type: "furhog", side, delay, y: y || 148 });
   const tk = (side, delay) => ({ type: "furtick", side, delay });
 
   STAGE("v2-furnace", {
     level: "v2-furnace",
     title: "9 TOKEN FURNACE",
-    subtitle: "WATCH THE HEAT. PUNCH VALVES TO COOL IT",
+    subtitle: "YOUR SWINGS MAKE HEAT. FIGHT IN BURSTS",
     paintGaps: true,
     gaps: [{ x: 836, w: 42 }, { x: 934, w: 40 }],
     types: {
-      furhog: { art: "furhog", label: "WATT HOG", cve: "WATT HOG", col: "#FF9AB0", hp: 14, hw: 24, depth: 13, tall: 48, speed: 26, noThrow: true, think: hog, onHit: hogHit, under: (e) => (FUR.scale = e.mem.size || 1), over: () => (FUR.scale = 1) },
-      furtick: { art: "furtick", label: "TICK", cve: "SCRAPER", col: "#C9B0FF", hp: 4, hw: 12, depth: 12, tall: 24, speed: 40, think: tick, death: tickDeath, under: (e) => (FUR.scale = e.mem.fed ? 2 : 1), over: () => (FUR.scale = 1) },
-      furvalve: { art: "furvalve", label: "VALVE", hp: 999, hw: 10, tall: 40, noThrow: true, fixture: true, noSpecial: true, think: valve, onHit: valveHit, over: valveOver },
-      furcable: { art: "furcable", label: "CABLE", col: E.GOLD, hp: 4, hw: 8, tall: 40, noThrow: true, fixture: true, think: cable, onHit: cableHit, over: cableOver },
-      furchef: { art: "furchef", label: "OL' YES-BOT", cve: "DELETES DATABASES", col: "#FFB43D", hp: PER * 3, checkpoints: [PER * 2, PER], boss: true, hw: 28, depth: 16, tall: 74, noSpecial: false, think: chef, onHit: chefHit, spawn: chefSpawn, death: chefDeath, under: chefUnder, over: chefOver },
-      furstamp: { art: "furstamp", label: "ALLOW", hp: 999, hw: 11, depth: 12, tall: 30, boss: true, noSpecial: true, think: stampThink, onHit: stampHit, over: stampOver },
-      furfuse: { art: "furfuse", label: "FUSE", hp: 999, hw: 8, depth: 12, tall: 26, boss: true, noSpecial: true, think: fuseThink, onHit: fuseHit, over: fuseOver },
+      furhog: { art: "furhog", label: "WATT HOG", cve: "WATT HOG", col: "#FF9AB0", hp: 17, hw: 24, depth: 13, tall: 48, speed: 26, noThrow: true, think: hog, onHit: hogHit, under: (e) => (FUR.scale = e.mem.size || 1), over: hogOver },
+      furtick: { art: "furtick", label: "TICK", cve: "SCRAPER", col: "#C9B0FF", hp: 4, hw: 12, depth: 12, tall: 24, speed: 40, think: tick, onHit: tickHit, death: tickDeath, under: (e) => (FUR.scale = e.mem.fed ? 2 : 1), over: () => (FUR.scale = 1) },
+      furvalve: { art: "furvalve", label: "VALVE", hp: 999, hw: 10, tall: 40, noThrow: true, fixture: true, noSpecial: true, leave: true, think: valve, onHit: valveHit, over: valveOver },
+      furcable: { art: "furcable", label: "CABLE", col: E.GOLD, hp: 4, hw: 8, tall: 40, noThrow: true, fixture: true, leave: true, think: cable, onHit: cableHit, over: cableOver },
+      furchef: { art: "furchef", label: "OL' YES-BOT", cve: "DELETES BACKUPS", col: "#FFB43D", hp: PER * 3, checkpoints: [PER * 2, PER], boss: true, noSoak: true, hw: 28, depth: 16, tall: 74, think: chef, onHit: chefHit, spawn: chefSpawn, death: chefDeath, under: chefUnder, over: chefOver },
+      furdeny: { art: "furdeny", label: "DENY", hp: 999, hw: 13, depth: 17, tall: 34, boss: true, noSpecial: true, leave: true, think() {}, onHit: denyHit, over: denyOver },
     },
     sections: [
-      { at: 60, text: "WATT HOG: HIT THE REAR FAN. CUT THE CABLE", enter: (W) => fixtures(W, [["furcable", W.camX + 250, 134], ["furvalve", W.camX + 70, 132]]),
-        waves: [[hogW(300, 150)], [tk("R"), tk("L", 0.8), hogW(380, 160, { delay: 1.6 })]] },
-      { at: 380, text: "HOT AISLE: MOVE ON THE BEAT", enter: (W) => fixtures(W, [["furvalve", W.camX + 160, 132], ["furcable", W.camX + 270, 134]]),
-        waves: [[hogW(640, 140), tk("L", 1), tk("R", 1.6)], [hogW(400, 165, { side: "L" }), hogW(690, 148, { delay: 1.8 }), tk("R", 2.6)]] },
-      { at: 660, text: "TURBINE WALK: FLYING BLADES", enter: (W) => fixtures(W, [["furvalve", W.camX + 60, 132]]),
-        waves: [[tk("R"), tk("L", 0.6), tk("R", 1.4), tk("R", 2.4)], [hogW(780, 150), tk("R", 1), tk("L", 2)]] },
-      { at: 970, text: "SURGE HALL", enter: (W) => fixtures(W, [["furvalve", W.camX + 160, 132], ["furcable", W.camX + 40, 134]]),
-        waves: [[hogW(1240, 140), tk("L", 0.6), tk("R", 1.2)], [hogW(1000, 160, { side: "L" }), hogW(1260, 145, { delay: 1 }), tk("R", 2), tk("L", 2.6)], [hogW(1250, 150), hogW(990, 138, { side: "L", delay: 2 }), tk("R", 3), tk("R", 3.6)]] },
-      { at: 1280, boss: "furchef", text: "IT AGREES WITH EVERYTHING. THEN IT DELETES." },
+      // 1: one room, one plug
+      { at: 60, text: "EVERY SWING HEATS YOU. STEP BACK TO COOL", enter: (W) => fixtures(W, [["furcable", 284, 134], ["furvalve", 120, 132]]),
+        waves: [[hg("R", 0), tk("L", 1.4)], [tk("R", 0.2), tk("L", 0.8), hg("R", 1.6, 160)]] },
+      // 2: a plug at each end, fire vents between them
+      { at: 380, text: "TWO PLUGS. WHICH HOG FIRST?", enter: (W) => fixtures(W, [["furvalve", 160, 132], ["furcable", 34, 134], ["furcable", 286, 134]]),
+        waves: [[hg("R", 0.3), hg("L", 1.4, 160)], [hg("L", 0.3), hg("R", 0.9, 160), tk("R", 2), tk("L", 3)]] },
+      // 3: no valve. The turbine wind cools, but blades fly in it and the floor has holes
+      { at: 660, text: "NO VALVE HERE. THE TURBINE WIND COOLS YOU",
+        waves: [[tk("R"), tk("L", 0.6), tk("R", 1.4), tk("R", 2.4)], [hg("R", 0.3), tk("R", 1), tk("L", 2), hg("L", 3.4, 142)]] },
+      // 4: three plugs, and power surges when a swing costs far more
+      { at: 970, text: "POWER SURGES: HOLD YOUR SWINGS WHEN RED", enter: (W) => { W.flags.surge = 0; fixtures(W, [["furvalve", 104, 132], ["furcable", 28, 134], ["furcable", 292, 134], ["furcable", 170, 134]]); },
+        waves: [[hg("R", 0.3), hg("L", 1), tk("R", 1.6)], [hg("L", 0.3), hg("R", 0.8), hg("R", 1.8, 160), tk("L", 3)]] },
+      { at: 1280, boss: "furchef", text: "PROTECT THE BACKUPS. HIT DENY" },
     ],
     hazards: [
-      vent(470, 140, "fire", 0, { w: 40 }), vent(560, 162, "fire", 2, { w: 40 }), vent(640, 148, "zap", 1),
-      { type: "wind", x: 905, w: 190, push: -26, period: BEAT, on: 1.4, phase: 0 },
-      vent(760, 140, "zap", 2),
-      belt(1010, 138, 110, 26), belt(1140, 158, 120, -26),
-      vent(1040, 162, "fire", 0, { w: 40 }), vent(1130, 140, "zap", 1.3), vent(1210, 150, "fire", 2.6, { w: 40 }), vent(1100, 152, "zap", 2),
+      vent(470, 154, "fire", 0, { w: 40 }), vent(560, 154, "fire", 2, { w: 40 }), vent(640, 160, "zap", 1),
+      { type: "wind", x: 905, w: 190, push: -22, period: BEAT, on: 1.9, phase: 0 },
+      vent(740, 146, "zap", 2),
+      belt(1010, 150, 110, 26), belt(1140, 160, 110, -26),
+      vent(1050, 162, "fire", 0, { w: 40 }), vent(1215, 146, "fire", 2.6, { w: 40 }),
     ],
     props: [
-      { kind: "crate", x: 200, y: 134, drop: "coffee" }, { kind: "server", x: 330, y: 133 }, { kind: "extinguisher", x: 430, y: 165 },
-      { kind: "battery", x: 520, y: 133 }, { kind: "crate", x: 600, y: 134, drop: "crowbar" }, { kind: "server", x: 690, y: 165, drop: "health" },
-      { kind: "extinguisher", x: 730, y: 133 }, { kind: "capacitor", x: 1000, y: 134 }, { kind: "server", x: 1075, y: 133, drop: "keyboard" },
-      { kind: "powerbox", x: 1170, y: 134 }, { kind: "crate", x: 1225, y: 167, drop: "health" },
-      { kind: "crate", x: 1310, y: 167 }, { kind: "parcel", x: 1420, y: 133 }, { kind: "extinguisher", x: 1575, y: 133 },
+      { kind: "crate", x: 200, y: 134, drop: "coffee" }, { kind: "server", x: 316, y: 165 }, { kind: "extinguisher", x: 430, y: 165 },
+      { kind: "battery", x: 500, y: 133 }, { kind: "crate", x: 600, y: 134, drop: "crowbar" }, { kind: "server", x: 690, y: 165, drop: "health" },
+      { kind: "extinguisher", x: 700, y: 133 }, { kind: "capacitor", x: 1035, y: 134 }, { kind: "server", x: 1100, y: 133, drop: "keyboard" },
+      { kind: "powerbox", x: 1190, y: 134 }, { kind: "crate", x: 1225, y: 167, drop: "health" },
     ],
     pickups: [{ type: "coffee", x: 250, y: 165 }, { type: "coffee", x: 505, y: 150 }, { type: "coffee", x: 800, y: 165 }, { type: "coffee", x: 1110, y: 148 }],
 
-    start(W) { W.flags.heat = 0; },
-    retry(W) { W.flags.heat = 0; W.flags.hot = false; W.gaps = this.gaps.map((g) => Object.assign({}, g)); },
+    start(W) { W.flags.heat = 0; W.flags.swungAt = W.t; W.flags.wiped = false; for (const h of W.hosts) h.temper = h.pop = null; },
+    retry(W) { for (const k of ["heat", "rest", "kick", "surge", "blade", "snack", "trips"]) W.flags[k] = 0; W.flags.hot = W.flags.back = W.flags.wiped = false; W.flags.toldAt = -99; W.flags.swungAt = W.t; for (const h of W.hosts) h.temper = h.pop = null; W.gaps = this.gaps.map((g) => Object.assign({}, g)); },
+    lostTitle: (W) => (W.flags.wiped ? "NO BACKUPS LEFT" : null),
+    onAttack(h, kind) { return swing(h, kind, E.world); },
+    guide(h, W) {
+      const e = chefOf(W); if (W.bossFight()) return e && !e.dead ? bossJob(h, W, e) : null;
+      if (!W.locked || !(W.flags.hot || (W.flags.back && !people(W).length))) return null;
+      const v = !E.hosts.helper(h) && live(W, "furvalve").find((q) => !q.hidden);
+      if (v) { const s = h.x < v.x ? -1 : 1; return { x: v.x + s * 18, y: v.y + 4, tol: 6, face: -s, act: "punch", wait: 0.4 }; }
+      const foe = E.world.foes.filter((q) => !q.dead && !q.def.fixture).sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x))[0];
+      return foe && Math.abs(foe.x - h.x) < 70 ? { x: clamp(h.x + (h.x < foe.x ? -50 : 50), W.camX + 24, W.camX + 296), y: h.y, tol: 8 } : null;
+    },
     update(W, dt) {
       for (const f of W.foes) if (f.def.fixture && !f.dead) { f.x = f.mem.x; f.y = f.mem.y; }
+      for (const f of W.foes) if (f.type === "furhog" && (f.dead || f.stun > 0)) f.mem.feeding = false;
       heat(W, dt);
+      for (const h of W.hosts) if (h.pop && (h.pop.t -= dt) <= 0) h.pop = null;
       const e = chefOf(W);
-      if (e) tiles(e, W, dt);
-      // turbine walk: a blade every other beat
-      if (W.locked && W.sIdx === 2) { W.flags.blade = (W.flags.blade || 0) + dt; if (W.flags.blade > 2.4) { W.flags.blade = 0; blade(W); } }
+      if (e && !e.dead) { bars(e, W, dt); tiles(e, W, dt); }
+      // turbine walk: a blade every other beat. Surge hall: the clock of the surges
+      if (W.locked && W.sIdx === 2) { W.flags.blade = (W.flags.blade || 0) + dt * E.diff.pace; if (W.flags.blade > 2.6) { W.flags.blade = 0; blade(W); } }
+      if (W.locked && W.sIdx === 3) { const was = surge(W); W.flags.surge = (W.flags.surge || 0) + dt * E.diff.pace; const now = surge(W); if (now !== was && now) E.sfx(now === "on" ? "zap" : "boss"); }
       // somebody leaves the odd coffee
-      if (e && !e.dead) { W.flags.snack = (W.flags.snack || 0) + dt; if (W.flags.snack > 24) { W.flags.snack = 0; const x = W.camX + 40 + Math.random() * 240, y = W.floor[0] + 8 + Math.random() * 28; if (!W.gapAt(x)) W.pickups.push({ type: "coffee", x, y, z: 0, taken: false, loot: true }); } }
+      if (e && !e.dead) { W.flags.snack = (W.flags.snack || 0) + dt; if (W.flags.snack > 22) { W.flags.snack = 0; const x = W.camX + 40 + Math.random() * 240, y = W.floor[1] - 6; if (!W.gapAt(x)) W.pickups.push({ type: "coffee", x, y, z: 0, taken: false, loot: true }); } }
       // switch the fixtures off once the last wave is down
       const s = W.section;
       if (W.locked && s && s.waves && W.wIdx === s.waves.length - 1 && !W.queue.length && !W.foes.some((f) => !f.fake && !f.minion)) W.foes = W.foes.filter((f) => !f.def.fixture);
     },
-    countdown(W, e) {
-      const n = Math.max(0, Math.ceil(e.mem.clock * 0.75)), x = 292;   // 9 to 0
-      R(x - 24, 40, 48, 34, n <= 3 && Math.floor(W.t * 8) % 2 ? "#FF4A55" : "#07040A"); R(x - 22, 42, 44, 30, "#1A0E16");
-      E.ctext(String(n), x, 46, n <= 3 ? "#FF4A55" : E.GOLD, 3); E.ctext("DELETING", x, 65, E.WHITE);
-    },
     draw(W, g, cam) {
-      // wall meter: the beat every hazard runs on
-      const z = W.hazards.find((h) => h.period), q = z ? (z.clock - (z.phase || 0)) % BEAT / BEAT : 0;
-      const boss = W.sIdx === 4 || cam > 1200;
-      if (!boss) {
-        const x = 232; R(x, 52, 82, 18, "#07040A"); R(x + 1, 53, 80, 16, "#1A0E16"); E.ctext("TOKENS BURNED", x + 41, 55, E.GOLD);
-        for (let i = 0; i < 16; i++) R(x + 4 + i * 5, 63, 3, 4, i <= q * 16 ? (i > 11 ? "#FF4A55" : "#FFB43D") : "#3A2830");
-      }
       const e = chefOf(W);
-      if (cam > 1200) {
-        // glass case with the three backups
-        const x = 1280 - cam + 6;
-        R(x, 74, 62, 52, "#07040A"); R(x + 2, 76, 58, 48, "#3A5A6A"); E.ctext("BACKUPS", x + 31, 66, "#A6F6FF");
-        for (let i = 0; i < 3; i++) { const jx = x + 6 + i * 18, full = i < (W.flags.jars == null ? 3 : W.flags.jars); R(jx - 1, 85, 16, 35, "#07040A"); if (full) { R(jx, 86, 14, 33, "#2A3A5A"); R(jx, 86, 14, 2, "#7CC4FF"); R(jx + 2, 91, 10, 7, "#F4F6F2"); E.ctext(String(i + 1), jx + 7, 92, "#1E2833"); for (const o of [103, 111]) { E.oval(jx + 7, o, 3, 3, "#0A1020"); R(jx + 6 + (Math.floor(W.t * 4 + i) % 2), o, 1, 1, "#35E6FF"); } } else { R(jx, 86, 14, 33, "#1A1420"); E.ctext("X", jx + 7, 98, "#FF4A55", 2); } }
+      if (cam > 1000) SPOTS.forEach((x, i) => drawRack(1280 + x - cam, i, e && !e.dead ? e.mem.racks[i].mem : null, W));
+      if (e) drawLine(W, e, cam);
+      // the surge lamp on the wall of the last hall
+      if (W.locked && W.sIdx === 3) {
+        const s = surge(W), q = (W.flags.surge || 0) % SURGE.every, x = 118, y = 22, blink = Math.floor(W.t * 10) % 2;
+        R(x, y, 84, 18, "#07040A"); R(x + 1, y + 1, 82, 16, s === "on" ? "#8A1220" : "#1A0E16"); E.ctext(s === "on" ? "SURGE: WAIT" : s ? "SURGE COMING" : "POWER OK", x + 42, y + 3, s ? (blink ? E.WHITE : "#FF7A3A") : E.LIME);
+        for (let i = 0; i < 16; i++) R(x + 3 + i * 5, y + 11, 3, 4, s === "on" ? "#FF4A55" : i <= (q / SURGE.on) * 16 ? (i > 12 ? "#FF7A3A" : "#C6FF3D") : "#3A2830");
+      }
+      // cool air from the turbines: blue streaks you can stand in
+      for (const z of W.hazards) if (z.type === "wind" && z.state !== "off" && z.x - cam < 440) {
+        const on = z.state === "on"; g.globalAlpha = on ? 0.22 : 0.1; R(z.x - z.w / 2 - cam, 128, z.w, 52, "#35E6FF"); g.globalAlpha = 1;
       }
     },
     drawTop(W, g, cam) {
-      const e = chefOf(W);
-      if (e && !e.dead && e.mem.mode === "count") this.countdown(W, e);
+      const e = chefOf(W), f = W.flags, blink = Math.floor(W.t * 8) % 2;
       if (e && !e.dead) {
-        if (e.mem.mode === "raise" && e.wind) {           // the tell: red lanes where the cleaver will land
+        drawArms(W, e, cam);
+        if (e.mem.mode === "swing" && e.wind) {           // the tell: red lanes where the hammer will land
           const x1 = e.face < 0 ? 0 : e.x - cam + 20, x2 = e.face < 0 ? e.x - cam - 20 : 320;
           for (const l of e.mem.lanes) { g.globalAlpha = Math.floor(W.t * 12) % 2 ? 0.55 : 0.28; R(x1, l - 6, x2 - x1, 12, "#FF3D5A"); g.globalAlpha = 1; }
         }
         for (const q of e.mem.tiles) if (q.t < 1.3) { g.globalAlpha = Math.floor(W.t * 12) % 2 ? 0.6 : 0.2; R(q.x - cam, W.floor[0] - 4, q.w, 180 - W.floor[0] + 4, "#FF3D5A"); g.globalAlpha = 1; E.ctext("DEL", q.x - cam + q.w / 2, 150, E.WHITE); }
       }
-      // heat meter, under the left HUD box and clear of the boss bar
-      const h = W.flags.heat || 0, hot = W.flags.hot, blink = Math.floor(W.t * 8) % 2;
-      R(4, 38, 70, 11, "#07040A"); E.text("HEAT", 7, 41, hot && blink ? "#FF4A55" : E.WHITE);
-      R(26, 41, 45, 5, "#3A2830"); R(26, 41, 45 * h / 100, 5, h > 80 ? (blink ? "#FFF6B0" : "#FF4A55") : h > 55 ? "#FF7A3A" : "#5FD8E8");
-      if (hot) { g.globalAlpha = 0.1 + 0.06 * blink; R(0, 52, 320, 128, "#FF3D1A"); g.globalAlpha = 1; E.ctext("OVERHEATING! USE A VALVE", 160, 124, blink ? E.GOLD : E.WHITE); }
+      if (surge(W) === "on") { g.globalAlpha = 0.1 + 0.08 * blink; R(0, 50, 320, 130, "#FF1A3A"); g.globalAlpha = 1; }
+      // heat, on the fighter: a bar over the head, sparks off the hands, a red glow when it is nearly too much
+      const h = f.heat || 0, hot = f.hot, who = people(W).length ? people(W) : W.hosts;
+      const now = zone(h);
+      for (const p of W.hosts) {                          // the blow: a white-blue star that lands, or a grey puff that does not
+        const q = p.pop; if (!q || q.t <= 0) continue;
+        const u = 1 - q.t / 0.32, qx = Math.round(q.x - cam), qy = Math.round(q.y), n = 5 + Math.round(u * 13); g.globalAlpha = 1 - u * 0.7;
+        if (q.cold) { for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) for (let i = 3; i < n; i += 2) R(qx + a * i - 1, qy + b * i - 1, 3, 3, i > n - 5 ? "#35E6FF" : "#FFFFFF"); }
+        else E.oval(qx, qy, 4 + Math.round(u * 5), 3 + Math.round(u * 4), "#6A6470");
+        g.globalAlpha = 1; E.ctext(q.cold ? "X2" : "WEAK", qx, qy + 12 + Math.round(u * 4), q.cold ? "#A6F6FF" : "#D0C8D8", q.cold ? 2 : 1);
+      }
+      for (const p of who) {
+        if (p.down || p.fall > 0) continue;
+        // the fists themselves: ice blue, plain, or smouldering
+        if (!(e && !e.dead) && W.locked && now !== "warm") {
+          const sw = p.act && p.t < 0.22, ph = Math.floor(W.t * 6) % 2, low = p.act === "kick" || p.act === "jumpkick";
+          for (const s of sw ? [1] : [1, -1]) {
+            const fx = Math.round(p.x - cam) + p.face * (sw ? 25 : s > 0 ? 11 : 3), fy = Math.round(p.y - p.z) - (sw ? (low ? 26 : 36) : s > 0 ? 42 : 36), c = now === "cold" ? "#35E6FF" : "#FF3D1A";
+            g.globalAlpha = now === "cold" ? 0.45 : 0.4; E.oval(fx, fy, sw ? 8 : 4 + ph, sw ? 7 : 4 + ph, c); g.globalAlpha = 1;
+            if (now === "cold") { R(fx - 1, fy - 1, 3, 3, "#FFFFFF"); if (sw) { g.globalAlpha = 0.6; R(fx - (p.face > 0 ? 20 : -4), fy - 1, 16, 3, "#A6F6FF"); g.globalAlpha = 1; } }
+            else for (let i = 0; i < 3; i++) { const u = (W.t * 1.1 + i * 0.33) % 1; g.globalAlpha = 0.6 * (1 - u); R(fx - 1 + Math.sin(u * 5 + i) * 3, fy - 4 - u * 16, 3, 3, "#8A8098"); g.globalAlpha = 1; }
+          }
+        }
+        const x = Math.round(p.x - cam), y = Math.round(p.y - p.z);
+        if (h > 45) { g.globalAlpha = hot ? 0.3 + 0.12 * blink : (h - 45) / 260; E.oval(x, y - 34, 15, 32, "#FF3D1A"); g.globalAlpha = 1; }
+        for (let i = 0; i < Math.floor(h / 9); i++) { const u = (W.t * 1.4 + i * 0.37) % 1; g.globalAlpha = 1 - u; R(x - 13 + (i * 11) % 27, y - 30 - u * 36, 2, 3, i % 2 ? "#FFD166" : "#FF7A3A"); g.globalAlpha = 1; }
+        if (h < 2 && !hot && (!W.locked || W.bossFight())) continue;
+        const by = Math.max(52, y - 80), w = 32, c = hot ? (blink ? "#FFF6B0" : "#FF4A55") : now === "hot" ? (blink ? "#FFB43D" : "#FF4A55") : now === "warm" ? "#FFB43D" : "#35E6FF", grow = f.kick > 0 ? 1 : 0;
+        R(x - w / 2 - 2, by - 1 - grow, w + 4, 7 + grow * 2, "#07040A"); R(x - w / 2, by + 1, w, 3, "#3A2830"); R(x - w / 2, by + 1, w * h / 100, 3, c); R(x - w / 2 + Math.round(w * COLD / 100), by + 1, 1, 3, "#07040A"); R(x - w / 2 + Math.round(w * WARM / 100), by + 1, 1, 3, "#07040A"); R(x + w / 2 + 2, by - 1, 2, 7, "#FF4A55");
+        R(x - w / 2 - 9, by - 2, 7, 9, "#07040A"); R(x - w / 2 - 8, by + 2, 5, 4, c); R(x - w / 2 - 7, by, 3, 2, c); R(x - w / 2 - 6, by - 1, 1, 1, c); R(x - w / 2 - 6, by + 4, 1, 2, "#FFF6B0");
+        if (hot) E.ctext("OVERHEATED", x, by - 8, c); else if (f.dir < 0 && h > 6 && (f.away > 0.5 || f.windy)) for (let k = 0; k < 2; k++) { const v = by + 7 + ((Math.floor(W.t * 8) + k * 3) % 6); R(x - 5 + k * 8, v, 3, 1, E.CY); R(x - 4 + k * 8, v + 1, 1, 1, E.CY); }
+        // overheated with coolant ready: arrows on the floor to the valve
+        const v = (hot || h > WARM) && live(W, "furvalve").find((q) => !q.hidden);
+        if (v) { const vx = v.x - cam, s = Math.sign(vx - x), n = Math.abs(vx - x); for (let i = 18 + (Math.floor(W.t * 30) % 14); i < n - 8; i += 14) { const yy = p.y + (v.y - p.y) * (i / n); for (let k = 0; k < 4; k++) { R(x + s * (i - k), yy - k, 2, 1, E.CY); R(x + s * (i - k), yy + k, 2, 1, E.CY); } } }
+      }
+      if (e && !e.dead) drawBars(W, e, cam);
+      if (hot) { g.globalAlpha = 0.1 + 0.06 * blink; R(0, 52, 320, 128, "#FF3D1A"); g.globalAlpha = 1; }
     },
   });
 })();
@@ -13605,9 +16705,17 @@ window.EKit || (window.EKit = (function () {
   let g;
   const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
   const box = (x, y, w, h, c) => { R(x - 1, y - 1, w + 2, h + 2, INK); R(x, y, w, h, c); };
+  /* the stage sets window.BLACKOUT_RIM (a colour) just before a bug is drawn: a bright outline that keeps it readable in the dark */
+  let buf = null;
   const reg = (name, fn) => {
     (window.ENEMIES = window.ENEMIES || {})[name] = { anims: { idle: 4, walk: 4, attack: 6, hurt: 2, die: 8 }, draw: (ctx, anim, f, x, y, face) => {
-      g = ctx; const a = g.globalAlpha; if (anim === "die") { g.globalAlpha = a * Math.max(0.1, 1 - f / 8); y -= f * 2; }
+      g = ctx; const a = g.globalAlpha, rim = anim !== "die" && window.BLACKOUT_RIM; if (anim === "die") { g.globalAlpha = a * Math.max(0.1, 1 - f / 8); y -= f * 2; }
+      if (rim) {
+        if (!buf) { buf = document.createElement("canvas"); buf.width = 100 * E.SS; buf.height = 84 * E.SS; buf.getContext("2d").scale(E.SS, E.SS); }
+        const s = buf.getContext("2d"), was = E.g; s.globalCompositeOperation = "source-over"; s.clearRect(0, 0, 100, 84); g = E.g = s; fn(anim, f, 50, 78, face || -1); g = ctx; E.g = was;
+        s.globalCompositeOperation = "source-in"; s.fillStyle = rim; s.fillRect(0, 0, 100, 84);
+        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) g.drawImage(buf, Math.round(x) - 50 + dx, Math.round(y) - 78 + dy, 100, 84);
+      }
       fn(anim, f, x, y, face || -1); g.globalAlpha = a; } };
   };
   const legs = (x, y, anim, f, gap) => { for (const s of [-1, 1]) { const l = anim === "walk" && (f + (s > 0 ? 0 : 2)) % 4 < 2 ? 3 : 0; box(x + s * gap - 2, y - 9, 3, 9 - l, "#4A4A70"); box(x + s * gap - 3, y - 3 - l, 7, 3, "#8A97DE"); } };
@@ -13783,277 +16891,558 @@ window.EKit || (window.EKit = (function () {
 
 ;
 /* stages/v2-blackout.js */
-/* Level "Blackout": the November office-suite outage, parody MACROHARD 364.
-   Level mechanic: the lights die. Bugs speed up in the dark; punch a wall breaker to bring power back. */
+/* Level "Blackout": the November office-suite outage, parody MACROHARD 364. Level mechanic: go quiet.
+   In the dark the bugs hunt by sound. Swings, landings, dodges, dashes and thrown things ring; walking is silent.
+   A hit from behind on a bug that does not know you are there counts three times. A breaker lights one side of the room.
+   Boss: the Blackout Colossus. Hide from its searchlights and restart four breakers; only full power opens it. */
 (function () {
-  const { clamp } = E;
-  const R = (x, y, w, h, c) => E.R(x, y, w, h, c);
-  const INK = "#05070D", HP = 120, P2 = 80, P3 = 40;
-  const BREAKERS = [520, 880, 1210];
+  const { clamp } = E, W0 = E.world;
+  const R = (x, y, w, h, c) => E.R(x, y, w, h, c), sgn = (v) => (v < 0 ? -1 : 1);
+  const INK = "#05070D", RED = "#FF3D5A", HP = 120, P2 = 80, P3 = 40;
+  const helper = (h) => E.hosts.helper(h), human = (W) => W.hosts.some((h) => !h.cpu);
+  const boss = (W) => W.foes.find((e) => e.def.boss && !e.dead);
+  const tip = (W, s, col = E.WHITE, life = 2.6) => W.say(s, 0, 0, col, life);
 
-  /* ---------- pests ---------- */
+  /* ---------- sound ---------- */
+  const LOUD = { punch: 88, kick: 96, jumpkick: 70, land: 70, dodge: 66, glass: 74, crash: 150, power: 330 };
+  /* soft = made by the computer partner: only bugs that are already hunting turn to it, so it never spoils a sneak */
+  function noise(W, x, y, r, by) {
+    const f = W.flags.bo; if (!f) return; const soft = !!(by && helper(by));
+    f.rings.push({ x, y, r: soft ? r * 0.6 : r, t: 0, soft });
+    if (by && !soft) { f.loud = W.t; f.still[by.i] = 0; }
+    const b = boss(W); if (b) { hearBoss(W, b, x, soft); return; }
+    for (const e of W.foes) {
+      const m = e.mem; if (e.dead || e.thrown || !m.mode || (soft && m.mode === "calm")) continue;
+      if (Math.hypot(e.x - x, (e.y - y) * 2) > r * (m.mode === "calm" ? e.def.ears : 1)) continue;
+      m.goal = { x: clamp(x, W.camX + 44, W.camX + 274), y };
+      if (m.mode === "calm" || m.mode === "look") { m.mode = "hear"; m.t = e.def.react * (m.known > 0 ? 0.8 : 1); m.late = 0.26; }           // late: the swing that made the noise lands before it turns
+    }
+  }
+  function drawRings(W, g) {
+    for (const q of W.flags.bo.rings) {
+      const u = q.t / 0.6, x = q.x - W.camX, k = Math.min(1, u * 1.6), rx = q.r * k, ry = rx * 0.42; g.globalAlpha = 1 - u * u;
+      const n = 26 + (rx | 0) * 2; for (let i = 0; i < n; i++) { const a = (i / n) * 6.283, py = q.y + Math.sin(a) * ry; if (py > 119) R(x + Math.cos(a) * rx, py, 2, q.soft ? 1 : 2, q.soft ? E.PINK : i % 6 ? E.GOLD : "#FFFFFF"); }
+      g.globalAlpha = 1;
+    }
+  }
+
+  /* ---------- the bugs ---------- */
+  const ZONES = [                                                             // each breaker lights one side of its room
+    { x: 912, a: 780, b: 940, dir: -1, sec: 2 }, { x: 968, a: 940, b: 1100, dir: 1, sec: 2 },
+    { x: 1212, a: 1070, b: 1238, dir: -1, sec: 3 }, { x: 1264, a: 1238, b: 1390, dir: 1, sec: 3 }];
+  const GLASS = [[1228, 1264], [1302, 1332]];
+  const lit = (W, x) => { const z = W.flags.bo.zone; return !!z && x > z.a && x < z.b; };
+  const sees = (W, e) => (lit(W, e.x) && !(e.mem.daze > 0) ? W.standing().filter((h) => lit(W, h.x) && !(helper(h) && human(W) && W.hosts.some((q) => !q.cpu && !q.down && lit(W, q.x)))).sort((a, b) => Math.abs(a.x - e.x) - Math.abs(b.x - e.x))[0] : null);
+  const unaware = (e) => { const m = e.mem; return m.daze > 0 || (!m.sees && !(m.known > 0)); };
+  const inside = (W, x) => clamp(x, W.camX + 46, W.camX + 274);
+
   const envelope = (g, x, y) => { R(x - 8, y - 6, 16, 11, INK); R(x - 7, y - 5, 14, 9, "#F4F1EA"); for (let i = 0; i < 5; i++) { R(x - 6 + i, y - 4 + i, 1, 1, "#8A94B0"); R(x + 5 - i, y - 4 + i, 1, 1, "#8A94B0"); } R(x - 1, y, 3, 3, "#E0324B"); };
-  const send = (W, x, y, dir, vx = 100, dmg = 13) => W.shoot({ x, y, vx: dir * vx, dmg, h: 26, draw: envelope });
-  function mail(e, W, dt) {
-    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return; const dx = t.x - e.x; e.face = dx < 0 ? -1 : 1;
-    const inside = e.x > W.camX + 18 && e.x < W.camX + 302;
-    if (m.more > 0 && (m.wait -= dt) <= 0) { m.more--; m.wait = 0.35; send(W, e.x + e.face * 18, e.y, e.face); E.sfx("packet"); }
-    if (inside && Math.abs(t.y - e.y) < 7 && e.cool <= 0) return F.windup(e, 0.6, () => { e.cool = 2.6; m.more = 2; m.wait = 0; });
-    let tx = e.x; if (!inside) tx = W.camX + (e.x < W.camX + 160 ? 34 : 286); else if (Math.abs(dx) > 110) tx = t.x; else if (Math.abs(dx) < 60) tx = e.x - e.face * 20;
-    F.move(e, clamp(tx, W.camX + 20, W.camX + 300), t.y, e.def.speed, dt);
+  function swing(e, W) {
+    const F = E.foes, d = e.def, m = e.mem;
+    F.windup(e, d.windup, () => { E.sfx("slam"); F.strike(e, d.reach, d.dmg, 13); e.cool = 0.9; m.mode = "look"; m.t = 1.5; m.flip = false; }, F.ahead(e, d.reach));
   }
-  function frozen(e, W, dt) {
-    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
-    if (m.hang > 0) { m.hang -= dt; e.need = null; e.anim = "hurt"; e.animFrame = 1; return; }
-    e.anim = null; e.need = "behind";
-    const dx = t.x - e.x; if ((m.turn = (m.turn || 0) - dt) <= 0) { m.turn = 0.8; e.face = dx < 0 ? -1 : 1; }        // slow to turn
-    if (Math.abs(dx) < 46 && Math.abs(t.y - e.y) < 10 && e.cool <= 0) return F.windup(e, 0.6, () => { e.cool = 1.8; E.sfx("slam"); F.strike(e, 48, 14, 13); m.hang = 1.2; W.say("NOT RESPONDING", e.x, e.y - 70, E.CY, 1); }, F.ahead(e, 46));
-    F.move(e, t.x - e.face * 30, t.y, e.def.speed, dt);
+  function bug(e, W, dt) {
+    const F = E.foes, m = e.mem, d = e.def;
+    m.known = Math.max(0, (m.known || 0) - dt); e.anim = null; e.need = "behind"; m.sees = false; if (d.noThrow) e.wobble = 0;
+    if (m.daze > 0) { m.daze -= dt; e.anim = "hurt"; e.animFrame = 1; e.moving = true; if (e.type === "v2-blackout-frozen") return; e.need = null; return; }
+    const seen = sees(W, e);
+    if (seen) {                                                               // in the light: an ordinary fight, and it knows where you are
+      m.sees = true; m.mode = "look"; m.t = 0.8; m.flip = true; if (e.type !== "v2-blackout-frozen") e.need = null;
+      if ((m.turn = (m.turn || 0) - dt) <= 0) { m.turn = d.react; e.face = sgn(seen.x - e.x); }
+      const dx = Math.abs(seen.x - e.x), lane = Math.abs(seen.y - e.y);
+      if (e.cool <= 0 && lane < 9 && dx < d.reach - 6) return swing(e, W);
+      if (d.letters && e.cool <= 0 && lane < 7 && dx > 70) return F.windup(e, 0.7, () => { e.cool = 2; E.sfx("packet"); W.shoot({ x: e.x + e.face * 18, y: e.y, vx: e.face * 100, dmg: 9, h: 26, draw: envelope }); });
+      F.move(e, inside(W, seen.x - e.face * (d.reach - 16)), seen.y, d.hunt, dt); e.moving = true; return;
+    }
+    // walked straight into somebody
+    const bump = W.standing().find((h) => !(helper(h) && m.mode === "calm") && (h.x - e.x) * e.face > -2 && (h.x - e.x) * e.face < (m.mode === "calm" ? 24 : 34) && Math.abs(h.y - e.y) < 9 && h.z < 20);
+    if (bump && !d.sleeps && e.cool <= 0) { if (m.mode === "calm") { E.sfx("split"); W.say("!?", e.x, e.y - d.tall - 14, RED, 0.6); } m.known = 1.5; return swing(e, W); }
+    // never with its back to the edge of the screen: there must always be a way round it
+    if (e.entered && m.mode !== "calm" && Math.abs(inside(W, e.x) - e.x) > 2) { const x = inside(W, e.x); if (m.mode !== "look") e.face = sgn(x - e.x); F.move(e, x, e.y, d.hunt, dt); if (m.mode === "look") m.t -= dt; return; }
+    if (m.mode === "hear") {
+      if (d.sleeps && !m.awake) { m.awake = true; E.sfx("split"); W.say("IT WOKE UP", e.x, e.y - 40, E.LIME, 0.9); W.burst(e.x, e.y - 10, 16, ["#8AC0A0", "#C6FF3D"]); }
+      m.late = (m.late || 0) - dt; if ((m.t -= dt) < d.react * 0.5 && m.late <= 0) e.face = sgn(m.goal.x - e.x);
+      if (m.t <= 0) m.mode = "go";
+    } else if (m.mode === "go") {
+      const g = m.goal, dx = g.x - e.x; if (Math.abs(dx) > 3) e.face = sgn(dx);
+      if (Math.abs(dx) < 26 && Math.abs(g.y - e.y) < 6) { if (e.cool <= 0) return swing(e, W); }
+      else F.move(e, Math.abs(dx) < 24 ? e.x : g.x, g.y, d.hunt, dt);
+    } else if (m.mode === "look") {
+      if (!m.flip && m.t < 0.7) { m.flip = true; e.face = -e.face; }
+      if ((m.t -= dt) <= 0) { m.mode = "calm"; m.wait = 0; m.nap = 2; }
+    } else {
+      const p = m.post;
+      if (d.sleeps) { if (m.awake && (m.nap -= dt) <= 0) m.awake = false; if (!m.awake) { e.anim = "idle"; e.need = null; } }
+      else if (Math.abs(p.y - e.y) > 3 || e.x < p.a - 4 || e.x > p.b + 4) { const tx = clamp(e.x, p.a, p.b); if (Math.abs(tx - e.x) > 3) e.face = sgn(tx - e.x); F.move(e, tx, p.y, e.entered ? d.speed * 1.5 : 44, dt); }
+      else if (p.a === p.b) e.face = p.f;
+      else if (m.wait > 0) { if ((m.wait -= dt) <= 0) e.face = -e.face; }
+      else { const to = e.face > 0 ? p.b : p.a; if (Math.abs(to - e.x) < 3) m.wait = 1.1; else F.move(e, to, p.y, d.speed, dt); }
+    }
+    if (!e.entered) e.moving = true;                                          // still off screen: stay at the post, do not drift in
   }
-  const frozenHit = (e, h, move, dmg, W, behind) => {
-    if (behind || e.mem.hang > 0 || e.stun > 0 || move === "special" || move === "throw") return dmg;
-    E.sfx("block"); W.burst(e.x + e.face * 16, e.y - 34, 6, [E.CY, E.WHITE]); W.say("FROZEN SHIELD", e.x, e.y - 72, E.WHITE, 0.5); return false;
-  };
-  function sleeper(e, W, dt) {
-    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
-    if (!m.awake) {
-      e.anim = "idle";
-      if (m.left == null) m.left = 5;
-      if (Math.abs(t.x - e.x) < 70) m.left -= dt * 3; else m.left -= dt;
-      if (m.left <= 0 || e.hp < e.max) { m.awake = true; e.anim = null; e.cool = 0.4; E.sfx("split"); W.say("IT HATCHED!", e.x, e.y - 40, E.LIME, 0.8); W.burst(e.x, e.y - 10, 16, ["#8AC0A0", "#C6FF3D"]); }
+  function bugHit(e, h, move, dmg, W) {
+    const m = e.mem, back = (h.x - e.x) * e.face < 0, asleep = e.def.sleeps && !m.awake, hid = unaware(e) && move !== "special", frozen = e.type === "v2-blackout-frozen", mine = helper(h);
+    if (!back && !mine && !hid && !m.sees && E.diff.soft) {                      // from the front it still counts, just less than from behind
+      m.known = 2.4; W.stats.fronts = (W.stats.fronts || 0) + 1; if (W.stats.fronts % 8 === 3) tip(W, "HITS FROM BEHIND HURT MORE", E.GOLD);
+      return dmg * E.diff.by(0.7, 0.5, 0, 0);
+    }
+    if (frozen && !back && !mine && E.diff.soft) { m.known = 2.4; return dmg * E.diff.by(0.7, 0.5, 0, 0); }
+    if (frozen && !back) { E.sfx("block"); W.burst(e.x + e.face * 16, e.y - 34, 6, [E.CY, E.WHITE]); W.say("BLOCKED", e.x, e.y - 72, E.WHITE, 0.5); m.known = 1.5; if (!mine && W.t - (W.flags.bo.told || -9) > 6) { W.flags.bo.told = W.t; tip(W, "NOT RESPONDING: ONLY ITS BACK IS OPEN", E.CY); } return false; }
+    m.known = 2.4;
+    if (mine) return back ? dmg * 0.4 : false;
+    if (hid && (back || asleep || m.daze > 0)) { m.daze = 0; W.stats.sneaks = (W.stats.sneaks || 0) + 1; E.sfx("slam"); W.impact(0.09, 3); W.say("SNEAK X3", e.x, e.y - e.def.tall - 12, E.GOLD, 0.9); W.burst(e.x, e.y - 30, 18, [E.GOLD, "#FFFFFF"]); return dmg * 3; }
+    if (back) return dmg;
+    if (m.sees) return dmg;                                                   // in the light it is an ordinary fight
+    W.stats.fronts = (W.stats.fronts || 0) + 1; E.sfx("block"); W.burst(e.x + e.face * 14, e.y - 32, 5, [E.GOLD, E.WHITE]); W.say("BRACED", e.x, e.y - e.def.tall - 12, E.WHITE, 0.5);
+    if (W.stats.fronts % 6 === 2) tip(W, "IT HEARD YOU AND BRACED. STEP AWAY, GET BEHIND", E.GOLD);
+    return false;
+  }
+  const RIM = { calm: "#7FE3FF", hunt: "#FFD166", red: "#FF5A6E", daze: "#FFFFFF" };
+  function bugUnder(e, g, x, y, W) {
+    const m = e.mem; if (e.dead || !m.mode) { window.BLACKOUT_RIM = null; return; }
+    window.BLACKOUT_RIM = m.daze > 0 ? RIM.daze : e.wind || m.sees ? RIM.red : m.mode === "calm" ? RIM.calm : RIM.hunt;
+    if (e.wind) { const r = e.def.reach; R(e.face > 0 ? x : x - r, y - 4, r, 8, Math.floor(W.t * 14) % 2 ? "rgba(255,61,90,.55)" : "rgba(255,61,90,.25)"); }
+    else if (unaware(e) && !(m.daze > 0) && !(e.def.sleeps && !m.awake)) {    // where to stand: a mark on the floor behind it
+      const near = W.hosts.some((h) => !helper(h) && !h.down && Math.abs(h.x - e.x) < 90), bx = x - e.face * (e.def.hw + 14);
+      if (near) { const c = Math.floor(W.t * 5) % 2 ? E.LIME : "#7FA82A"; for (const s of [-1, 1]) { R(bx + s * 8 - 1, y - 4, 2, 8, c); R(bx + s * 8 - (s > 0 ? 4 : 0), y - 4, 4, 1, c); R(bx + s * 8 - (s > 0 ? 4 : 0), y + 3, 4, 1, c); } }
+    }
+  }
+  function bugOver(e, g, x, y, W) {
+    window.BLACKOUT_RIM = null; const m = e.mem; if (e.dead || !m.mode || e.wind) return; const top = y - e.def.tall - 20;
+    if (m.daze > 0) for (let k = 0; k < 3; k++) { const a = W.t * 5 + k * 2.1; R(x + Math.cos(a) * 12 - 1, top + 12 + Math.sin(a) * 4, 3, 3, k ? E.GOLD : "#FFFFFF"); }
+    else if (m.mode === "hear") E.ctext("?", x, top, E.GOLD, 2);
+    else if (m.mode === "go") E.ctext("?", x, top, Math.floor(W.t * 6) % 2 ? E.GOLD : "#FF9A2E", 2);
+  }
+
+  /* who waits where. a..b = beat of the patrol, f = facing for one that stands still */
+  const M = "v2-blackout-mail", FZ = "v2-blackout-frozen", SL = "v2-blackout-sleeper";
+  const POSTS = [
+    [{ t: M, a: 310, b: 375, y: 148 }],
+    [{ t: M, a: 612, b: 612, y: 138, f: -1 }, { t: M, a: 650, b: 650, y: 152, f: 1 }, { t: M, a: 690, b: 690, y: 164, f: -1 }],
+    [{ t: FZ, a: 850, b: 930, y: 150 }, { t: FZ, a: 990, b: 1055, y: 140 }, { t: M, a: 1000, b: 1050, y: 164 }],
+    [{ t: SL, a: 1212, b: 1212, y: 160, f: -1 }, { t: M, a: 1280, b: 1290, y: 140 }, { t: SL, a: 1346, b: 1346, y: 144, f: -1 }, { t: FZ, a: 1310, b: 1340, y: 162 }]];
+  const post = (a, b, y, f) => ({ a, b, y, f: f || -1 });
+  function station(W, n) {
+    for (const p of POSTS[n] || []) { const e = E.foes.spawn(p.t, { x: (p.a + p.b) / 2, y: p.y }); e.mem.post = post(p.a, p.b, p.y, p.f); e.face = p.f || -1; }
+  }
+  const wave = (type, side, a, b, y) => ({ type, side, y, post: post(a, b, y) });
+  function born(e, W) { const p = e.def.sleeps ? null : ROUTES[W.flags.bo.born++ % ROUTES.length]; Object.assign(e.mem, { mode: "calm", post: { a: inside(W, W.camX + (p ? p[0] : 160)), b: inside(W, W.camX + (p ? p[1] : 160)), y: p ? p[2] : 150, f: -1 }, known: 0, wait: 0 }); }
+  const ROUTES = [[190, 270, 138], [60, 130, 162], [170, 240, 164], [50, 120, 138]];
+
+  /* ---------- breakers, glass, lights in the rooms ---------- */
+  function rooms(W, dt) {
+    const f = W.flags.bo, z = f.zone;
+    if (z && (z.left -= dt) <= 0) { f.zone = null; E.sfx("down"); }
+    if (W.sIdx === 2 && W.locked && !f.lamp && human(W) && (f.wait = (f.wait || 0) + dt) > 6) { f.lamp = true; tip(W, "PUNCH A WALL BREAKER: LIGHT ONE SIDE, DAZZLE IT", "#FFF6B0", 3); }
+    f.lift = clamp(f.lift + (f.zone ? 6 : -4) * dt, 0, 1);
+    for (const h of W.hosts) {
+      if (h.act && !h.act0) h.fresh = true; h.act0 = h.act;
+      if (h.act && h.fresh && !h.down && !(h.cpu && human(W)) && h.y < W.floor[0] + 20) {
+        const b = ZONES.find((b) => b.sec === W.sIdx && Math.abs(h.x + h.face * 8 - b.x) < 22);
+        if (b && !f.zone) { h.fresh = false; light(W, b); }
+      }
+      // glass on the carpet
+      if (!h.down && h.moving && W.onGround(h) && !helper(h) && GLASS.some(([a, b]) => h.x > a && h.x < b) && (f.crunch[h.i] = (f.crunch[h.i] || 0) - dt) <= 0) { f.crunch[h.i] = 0.42; E.sfx("crack"); noise(W, h.x, h.y, LOUD.glass, h); W.burst(h.x, h.y - 2, 5, ["#EAF6FF", "#9BE8FF"]); }
+      // nobody can wait it out: stand about too long and one of them comes looking
+      f.still[h.i] = h.moving || h.down || !W.locked ? 0 : (f.still[h.i] || 0) + dt;
+      if (f.still[h.i] > 7 && !helper(h)) {
+        f.still[h.i] = 2; const e = W.foes.filter((e) => !e.dead && e.mem.mode === "calm").sort((a, b) => Math.abs(a.x - h.x) - Math.abs(b.x - h.x))[0];
+        if (e) { e.mem.goal = { x: clamp(h.x, W.camX + 44, W.camX + 274), y: h.y }; e.mem.mode = "hear"; e.mem.t = 0.6; }
+      }
+    }
+    // the partner fights only once the noise has started, and slips back into the dark when it stops
+    const free = !human(W) || (W.t - f.loud < 3.2 && W.foes.some((e) => e.mem.mode && e.mem.mode !== "calm"));
+    for (const e of W.foes) if (!e.def.boss) e.def.leave = !free;
+    f.free = free;
+  }
+  function light(W, b) {
+    const f = W.flags.bo; f.zone = { a: b.a, b: b.b, dir: b.dir, left: 7 }; E.sfx("revive"); W.stats.lit = (W.stats.lit || 0) + 1; let n = 0;
+    for (const e of W.foes) if (!e.dead && e.mem.mode && lit(W, e.x)) { e.mem.daze = 2.8; e.wind = null; e.threat = null; n++; }
+    W.say(n ? "DAZZLED!" : "LIGHT ON", (b.a + b.b) / 2, 70, "#FFF6B0", 1.2);
+    if (!f.lit) { f.lit = f.lamp = true; tip(W, "LIGHT DAZZLES THEM. THEN THEY SEE YOU", "#FFF6B0", 3); }
+  }
+
+  /* ---------- the computer's part in the rooms ---------- */
+  function sneaker(h, W, partner) {
+    const f = W.flags.bo;
+    if (helper(h)) {
+      if (f.free) return null;
+      const s = partner.face || 1; let x = partner.x - s * 36; if (x < W.camX + 18) x = partner.x + 36;
+      for (const e of W.foes) if (!e.dead && Math.abs(e.x - x) < 34 && Math.abs(e.y - partner.y) < 16) x = partner.x + (x < partner.x ? -18 : 18);
+      return { x: clamp(x, W.camX + 16, W.camX + 304), y: clamp(partner.y + (partner.y > 150 ? -9 : 9), W.floor[0], W.floor[1]), tol: 9, face: s };
+    }
+    const all = W.foes.filter((e) => !e.dead && !e.thrown && e.x > W.camX + 6 && e.x < W.camX + 314 && (e.entered || W.locked)); if (!all.length) return null;
+    const e = all.sort((a, b) => Math.hypot(a.x - h.x, a.y - h.y) - Math.hypot(b.x - h.x, b.y - h.y))[partner.cpu && !partner.down && h.i && all.length > 1 ? 1 : 0];
+    if (all.length === 1 && h.i && partner.cpu && !partner.down) return { x: clamp(partner.x - 50 * sgn(e.x - partner.x), W.camX + 16, W.camX + 304), y: e.y > 149 ? 134 : 165, tol: 9, face: sgn(e.x - h.x) };
+    const d = e.def.hw + 15, s = e.def.sleeps && !e.mem.awake ? sgn(h.x - e.x) : -e.face; let x = e.x + s * d, y = e.y;
+    if ((h.x - e.x) * s < 0 && Math.abs(h.y - e.y) < 17) { y = e.y + (e.y > 149 ? -19 : 19); if (Math.abs(h.y - y) > 4) x = h.x; }     // round it, not through it
+    x = clamp(x, W.camX + 14, W.camX + 306); const ok = (h.x - e.x) * s > 0;
+    return { x, y: clamp(y, W.floor[0], W.floor[1]), tol: 5, face: sgn(e.x - h.x), act: ok ? "kick" : null, wait: 0.45 };
+  }
+
+  /* ---------- THE BLACKOUT COLOSSUS ---------- */
+  /* Everything on the roof is in screen x (the camera is locked). A light is a band across the lanes, leaning away from its head;
+     a cooling unit throws a shadow of the same slant. */
+  /* on a phone the right-hand lane moves left, out from under KICK and JUMP, and the rest closes up with it */
+  const UX = [66, 160, 254], BX = [113, 207], layout = () => { Object.assign(UX, E.touch ? [58, 143, 226] : [66, 160, 254]); Object.assign(BX, E.touch ? [106, 182] : [113, 207]); };
+  const QUIET = 0.9, SHADE = 16, BEAM = 21;
+  const LIVES = 2;                                                          // how often the partner can pick a player up in this fight
+  const grace = () => E.diff.by(1.1, 0.8, 0.55, 0.55);                       // seconds in the light before it fires
+  const lean = (x, y) => x + (x - 160) * 0.22 * (y - 149) / 46;
+  const phase = (e) => (e.hp > P2 ? 1 : e.hp > P3 ? 2 : 3);
+  const SWEEP = [0, 47, 50, 42], needs = (m) => (E.diff.by([0, 2, 2, 1], [0, 3, 2, 2]) || (m.duo ? [0, 3, 3, 2] : [0, 4, 3, 2]))[m.p];
+  /* in the last phase one breaker still holds, and cannot trip */
+  const setBreakers = (p, spare) => [[BX[0], 134], [BX[0], 165], [BX[1], 165], [BX[1], 134]].map(([x, y]) => ({ x, y, n: 0, on: false, shake: 0 })).map((q, i) => (p === 3 && (i === 3 || (i === 1 && spare)) ? Object.assign(q, { on: true }) : q));
+  const powered = (m) => m.br.filter((q) => q.on).length;
+  function setup(e, W) {
+    layout(); Object.assign(e, { hidden: true, entered: true });
+    Object.assign(e.mem, { mode: "intro", t: 3, p: 1, duo: W.hosts.every((h) => !h.cpu), beams: [], br: setBreakers(), order: [], rang: [], units: UX.map((x) => ({ x, state: "up", t: 0 })), camp: [0, 0], at: [-1, -1], decoy: 3, falls: 0, eye: 0, tiles: [], out: [0, 0], fails: 0 });
+    W.flags.city = 0;
+  }
+  const shadowAt = (m, x, y) => m.units.findIndex((u) => u.state !== "gone" && Math.abs(x - lean(u.x, y)) < SHADE);
+  const hiding = (W, m, h) => shadowAt(m, h.x - W.camX, h.y);
+  const inBeam = (W, b, h) => b.on > 0.9 && Math.abs(h.x - W.camX - lean(b.x, h.y)) < BEAM;
+  function startLights(e, W) {
+    const m = e.mem, p = m.p, h = W.standing().find((h) => !h.cpu) || W.standing()[0], far = h && h.x - W.camX < 160 ? 1 : -1;
+    const mk = (s) => ({ x: 160 + s * 150, v: -s, mode: "sweep", t: 0, on: 0, charge: 0, h: null });
+    m.beams = p === 1 ? [mk(far)] : [mk(far), mk(-far)]; m.mode = "hunt"; m.t = 0;
+  }
+  function hearBoss(W, e, x, soft) {
+    const m = e.mem; if (m.p !== 3 || m.mode !== "hunt" || soft) return; const sx = x - W.camX;
+    const b = m.beams.filter((b) => b.mode === "sweep" || b.mode === "sound").sort((a, c) => (c.mode === "sound") - (a.mode === "sound") || Math.abs(a.x - sx) - Math.abs(c.x - sx))[0];
+    if (b) { if (b.mode !== "sound") { E.sfx("warn"); b.lag = 0.3; } b.mode = "sound"; b.to = clamp(sx, 10, 310); b.t = 2; }
+  }
+  function trip(W, m) {                                                       // the last breaker fixed goes out again
+    const i = m.order.pop(); if (i == null) return; const q = m.br[i]; q.on = false; q.n = 0; q.shake = 0.5; W.burst(q.x + W.camX, q.y - 14, 18, [RED, E.GOLD]); W.say("TRIPPED", q.x + W.camX, q.y - 34, RED, 1);
+  }
+  function fire(W, m, b, h) {
+    b.mode = "rest"; b.t = 1.1; b.charge = 0; b.v = b.x > 160 ? -1 : 1; m.fails++; m.bolt = { x: h.x - W.camX, y: h.y, t: 0.22 }; b.h = null;
+    E.sfx("zap"); E.sfx("slam"); W.burst(h.x, h.y - 20, 40, ["#FFFFFF", E.CY, E.GOLD]);
+    const had = h.hp; E.hosts.damage(h, helper(h) ? 29 : 20, h.x - W.camX < 160 ? 1 : -1, true); W.stats.bolts = (W.stats.bolts || 0) + (h.hp < had ? 1 : 0);
+    if (h.hp > 0) h.inv = Math.min(h.inv, 1.3);
+    if (!E.diff.by(1, 0, 0, 0)) trip(W, m); if (!E.diff.soft && m.p < 3 && W.t - (m.last || -99) < 9) trip(W, m); m.last = W.t;           // caught twice in a row: two go out
+    if (m.fails % 3 === 1) tip(W, "SEEN! STAND IN A SHADOW BEFORE THE LIGHT", "#FFF6B0");
+  }
+  function beams(e, W, dt) {
+    const m = e.mem; let eye = 0;
+    for (const h of W.hosts) {                                                // it looks at whoever fell, so picking them up is a risk too
+      if (h.down && !h.lay && m.beams.length) { const x = h.x - W.camX, b = m.beams.slice().sort((a, c) => Math.abs(a.x - x) - Math.abs(c.x - x))[0]; b.mode = "sound"; b.to = clamp(x, 10, 310); b.t = 3 + Math.abs(b.to - b.x) / 118; b.lag = 0.6; b.charge = 0; }
+      if (h.down && !h.lay && human(W) && W.hosts.some(helper) && !h.cpu && ++m.falls > LIVES) { const j = W.hosts.find(helper); if (!j.down) { j.inv = 0; j.buffs = { patch: 0, fire: 0, backup: 0 }; j.fall = 0; E.hosts.damage(j, 999, 0, true); } W.flags.bo.why = true; }
+      if (!h.down && h.lay && helper(W.hosts[1 - h.i])) tip(W, m.falls < LIVES ? "JOÃO CAN PICK YOU UP ONCE MORE" : "JOÃO CANNOT PICK YOU UP AGAIN", E.PINK);
+      h.lay = !!h.down;
+    }
+    for (const b of m.beams) {
+      b.on = Math.min(1, b.on + dt * 1.2);
+      const prey = b.on > 0.9 && b.mode !== "rest" && b.mode !== "lure" ? W.standing().filter((h) => !(h.inv > 0) && !(h.fall > 0) && (!helper(h) || W.hosts[1 - h.i].down) && inBeam(W, b, h) && hiding(W, m, h) < 0)[0] : null;
+      if (prey) {
+        if (b.h !== prey) { if (b.charge <= 0) E.sfx("warn"); b.h = prey; }
+        b.charge += dt; b.x += clamp(prey.x - W.camX - lean(b.x, prey.y), -52 * dt, 52 * dt);
+        eye = Math.max(eye, b.charge > grace() * 0.55 ? 2 : 1);
+        if (b.charge >= grace()) { fire(W, m, b, prey); eye = 2; }
+        continue;
+      }
+      b.h = null; b.charge = Math.max(0, b.charge - dt * 1.6);
+      if (b.mode === "rest") { if ((b.t -= dt) <= 0) b.mode = "sweep"; }
+      else if (b.mode === "lure" || b.mode === "sound") {
+        if (b.lag > 0) { b.lag -= dt; continue; }
+        const dx = b.to - b.x; b.x += clamp(dx, -118 * dt, 118 * dt);
+        if ((b.t -= dt) <= 0) { b.mode = "sweep"; }
+      } else { b.x += b.v * SWEEP[m.p] * dt; if (b.x < 14) b.v = 1; if (b.x > 306) b.v = -1; }
+    }
+    m.eye = eye;
+  }
+  /* the same shadow for ever is not safe for ever: it takes the cooling unit away for a while, or, later, the floor under it gives */
+  function camping(e, W, dt) {
+    const m = e.mem, busy = m.units.some((u) => u.state !== "up");
+    for (const h of W.hosts) {
+      if (h.down || helper(h)) { m.camp[h.i] = 0; continue; }
+      const u = hiding(W, m, h);
+      if (u >= 0 && u === m.at[h.i]) m.camp[h.i] += dt; else if (u >= 0) { m.at[h.i] = u; m.camp[h.i] = 0; }
+      if (u >= 0 && m.camp[h.i] > (m.p === 1 ? 7 : 5.5) && !busy) {
+        const q = m.units[u]; m.camp[h.i] = 0; q.state = "warn"; q.t = 1.8; E.sfx("warn"); q.floor = m.p === 3;
+        tip(W, q.floor ? "THE FLOOR IS GIVING WAY. MOVE" : "IT IS TAKING YOUR COVER. MOVE", RED, 1.8);
+      }
+    }
+    for (const u of m.units) {
+      if (u.state === "up") continue; u.t -= dt;
+      if (u.t > 0) continue;
+      if (u.state === "warn") {
+        E.sfx(u.floor ? "crack" : "lift"); u.state = "gone"; u.t = u.floor ? 2.4 : 4.5; W.shake = 3;
+        if (u.floor) { u.gap = { x: W.camX + u.x - 18, w: 36 }; W.gaps.push(u.gap); }
+      } else { u.state = "up"; E.sfx("land"); dropGap(W, u); }
+    }
+  }
+  const dropGap = (W, u) => { const i = W.gaps.indexOf(u.gap); if (i >= 0) W.gaps.splice(i, 1); u.gap = null; };
+  /* João, beside a person: he hides, and when they step out he draws one light off them for about three seconds */
+  function decoy(e, W, dt) {
+    const m = e.mem, me = W.hosts.find((h) => !h.cpu), j = W.hosts.find(helper); m.decoy -= dt; if (!j || !me || j.down || me.down) return;
+    const open = hiding(W, m, me) < 0; m.out[0] = open && me.moving ? m.out[0] + dt : 0;
+    if (m.decoy > 0 || m.out[0] < 0.25 || hiding(W, m, j) < 0) return;
+    const mx = me.x - W.camX, jx = j.x - W.camX;
+    const b = m.beams.filter((b) => b.mode === "sweep" && !(b.charge > 0) && Math.abs(b.x - mx) > 30 && (b.x - mx) * (jx - mx) > 0).sort((a, c) => Math.abs(a.x - mx) - Math.abs(c.x - mx))[0];
+    if (!b || Math.abs(jx - mx) < 50) return;
+    b.mode = "lure"; b.to = jx + sgn(jx - mx) * 10; b.t = 3 + Math.abs(b.to - b.x) / 118; b.lag = 0; m.decoy = 10; m.wave = 3; W.say("OVER HERE!", j.x, j.y - 74, E.PINK, 1.4); W.stats.decoys = (W.stats.decoys || 0) + 1;
+  }
+  function breakers(e, W, dt) {
+    const m = e.mem;
+    for (const q of m.br) q.shake = Math.max(0, q.shake - dt);
+    for (const h of W.hosts) {
+      if (h.act !== h.swung) { h.swung = h.act; h.used = false; }
+      if (!h.act || h.t < 0.07) { if (!h.act || h.t < 0.05) h.used = false; continue; }
+      if (h.used || h.down || helper(h) || h.noStrike) continue;
+      const i = m.br.findIndex((q) => !q.on && Math.abs(q.y - h.y) < 12 && (q.x + W.camX - h.x) * h.face > -10 && (q.x + W.camX - h.x) * h.face < 34); if (i < 0) continue;
+      const q = m.br[i]; h.used = true;
+      if (hiding(W, m, h) >= 0) { W.say("STEP OUT", q.x + W.camX, q.y - 34, "#9FC4FF", 0.6); continue; }              // no fixing from inside a shadow
+      if (m.p === 3 && !E.diff.soft) {                                        // the last phase: one punch, then quiet. A second one too soon undoes the first
+        const soon = W.t - (m.rang[h.i] ?? -9) < QUIET; m.rang[h.i] = W.t;
+        if (soon) { q.n = 0; q.shake = 0.2; E.sfx("block"); W.say("TOO SOON", q.x + W.camX, q.y - 34, RED, 0.6); continue; }
+      }
+      q.n += 1; q.shake = 0.2; E.sfx("hit"); W.burst(q.x + W.camX, q.y - 16, 8, [E.GOLD, "#FFFFFF"]); E.power.gain(h, 2);
+      if (q.n < needs(m)) continue;
+      q.on = true; m.order.push(i); E.sfx("pickup"); W.say(powered(m) + " OF 4", q.x + W.camX, q.y - 34, E.LIME, 1); W.stats.fixed = (W.stats.fixed || 0) + 1;
+      if (powered(m) === 4) open(e, W);
+    }
+  }
+  const OPEN = 5.6;
+  function open(e, W) {
+    const m = e.mem; m.mode = "open"; m.t = OPEN; m.beams = []; m.eye = 0; m.low = 0; e.x = W.camX + 160; e.y = 150; e.hidden = false; e.need = null; W.flags.city = 0; W.stats.opens = (W.stats.opens || 0) + 1;
+    for (const u of m.units) { u.state = "up"; dropGap(W, u); }
+    E.sfx("revive"); W.impact(0.1, 4); W.burst(e.x, 90, 50, ["#FFF6B0", E.LIME, E.CY]); tip(W, "FULL POWER: HIT THE GLOBE!", E.LIME, 2);
+  }
+  function dark(e, W, t) { const m = e.mem; m.mode = "calm"; m.t = t; m.br = setBreakers(m.p, W.flags.spare); m.order = []; e.hidden = true; e.need = null; m.beams = []; m.at = [-1, -1]; m.camp = [0, 0]; W.flags.city = m.p; E.sfx("down"); }
+  const RULE = ["", "HIDE IN THE SHADOWS. RESTART 4 BREAKERS", "TWO LIGHTS NOW. MOVE WHEN BOTH ARE AWAY", "IT HEARS PUNCHES NOW. HIT, THEN HIDE"];
+  function colossus(e, W, dt) {
+    const m = e.mem, p = phase(e); if (m.bolt && (m.bolt.t -= dt) <= 0) m.bolt = null; m.wave = Math.max(0, (m.wave || 0) - dt);
+    if (p > m.p) {
+      m.p = p; dark(e, W, 3); W.burst(W.camX + 160, 90, 70, [E.CY, E.GOLD, "#FFFFFF"]); W.say(p === 2 ? "A DISTRICT GOES DARK" : "THE LAST DISTRICT GOES DARK", 0, 0, RED, 1.8);
+      W.pickups.push({ type: "coffee", x: W.camX + (E.touch ? 84 : 30), y: 150, z: 0, taken: false, loot: true });
       return;
     }
-    F.BRAINS.charger(e, W, dt);
-  }
-
-  /* ---------- Blackout Colossus ---------- */
-  const phase = (e) => (e.hp > P2 ? 1 : e.hp > P3 ? 2 : 3);
-  const side = (s) => 160 + s * 92;
-  function setup(e, W) {
-    Object.assign(e, { hidden: true, entered: true });
-    Object.assign(e.mem, { mode: "intro", t: 3.2, n: 0, p: 1, hand: -1, tx: 160, ty: 150, light: 0, lit: 0, levers: {}, tiles: [], tile: 0, next: 1.5 });
-    W.flags.city = 0; W.say("MADAME NULL: LIGHTS OUT, DARLINGS", W.camX + 160, 92, E.PINK, 3);
-  }
-  function mode(e, name, t) { Object.assign(e.mem, { mode: name, t }); e.threat = null; e.need = null; e.hidden = true; e.z = 0; }
-  function aimSlam(e, W, warn, dmg, stuck) {
-    const m = e.mem, hs = W.standing(), h = hs[m.n++ % hs.length];
-    m.tx = clamp(h.x - W.camX, 48, 272); m.ty = clamp(h.y, W.floor[0] + 4, W.floor[1] - 4); m.hand = m.tx < 160 ? -1 : 1;
-    mode(e, "warn", warn); m.warn = warn; m.dmg = dmg; m.stuck = stuck; e.y = m.ty; e.x = W.camX + m.tx; E.sfx("warn");
-    e.threat = { x0: e.x - 34, x1: e.x + 34, y: m.ty, d: 13, t: warn };
-  }
-  function colossus(e, W, dt) {
-    const m = e.mem; if (!W.standing().length) return;
-    const p = phase(e);
-    if (p > m.p) {
-      m.p = p; W.flags.city = p - 1; W.shots = []; E.sfx("down"); W.burst(W.camX + 160, 90, 70, ["#35E6FF", "#FFD166", "#FFFFFF"]);
-      mode(e, "shift", 2.4); m.drum = 0;
-      W.say(p === 2 ? "A DISTRICT GOES DARK" : "RED KEY IN: CASCADE FAILURE", W.camX + 160, 92, p === 2 ? E.CY : "#FF3D5A", 2.2);
-      for (const s of ["L", "R"]) E.foes.spawn(p === 2 ? "v2-blackout-sleeper" : "v2-blackout-mail", { side: s, minion: true, hp: 5, x: W.camX + (s === "L" ? 30 : 290) });
-    }
-    m.t -= dt; if (e.threat) e.threat.t = m.t;
-    if ((m.adds = (m.adds == null ? 7 : m.adds) - dt) <= 0) {          // the queue never stops sending
-      m.adds = 12; if (W.foes.filter((f) => !f.dead && !f.def.boss).length < 3) E.foes.spawn(m.n % 2 ? "v2-blackout-sleeper" : "v2-blackout-mail", { side: m.n % 2 ? "L" : "R", minion: true, hp: 5 });
-    }
-    if (p === 3) cascade(e, W, dt);
-
-    if (m.mode === "intro" || m.mode === "shift") { if (m.t <= 0) mode(e, p === 2 ? "sweep" : "rest", p === 2 ? 0 : 0.4); }
-    else if (m.mode === "rest") {
-      if (m.t > 0) return;
-      if (p === 1) { m.turn = (m.turn || 0) + 1; if (m.turn % 2 === 0) { m.drum = 3; aimSlam(e, W, 0.75, 13, 0); } else { m.drum = 0; aimSlam(e, W, 1.1, 22, 3.6); } }
-      else aimSlam(e, W, 0.95, 22, 3.2);
-    } else if (m.mode === "warn") {
-      if (m.t > 0) return;
-      E.sfx("slam"); W.burst(e.x, e.y - 4, 40, ["#8A97DE", "#FFF6B0", "#35E6FF"]);
-      for (const h of W.standing()) if (Math.abs(h.x - e.x) < 30 && Math.abs(h.y - e.y) < 11 && h.z < 26) E.hosts.damage(h, m.dmg, h.x < e.x ? -1 : 1);
-      E.props.smash(e.x, e.y, 30, new Set(), m.hand);
-      if (m.drum > 1) { m.drum--; mode(e, "lift", 0.18); }
-      else if (!m.stuck) { m.drum = 0; mode(e, "lift", 0.5); }
-      else { mode(e, "stuck", m.stuck); e.hidden = false; W.say(p === 3 ? "PULL THE LEVER!" : "HIT THE WRIST FUSE!", e.x, e.y - 48, E.GOLD, 1.2); const up = W.standing()[0]; if (p === 1 && up) send(W, W.camX + (m.tx < 160 ? 316 : 4), up.y, m.tx < 160 ? -1 : 1, 90, 13); }
-    } else if (m.mode === "lift") {
-      if (m.t <= 0) { if (m.drum > 0) aimSlam(e, W, 0.68, 13, 0); else mode(e, "rest", 0.6); }
-    } else if (m.mode === "stuck") {
-      if (m.t <= 0) mode(e, "lift", 0.5);
-    } else if (m.mode === "sweep") {                        // phase 2: whoever stands in the light draws the bolt
-      m.lit += dt; m.light = 160 + Math.sin(m.lit * 1.3) * 125;
-      let h = W.standing().find((h) => Math.abs(h.x - W.camX - m.light) < 18);
-      if (m.lit > 3.5 && !h) h = W.standing()[(Math.random() * W.standing().length) | 0];
-      if (h && m.lit > 0.7) {
-        m.tx = clamp(h.x - W.camX, 30, 290); m.ty = h.y; m.light = m.tx; mode(e, "bolt", 0.8); e.x = W.camX + m.tx; e.y = m.ty; E.sfx("warn");
-        e.threat = { x0: e.x - 28, x1: e.x + 28, y: m.ty, d: 13, t: 0.8 }; W.say("SPOTTED!", e.x, m.ty - 62, "#FFF6B0", 0.8);
-      }
-    } else if (m.mode === "bolt") {
-      if (m.t > 0) return;
-      E.sfx("zap"); W.burst(e.x, e.y - 4, 40, ["#FFFFFF", "#35E6FF", "#FFD166"]);
-      for (const h of W.standing()) if (Math.abs(h.x - e.x) < 24 && Math.abs(h.y - e.y) < 11 && h.z < 40) E.hosts.damage(h, 20, h.x < e.x ? -1 : 1);
-      const s = m.tx < 160 ? 1 : -1; m.hand = s; m.tx = 160 + s * 96; m.ty = W.floor[0] + 10 + Math.random() * 24;
-      mode(e, "ankle", 4.2); e.x = W.camX + m.tx; e.y = m.ty; e.hidden = false; W.say("ANKLE BREAKER OPEN", e.x, e.y - 52, E.LIME, 1.2);
-    } else if (m.mode === "ankle") {
-      if (m.fire == null) m.fire = 1.2;
-      if ((m.fire -= dt) <= 0) { m.fire = 1.5; const h = W.standing()[0]; if (h) send(W, W.camX + (m.hand < 0 ? 316 : 4), h.y, m.hand < 0 ? -1 : 1, 105, 11); E.sfx("packet"); }
-      if (m.t <= 0) { m.lit = 0; mode(e, "sweep", 0); }
-    } else if (m.mode === "globe") {                        // phase 3 payoff: the breaker swings low on its cable
-      e.x = W.camX + 160 + Math.sin(W.t * 1.4) * 70; e.y = 150; e.z = 28; e.hidden = false; e.need = "jumpkick";
-      if (m.t <= 0) { m.levers = {}; mode(e, "rest", 0.8); }
-    }
-  }
-  function cascade(e, W, dt) {                              // floor tiles fail left to right
-    const m = e.mem;
-    if ((m.next -= dt) <= 0) {
-      m.tiles.push({ x: W.camX + 34 + m.tile * 56, w: 34, t: 0 }); m.tile = (m.tile + 1) % 5; m.next = m.tile ? 0.75 : 3.2; E.sfx("warn");
-    }
-    for (const q of m.tiles) {
-      const was = q.t; q.t += dt;
-      if (was < 1.2 && q.t >= 1.2) { q.gap = { x: q.x, w: q.w }; W.gaps.push(q.gap); E.sfx("crack"); }
-      if (was < 0.95 && q.t >= 0.95) for (const h of W.standing()) if (h.cpu && h.x > q.x && h.x < q.x + q.w && Math.random() < 0.6) E.hosts.jump(h);
-      if (q.t >= 2.7 && q.gap) { W.gaps.splice(W.gaps.indexOf(q.gap), 1); q.gap = null; q.done = true; }
-    }
-    m.tiles = m.tiles.filter((q) => !q.done);
+    if (m.mode === "intro") { if ((m.t -= dt) <= 0) { m.ruled = 0; startLights(e, W); } if (m.t < 2.4 && !m.said) { m.said = true; m.p = p; m.br = setBreakers(p, W.flags.spare); W.flags.city = p; tip(W, RULE[p], E.GOLD, 3.4); } return; }
+    if (m.mode === "calm") { if (m.t > 2 && m.t - dt <= 2 && m.ruled !== m.p) { m.ruled = m.p; tip(W, RULE[m.p], E.GOLD, 3.4); } if ((m.t -= dt) <= 0) startLights(e, W); return; }
+    if (m.mode === "open") { e.x = W.camX + 160; m.low = Math.min(1, m.low + dt * 3); if ((m.t -= dt) <= 0) { W.say("POWER LOST", W.camX + 160, 106, RED, 1.2); dark(e, W, 1.8); } return; }
+    if (m.p === 3 && !m.told && (m.lit = (m.lit || 0) + dt) > 1.6) { m.told = true; tip(W, W.flags.spare ? "TWO ARE ALREADY ON. FIX THE OTHER 2" : "ONE IS ALREADY ON. FIX THE OTHER 3", E.LIME, 2.6); }
+    // a long last phase: one more breaker comes back and stays on, so nobody loops here for ever
+    if (m.p === 3 && !m.duo && !W.flags.spare && human(W) && (m.long = (m.long || 0) + dt) > 40) { const off = m.br.filter((q) => !q.on && !q.n); if (off.length > 1) { const q = off[0]; q.on = true; W.flags.spare = true; E.sfx("revive"); W.burst(q.x + W.camX, q.y - 14, 18, [E.LIME || "#C6FF3D", "#FFFFFF"]); tip(W, "ONE BREAKER HOLDS FOR GOOD. ONLY 2 LEFT", E.CY, 2.6); } }
+    beams(e, W, dt); camping(e, W, dt); decoy(e, W, dt); breakers(e, W, dt);
   }
   function hit(e, h, move, dmg, W) {
-    const m = e.mem; if (e.hidden) return false;
-    let n = dmg;
-    if (m.mode === "globe") n *= 2;
-    const floor = m.p === 1 ? P2 : m.p === 2 ? P3 : 0;                 // a blow never skips a phase
-    if (phase(e) === 3 && m.mode === "stuck" && !m.levers[m.hand]) {
-      m.levers[m.hand] = true; E.sfx("crack"); W.say("LEVER PULLED", e.x, e.y - 56, E.LIME, 1);
-      if (m.levers[-1] && m.levers[1]) { mode(e, "globe", 6.5); e.hidden = false; W.say("CHEST OPEN: JUMP KICK THE GLOBE!", W.camX + 160, 56, E.GOLD, 2); }
-      else { m.next = Math.max(m.next, 0.4); }
-      return Math.min(n + 1, e.hp - 1);
-    }
-    if (phase(e) === 3 && m.mode === "stuck") n = Math.min(n, Math.max(0, e.hp - 1));
-    return Math.min(n, e.hp - floor) || false;
-  }
-  function under(e, g, x, y, W) {                            // the working hand, ankle, globe
-    const m = e.mem, K = window.COLOSSUS; if (!m.mode || e.dead) return;
-    const sx = side(m.hand);
-    if (m.mode === "warn") { const u = 1 - clamp(m.t / m.warn, 0, 1); E.oval(x, e.y, 14 + u * 16, 4 + u * 3, Math.floor(W.t * 12) % 2 ? "rgba(255,61,90,.7)" : "rgba(3,4,10,.6)"); E.ctext("!", x, e.y - 14, E.GOLD); K.hand(sx, 90, x, 92 - Math.sin(u * Math.PI) * 10 + (u > 0.8 ? (u - 0.8) * 5 * (e.y - 92) : 0), m.hand, W.t); }
-    else if (m.mode === "stuck") K.hand(sx, 90, x, e.y, m.hand, W.t, true);
-    else if (m.mode === "lift") K.hand(sx, 90, x, e.y - 30, m.hand, W.t);
-    else if (m.mode === "ankle") K.breaker(x, e.y, -m.hand, W.t);
-    else if (m.mode === "bolt") { E.oval(x, e.y, 24, 7, Math.floor(W.t * 14) % 2 ? "rgba(255,246,176,.8)" : "rgba(255,61,90,.5)"); E.ctext("!", x, e.y - 14, E.GOLD); }
-    else if (m.mode === "globe") { for (let j = 92; j < e.y - e.z - 12; j += 3) R(160 + (x - 160) * (j - 92) / Math.max(1, e.y - e.z - 104), j, 2, 2, "#A8333F"); E.oval(x, e.y, 14, 3, "rgba(3,4,10,.6)"); K.globe(x, e.y - e.z - 8, 13, W.t * 3, true); E.ctext("JUMP KICK", x, e.y - e.z - 32, Math.floor(W.t * 8) % 2 ? E.GOLD : E.WHITE); }
-  }
-  function drawBody(W, g, camX, t) {
-    const e = W.foes.find((e) => e.def.boss); if (!e) return;
-    const m = e.mem, K = window.COLOSSUS, p = m.p || 1, sink = e.dead ? (1 - e.dead / e.total) * 70 : m.mode === "intro" ? Math.max(0, m.t - 1.6) * 40 : 0;
-    g.save(); g.beginPath(); g.rect(0, 0, 320, 118); g.clip();
-    K.body(160 + (e.dead ? Math.sin(t * 50) * 3 : 0), t, { phase: p, dark: false, sink, hurt: e.hurt > 0, open: p === 3, gone: m.mode === "globe", key: p === 3 });
-    g.restore();
-    for (const s of [-1, 1]) if (!(s === m.hand && ["warn", "stuck", "lift"].includes(m.mode))) K.hand(side(s) - s * 26, 90 + sink, 160 + s * 122, 108 + sink + Math.sin(t * 2 + s) * 3, s, t);
-    if (m.mode === "intro") { const u = clamp((3.2 - m.t) / 2, 0, 1); K.null(300 - u * 108, 80 + u * 22, t); }
-    else if (m.mode === "shift" && p === 3) { const u = clamp(1 - m.t / 2.4, 0, 1); K.null(192 + u * 140, 102 - u * 40, t); }
+    const m = e.mem; if (e.hidden || m.mode !== "open") return false;
+    const floor = m.p === 1 ? P2 : m.p === 2 ? P3 : 0;                        // a blow never skips a phase
+    return Math.min(move === "special" ? Math.min(dmg, 5) : dmg * 1.6, e.hp - floor) || false;
   }
 
-  /* ---------- the lights ---------- */
+  /* where a light will be in s seconds, if nothing disturbs it */
+  function ahead(m, b, s) { if (b.mode !== "sweep") return b.mode === "rest" && s > b.t ? b.x + b.v * SWEEP[m.p] * (s - b.t) : b.x; let x = b.x - 14 + b.v * SWEEP[m.p] * s; const L = 292; x = ((x % (2 * L)) + 2 * L) % (2 * L); return 14 + (x > L ? 2 * L - x : x); }
+  function clearRun(W, m, h, tx, ty, stay) {
+    const x0 = h.x - W.camX, y0 = h.y, go = Math.max(Math.abs(tx - x0) / 62, Math.abs(ty - y0) / 40), all = go + stay;
+    const back = Math.min(...m.units.map((u) => u.state === "gone" ? 999 : Math.abs(lean(u.x, ty) - tx) - SHADE)) / 62;
+    for (let s = 0; s < all + Math.max(0, back); s += 0.12) {
+      const k = Math.min(1, s / Math.max(0.01, go)), x = x0 + (tx - x0) * k, y = y0 + (ty - y0) * k; if (shadowAt(m, x, y) >= 0) continue;
+      if (m.beams.some((b) => Math.abs(lean(ahead(m, b, s), y) - x) < BEAM + 9)) return false;
+    }
+    return true;
+  }
+  function roofer(h, W, partner) {
+    const e = boss(W); if (!e || !e.mem.mode) return null; const m = e.mem, x = h.x - W.camX;
+    if (m.mode === "open") return null;
+    const units = m.units.map((u, i) => ({ u, i })).filter((q) => q.u.state === "up"); if (!units.length) return { x: h.x, y: h.y };
+    const px = partner.x - W.camX, spot = (i) => ({ x: W.camX + lean(UX[i], 152), y: 152, tol: 5, face: x < 160 ? 1 : -1 });
+    if (helper(h)) {
+      if (m.home == null || m.units[m.home].state !== "up" || Math.abs(UX[m.home] - px) < 40) { const best = units.sort((a, b) => Math.abs(b.u.x - px) - Math.abs(a.u.x - px))[0]; if (clearRun(W, m, h, UX[best.i], 152, 0)) m.home = best.i; }
+      if (m.home == null) return { x: h.x, y: h.y };
+      const s = spot(m.home); if (m.wave > 0 && Math.abs(h.x - s.x) < 8) { s.act = "jump"; s.wait = 0.9; } return s;
+    }
+    const near = units.slice().sort((a, b) => Math.abs(a.u.x - x) - Math.abs(b.u.x - x)), here = hiding(W, m, h);
+    if (m.mode !== "hunt") return spot(h.i ? 2 : 0);
+    const list = m.br.filter((q) => !q.on).sort((a, b) => Math.hypot(a.x - x, a.y - h.y) - Math.hypot(b.x - x, b.y - h.y)), q = list.find((q) => partner.down || !partner.cpu || (q.x < 160) === (h.i === 0)) || list[0];
+    if (q) { const side = here >= 0 ? sgn(UX[here] - q.x) : sgn(x - q.x), tx = q.x + side * 15; const stay = m.p === 3 ? 0.35 : (needs(m) - q.n) * 0.33; if (clearRun(W, m, h, tx, q.y, stay)) return { x: W.camX + tx, y: q.y, tol: 5, face: -side, act: "punch", wait: 0.3 }; }
+    const camp = here >= 0 && m.camp[h.i] > 4.5 ? near.find((n) => n.i !== here) : null;
+    if (camp && clearRun(W, m, h, UX[camp.i], 152, 0)) return spot(camp.i);
+    return spot(near[0].i);
+  }
+
+  /* ---------- pictures ---------- */
   let shade = null;
-  function darkness(W, g) {
-    const k = W.flags.dim || 0; if (k < 0.02) return;
+  const COL = ["#FFF6B0", "#FFD84A", "#FF4A5E"];
+  const beamPoly = (s, x, w) => { s.beginPath(); s.moveTo(158, 66); s.lineTo(lean(x, 118) - w * 0.9, 118); s.lineTo(lean(x, 180) - w, 180); s.lineTo(lean(x, 180) + w, 180); s.lineTo(lean(x, 118) + w * 0.9, 118); s.lineTo(162, 66); s.closePath(); };
+  const lane = (s, x, w) => { s.beginPath(); s.moveTo(lean(x, 122) - w, 122); s.lineTo(lean(x, 180) - w, 180); s.lineTo(lean(x, 180) + w, 180); s.lineTo(lean(x, 122) + w, 122); s.closePath(); };
+  const line = (x0, y0, x1, y1, c, w = 1) => { const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) | 0; for (let i = 0; i <= n; i++) R(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, w, 1, c); };
+  /* a thin pale outline round both players while it is dark. The stage's draw hook sets `pale`, drawTop clears it, so no other level sees it */
+  let pale = false, rim = null;
+  function outline() {
+    for (const art of Object.values(window.FIGHTERS || {})) {
+      if (art.rimmed) continue; art.rimmed = true; const plain = art.draw;
+      art.draw = function (g, anim, f, x, y, face) {
+        if (pale && g === E.g) {
+          if (!rim) { rim = document.createElement("canvas"); rim.width = 128; rim.height = 112; }
+          const s = rim.getContext("2d"); s.globalCompositeOperation = "source-over"; s.clearRect(0, 0, 128, 112); plain.call(art, s, anim, f, 64, 96, face);
+          s.globalCompositeOperation = "source-in"; s.fillStyle = "#C4D2FF"; s.fillRect(0, 0, 128, 112);
+          for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) g.drawImage(rim, Math.round(x) - 64 + dx, Math.round(y) - 96 + dy);
+        }
+        return plain.apply(art, arguments);
+      };
+    }
+  }
+  /* the dark goes over the scenery only: hosts, bugs and things are drawn after it and stay bright */
+  function darkness(W, g, e) {
+    const f = W.flags.bo, k = f.dim; if (k < 0.02) return;
     if (!shade) { shade = document.createElement("canvas"); shade.width = 320; shade.height = 180; }
     const s = shade.getContext("2d"), cam = W.camX;
-    s.globalCompositeOperation = "source-over"; s.clearRect(0, 0, 320, 180); s.fillStyle = "rgba(2,3,14," + 0.9 * k + ")"; s.fillRect(0, 0, 320, 180);
+    s.globalCompositeOperation = "source-over"; s.clearRect(0, 0, 320, 180); s.fillStyle = "rgba(3,5,20," + k + ")"; s.fillRect(0, 0, 320, 180);
     s.globalCompositeOperation = "destination-out";
     const hole = (x, y, rx, ry, a) => { s.fillStyle = "rgba(0,0,0," + a + ")"; s.beginPath(); s.ellipse(x, y, rx, ry, 0, 0, 6.3); s.fill(); };
-    for (const h of W.hosts) { const x = h.x - cam, y = h.y - h.z - 30; hole(x, y, 52, 46, 0.35); hole(x, y, 38, 36, 0.45); hole(x, y, 26, 28, 0.7); }
-    for (const f of W.foes) if (!f.dead && !f.hidden && !f.def.boss) hole(f.x - cam, f.y - f.def.tall / 2, f.def.hw + 12, f.def.tall / 2 + 10, 0.5);
-    for (const p of W.shots) hole(p.x - cam, p.y - p.h, 14, 12, 0.8);
-    const e = W.foes.find((e) => e.def.boss);
-    if (e) { if (e.mem.mode === "sweep" || e.mem.mode === "bolt") { s.fillStyle = "rgba(0,0,0,.95)"; s.beginPath(); const x = e.mem.light; s.moveTo(156, 66); s.lineTo(164, 66); s.lineTo(x + 24, 174); s.lineTo(x - 24, 174); s.fill(); }
-      if (!e.hidden || e.mem.mode === "bolt") hole(e.x - cam, e.y - e.z - 18, 36, 30, 0.85); }
+    for (const h of W.hosts) { hole(h.x - cam, h.y - 14, 44, 28, 0.22); hole(h.x - cam, h.y - 14, 28, 19, 0.3); }
+    if (f.zone && f.lift > 0) { s.fillStyle = "rgba(0,0,0," + 0.96 * f.lift + ")"; s.fillRect(f.zone.a - cam, 0, f.zone.b - f.zone.a, 180); }
+    if (e && e.mem.beams) for (const b of e.mem.beams) {
+      s.fillStyle = "rgba(0,0,0," + 0.9 * b.on + ")"; beamPoly(s, b.x, BEAM); s.fill();
+    }
+    if (e && e.mem.beams && e.mem.beams.length) { s.globalCompositeOperation = "source-over"; for (const u of e.mem.units) if (u.state !== "gone") { s.save(); lane(s, u.x, SHADE); s.clip(); s.globalCompositeOperation = "copy"; s.fillStyle = "rgba(3,5,24,.8)"; s.fillRect(0, 118, 320, 62); s.restore(); } }
     g.drawImage(shade, 0, 0);
-    // eyes and LEDs stay lit
-    for (const f of W.foes) if (!f.dead && !f.hidden && !f.def.boss) { const x = f.x - cam, y = f.y - (f.def.name === "v2-blackout-sleeper" ? 17 : 38); R(x - 5, y, 3, 2, "#FF4A55"); R(x + 3, y, 3, 2, "#FF4A55"); }
-    if (e) { const b = Math.round(Math.sin(W.t * 1.6) * 2); for (const s2 of [-1, 1]) { R(160 + s2 * 9 - 4, 63 + b, 9, 4, "#FFF6B0"); R(160 + s2 * 60 - 2, 62 + b, 4, 3, "#FF4A55"); }
-      for (let i = 0; i < 16; i++) if (Math.sin(W.t * 4 + i * 2.3) > 0) R(122 + (i % 8) * 11, 92 + (i >> 3) * 22 + b, 2, 2, i % 2 ? "#C6FF3D" : "#35E6FF"); }
   }
-  function drawBreakers(W, g, camX, t) {
-    BREAKERS.forEach((wx, i) => {
-      const x = Math.round(wx - camX); if (x < -30 || x > 350) return;
-      const on = (W.flags.power || 0) > 0;
-      R(x - 9, 94, 18, 26, INK); R(x - 8, 95, 16, 24, "#4A6A5A"); R(x - 8, 95, 16, 2, "#8AC0A0"); R(x - 3, on ? 99 : 108, 6, 8, on ? "#C6FF3D" : "#FF3D5A");
-      E.ctext(on ? "ON" : "PUNCH", x, 86, on ? E.LIME : Math.floor(t * 5) % 2 ? E.GOLD : "#FF3D5A");
-    });
+  function drawBreakers(W, camX, t) {
+    const f = W.flags.bo;
+    for (const b of ZONES) {
+      const x = Math.round(b.x - camX); if (x < -30 || x > 350) continue; const on = f.zone && f.zone.a === b.a, idle = b.sec === W.sIdx && !f.zone, blink = Math.floor(t * 4) % 2;
+      R(x - 11, 92, 22, 28, INK); R(x - 10, 93, 20, 26, on ? "#7A9A5A" : "#4A6A5A"); R(x - 10, 93, 20, 2, "#8AC0A0"); R(x - 3, on ? 104 : 109, 6, 8, on ? E.LIME : RED);
+      for (let i = 0; i < 4; i++) R(x + b.dir * (6 - i * 2) - 1, 100 - i, 2, 1 + i * 2, on || (idle && blink) ? "#FFF6B0" : "#1C2E28");
+      if (idle) E.ctext(b.dir < 0 ? "LEFT" : "RIGHT", x, 84, blink ? "#FFF6B0" : E.GOLD);
+    }
+    for (const [a, b] of GLASS) for (let i = 0; i < (b - a) * 0.9; i++) {
+      const x = Math.round(a + ((i * 37) % (b - a)) - camX), y = 124 + ((i * 29) % 50); if (x < -4 || x > 322) continue; const c = (i + Math.floor(t * 3)) % 7 === 0 ? "#FFFFFF" : i % 3 ? "#6FB8D8" : "#BFF0FF"; R(x, y, 3, 1, c); R(x + (i % 2), y - 1, 1 + (i % 2), 1, c); if (i % 4 === 0) R(x + 1, y - 2, 1, 1, "#FFFFFF");
+    }
+    if (f.zone && f.lift > 0) { const a = Math.max(0, f.zone.a - camX); R(a, 118, Math.min(320, f.zone.b - camX) - a, 62, "rgba(255,240,170," + 0.16 * f.lift + ")"); }
+    if (f.zone && f.lift > 0) for (const [x, on] of [[f.zone.a, 1], [f.zone.b, 1]]) if (x - camX > 1 && x - camX < 319) R(x - camX, 20, 1, 160, "rgba(255,246,176,.5)");
+  }
+  function drawBody(W, camX, t, e) {
+    const m = e.mem, K = window.COLOSSUS, open = m.mode === "open", sink = e.dead ? (1 - e.dead / e.total) * 70 : m.mode === "intro" ? Math.max(0, m.t - 1.6) * 40 : 0, g = E.g;
+    g.save(); g.beginPath(); g.rect(0, 0, 320, 118); g.clip();
+    K.body(160 + (e.dead ? Math.sin(t * 50) * 3 : 0), t, { phase: m.p, dark: !open, sink, hurt: e.hurt > 0, open: open, gone: open, key: false }); g.restore();
+    for (const s of [-1, 1]) K.hand(160 + s * 66, 90 + sink, 160 + s * 122, 108 + sink + Math.sin(t * 2 + s) * 3, s, t);
+  }
+  function unit(x, u, t) {                                                    // a roof cooling unit: solid, so it throws a shadow
+    const s = u.state === "warn" ? Math.round(Math.sin(t * 60) * 2) : 0; x += s; const y = 127;
+    R(x - 17, y - 33, 34, 34, INK); R(x - 16, y - 32, 32, 31, "#5E6E98"); R(x - 16, y - 32, 32, 3, "#A8B8E8"); R(x - 16, y - 32, 2, 31, "#8496C8"); R(x + 13, y - 32, 3, 31, "#36426A");
+    E.oval(x, y - 16, 11, 11, INK); E.oval(x, y - 16, 10, 10, "#222C4C"); for (let k = 0; k < 4; k++) { const a = t * 5 + k * 1.57; for (let j = 2; j < 10; j++) R(x + Math.cos(a) * j, y - 16 + Math.sin(a) * j, 2, 2, "#A8B8E8"); } R(x - 1, y - 17, 3, 3, "#EAF6FF");
+  }
+  const EYE = ["#8FF0FF", "#FFD84A", "#FF2E4A"];
+  function drawRoof(W, g, e, t) {
+    const m = e.mem, K = window.COLOSSUS; if (!m.units) return; const open = m.mode === "open", hunt = m.beams.length > 0;
+    // the lights: a hard bright edge, red once it has somebody
+    for (const b of m.beams) {
+      const st = b.charge > grace() * 0.55 ? 2 : b.charge > 0 ? 1 : 0, c = COL[st]; g.globalAlpha = 0.34 * b.on; g.fillStyle = c; beamPoly(g, b.x, BEAM); g.fill(); g.globalAlpha = 0.95 * b.on;
+      for (const s of [-1, 1]) { line(160 + s * 2, 66, lean(b.x, 118) + s * BEAM * 0.9, 118, c); line(lean(b.x, 118) + s * BEAM * 0.9, 118, lean(b.x, 180) + s * BEAM, 180, c, 2); }
+      g.globalAlpha = 1; if (b.mode === "sound") E.ctext("?", lean(b.x, 118), 104, E.GOLD, 2);
+    }
+    for (const u of m.units) {
+      if (u.gap) { R(u.x - 18, 120, 36, 60, "#02030A"); for (const s of [0, 34]) R(u.x - 18 + s, 120, 2, 60, "#A8B8E8"); for (let j = 126; j < 180; j += 7) R(u.x - 14 + (j * 7) % 24, j, 4, 1, j % 2 ? E.CY : E.GOLD); }
+      if (u.state === "gone") { if (!u.floor) K.hand(160 + sgn(u.x - 160.5) * 66, 90, u.x, 62, sgn(u.x - 160.5), t); continue; }
+      if (hunt && !open) { g.globalAlpha = 0.9; g.fillStyle = "#1C46B0"; lane(g, u.x, SHADE); g.fill(); g.globalAlpha = 0.8; for (const s of [-1, 1]) for (let y = 128; y < 180; y += 4) R(lean(u.x, y) + s * SHADE - 1, y, 2, 2, "#5AA8FF"); g.globalAlpha = 1; }
+      if (u.state === "warn") {
+        const on = Math.floor(t * 10) % 2; g.globalAlpha = on ? 0.45 : 0.2; g.fillStyle = RED; lane(g, u.x, SHADE); g.fill(); g.globalAlpha = 1;
+        if (u.floor) for (let j = 0; j < 44; j++) R(u.x + Math.sin(j * 2.3) * 7, 130 + j, 2, 1, "#FFFFFF"); else K.hand(160 + sgn(u.x - 160.5) * 66, 70, u.x, 96 - u.t * 26, sgn(u.x - 160.5), t);
+      }
+      unit(u.x, u, t); if (u.state === "warn") E.ctext("!", u.x, 80, on2(t) ? E.GOLD : RED, 2);
+    }
+    // eyes: pale when searching, yellow when it notices, red when it has you
+    if (!open && !e.dead && m.mode !== "intro") { const b = Math.round(Math.sin(t * 1.6) * 2), c = EYE[m.eye]; for (const s of [-1, 1]) { R(160 + s * 9 - 6, 61 + b, 13, 8, INK); R(160 + s * 9 - 5, 62 + b, 11, 6, c); R(160 + s * 9 - 1, 63 + b, 3, 4, m.eye ? "#FFFFFF" : INK); } }
+    if (m.mode === "intro") { const u = clamp((3 - m.t) / 2, 0, 1); K.null(300 - u * 40 + Math.max(0, 1 - m.t) * 60, 80 - Math.max(0, 1 - m.t) * 40, t); }
+  }
+  const on2 = (t) => Math.floor(t * 10) % 2;
+  function roofBreaker(q, W, t, active) {
+    const x = q.x + (q.shake > 0 ? Math.round(Math.sin(t * 80) * 2) : 0), y = q.y, on = q.on, c = on ? E.LIME : active && on2(t * 0.4) ? E.GOLD : RED;
+    E.oval(x, y, 11, 3, "rgba(3,4,10,.7)"); R(x - 2, y - 8, 4, 8, "#8A97DE"); R(x - 10, y - 27, 20, 21, INK); R(x - 9, y - 26, 18, 19, on ? "#3E7A3A" : "#5A3048"); R(x - 9, y - 26, 18, 2, on ? "#C6FF3D" : "#FF8A9A");
+    R(x - 2, on ? y - 23 : y - 16, 5, 7, c); if (!on && active) for (let i = 0; i < 3; i++) R(x - 8 + i * 6, y - 5, 4, 3, i < q.n ? E.LIME : "#1C2940"); if (on) E.ctext("ON", x + 1, y - 13, E.WHITE);
+  }
+  function drawGlobe(e, g, x, y, W) {
+    const m = e.mem, K = window.COLOSSUS; if (m.mode !== "open" || e.dead) return; const low = 100 + (e.y - 24 - 100) * m.low;
+    for (let j = 92; j < low - 12; j += 3) R(159, j, 3, 2, "#A8333F"); E.oval(x, e.y, 16, 3, "rgba(3,4,10,.6)"); K.globe(x, low, 14, W.t * 3, true); if (e.hurt > 0) { g.globalAlpha = 0.5; E.oval(x, low, 14, 14, "#FFFFFF"); g.globalAlpha = 1; }
+    R(x - 22, low - 24, 44, 3, INK); R(x - 21, low - 23, 42 * clamp(m.t / OPEN, 0, 1), 1, E.LIME);
+  }
+  function status(W, e) {                                                     // over each person's head: hidden, noticed, caught
+    const m = e.mem; if (m.mode !== "hunt") return;
+    for (const h of W.hosts) {
+      if (h.down || helper(h)) continue; const x = h.x - W.camX, y = h.y - h.z - 82, b = m.beams.find((b) => b.h === h);
+      if (b) { E.ctext("!", x, y - 6, b.charge > grace() * 0.55 ? RED : E.GOLD, 3); R(x - 12, y + 12, 24, 3, INK); R(x - 12, y + 12, 24 * clamp(b.charge / grace(), 0, 1), 3, RED); }
+      else if (hiding(W, m, h) >= 0) E.ctext("HIDDEN", x, Math.max(72, y + 7), "#7FC0FF");
+    }
+  }
+
+  function bar(W, g, e) {                                                     // name, four power lamps, health
+    const m = e.mem; if (!m.order) return false; R(78, 36, 164, 13, "rgba(5,7,13,.8)"); E.text("BLACKOUT COLOSSUS", 82, 38, e.def.col); E.text("POWER", 178, 38, E.WHITE);
+    for (let i = 0; i < 4; i++) R(203 + i * 9, 38, 7, 5, m.mode === "open" || i < powered(m) ? E.LIME : "#5A2434");
+    R(82, 45, 156, 2, "#1C2940"); R(82, 45, Math.max(0, 156 * e.hp / e.max), 2, e.def.col); return true;
+  }
+
+  /* ---------- hooks ---------- */
+  function fresh(W, n) {
+    W.flags.bo = { rings: [], zone: null, lift: 0, dim: n ? 0.7 : 0, still: [0, 0], crunch: [0, 0], loud: -9, born: 0, free: false, was: {}, fly: new Set() }; W.gaps.length = 0; W.flags.city = 0;
+    for (const h of W.hosts) { h.air0 = false; h.pow0 = h.power; h.act0 = null; h.swung = null; h.lay = false; } station(W, n);
+  }
+  /* a special lights the place up: it dazzles instead of hurting, so it opens backs but clears nothing by itself. And it is loud */
+  function flash(W, h, big) {
+    noise(W, h.x, h.y, LOUD.power, h);
+    for (const e of W.foes) if (!e.dead && e.mem.mode && !e.def.boss && (big || Math.hypot(e.x - h.x, (e.y - h.y) * 2) < 96)) { e.mem.daze = big ? 3 : 1.8; e.wind = null; e.threat = null; }
+  }
+  function sounds(W) {
+    const f = W.flags.bo;
+    for (const h of W.hosts) {
+      const air = !h.plat && h.z > 0; if (h.air0 && !air && !h.fall && !h.down) noise(W, h.x, h.y, LOUD.land, h); h.air0 = air;
+      if (h.power < h.pow0 - 20) flash(W, h, h.pow0 - h.power > 60); h.pow0 = h.power;
+    }
+    const now = new Set(W.props.filter((p) => p.state === "flying"));
+    for (const p of f.fly) if (!now.has(p)) noise(W, p.x, p.y, LOUD.crash, null);   // it came down: that is where they will look
+    f.fly = now;
   }
   function update(W, dt) {
-    const boss = W.foes.find((e) => e.def.boss);
-    W.flags.power = Math.max(0, (W.flags.power || 0) - dt);
-    let dark = false;
-    if (boss) dark = boss.mem.p === 2 && !boss.dead;
-    else if (W.sIdx >= 1 && W.sIdx < 4) {
-      W.flags.clock = (W.flags.clock || 0) + dt;
-      dark = W.flags.clock % 13 > 5 && !W.flags.power;
-      for (const h of W.hosts) if (h.act && !h.down && h.y < W.floor[0] + 18 && BREAKERS.some((x) => Math.abs(h.x - x) < 26) && !W.flags.power) {
-        W.flags.power = 16; E.sfx("revive"); W.say("POWER BACK. FOR NOW", h.x, h.y - 80, E.LIME, 1.4);
-      }
-    }
-    if (dark && !W.flags.wasDark) { E.sfx("down"); if (!boss) W.say("LIGHTS OUT: BUGS SPEED UP", W.camX + 160, 56, "#FF3D5A", 1.8); }
-    W.flags.wasDark = dark;
-    W.flags.dim = clamp((W.flags.dim || 0) + (dark ? 3 : -4) * dt, 0, boss ? 0.95 : 0.9);
-    for (const e of W.foes) if (!e.def.boss) { if (e.mem.base == null) e.mem.base = e.def.speed; e.def.speed = e.mem.base * (dark ? 1.6 : 1); if (dark && e.cool > 0) e.cool -= dt * 0.5; }
+    const f = W.flags.bo; if (!f) return; const e = W.foes.find((e) => e.def.boss);
+    f.rings = f.rings.filter((q) => (q.t += dt) < 0.6);
+    const open = e && (e.dead || e.mem.mode === "open"); f.dim = clamp(f.dim + (open ? -3 : 1.4) * dt, open ? 0.08 : 0, W.sIdx > 3 && !e ? 0.5 : 0.7);
+    sounds(W); if (!e) rooms(W, dt);
+    else if (e.dead) for (const u of e.mem.units || []) dropGap(W, u);
   }
-  const resetDark = (W) => { Object.assign(W.flags, { dim: 0, power: 0, clock: 0, wasDark: false, city: 0 }); W.gaps.length = 0; };
-
-  /* falling monitors, telegraphed */
-  const drop = (g, W, h, x) => {
-    if (h.state === "off" || x < -30 || x > 350) return;
-    const on = h.state === "on", z = on ? 0 : 70;
-    E.oval(x, h.y, 14, 4, Math.floor(W.t * 12) % 2 ? "rgba(255,61,90,.6)" : "rgba(3,4,10,.5)");
-    window.PROPS.monitor.draw(x, h.y - z, on ? 2 : 0, W.t);
-    if (!on) E.ctext("!", x, h.y - 14, E.GOLD);
-  };
-
   STAGE("v2-blackout", {
     level: "v2-blackout",
     title: "10 BLACKOUT",
     subtitle: "MACROHARD 364 HAS STOPPED RESPONDING",
     paintGaps: false,
+    fallCost: 12,
     types: {
-      "v2-blackout-mail": { label: "STUCK MAIL", cve: "QUEUED", col: "#FF8A9A", hp: 9, hw: 14, tall: 54, speed: 28, think: mail },
-      "v2-blackout-frozen": { label: "NOT RESPONDING", cve: "FROZEN", col: "#35E6FF", hp: 10, hw: 16, tall: 60, speed: 24, think: frozen, onHit: frozenHit },
-      "v2-blackout-sleeper": { label: "SLEEPER BUG", cve: "DORMANT", col: "#C6FF3D", hp: 6, hw: 14, tall: 30, speed: 34, dmg: 13, cool: 1.5, windup: 0.5, dashSpeed: 165, think: sleeper },
-      "v2-colossus": { art: "v2-blackout-colossus", label: "BLACKOUT COLOSSUS", cve: "OUTAGE", col: "#35E6FF", hp: HP, checkpoints: [P2, P3], hw: 24, tall: 30, depth: 15, boss: true, spawn: setup, think: colossus, onHit: hit, under },
+      [M]: { label: "STUCK MAIL", cve: "QUEUED", col: "#FF8A9A", hp: 6, hw: 14, tall: 54, speed: 17, hunt: 50, react: 0.45, ears: 1, reach: 44, windup: 0.5, dmg: 14, letters: true, noSpecial: true, spawn: born, think: bug, onHit: bugHit, under: bugUnder, over: bugOver },
+      [FZ]: { label: "NOT RESPONDING", cve: "FROZEN", col: "#35E6FF", hp: 8, hw: 16, tall: 60, speed: 15, hunt: 36, react: 0.9, ears: 1, reach: 48, windup: 0.6, dmg: 17, noThrow: true, noSpecial: true, spawn: born, think: bug, onHit: bugHit, under: bugUnder, over: bugOver },
+      [SL]: { label: "SLEEPER BUG", cve: "DORMANT", col: "#C6FF3D", hp: 6, hw: 14, tall: 30, speed: 40, hunt: 62, react: 0.7, ears: 0.75, reach: 38, windup: 0.45, dmg: 12, sleeps: true, noSpecial: true, spawn: born, think: bug, onHit: bugHit, under: bugUnder, over: bugOver },
+      "v2-colossus": { art: "v2-blackout-colossus", label: "BLACKOUT COLOSSUS", cve: "OUTAGE", col: "#35E6FF", hp: HP, checkpoints: [P2, P3], hw: 18, tall: 40, depth: 15, boss: true, spawn: setup, think: colossus, onHit: hit, under: drawGlobe },
     },
     sections: [
-      { at: 100, text: "THE MAIL QUEUE IS STUCK", waves: [["v2-blackout-mail"], ["v2-blackout-mail", "v2-blackout-frozen", "v2-blackout-mail"]] },
-      { at: 420, text: "FROZEN WINDOWS: HIT FROM BEHIND", waves: [["v2-blackout-frozen", "v2-blackout-mail"], ["v2-blackout-frozen", "v2-blackout-frozen", "v2-blackout-sleeper"], ["v2-blackout-mail", "v2-blackout-frozen", "v2-blackout-mail"]] },
-      { at: 780, text: "SOMETHING HAS BEEN ASLEEP SINCE SUMMER", waves: [["v2-blackout-sleeper", "v2-blackout-sleeper", "v2-blackout-mail"], ["v2-blackout-mail", "v2-blackout-frozen", "v2-blackout-sleeper", "v2-blackout-sleeper"], ["v2-blackout-frozen", "v2-blackout-frozen", "v2-blackout-mail"]] },
-      { at: 1070, text: "ROOF ACCESS: HOLD THE CORRIDOR", waves: [["v2-blackout-frozen", "v2-blackout-mail", "v2-blackout-mail"], ["v2-blackout-sleeper", "v2-blackout-frozen", "v2-blackout-sleeper", "v2-blackout-mail"]] },
-      { at: 1380, boss: "v2-colossus", text: "IT PULLS THE PLUG ON THE WORLD" },
+      { at: 100, text: "THEY HEAR, BUT CANNOT SEE. KICK FROM BEHIND", waves: [[], [{ type: M, side: "R", y: 138 }, { type: M, side: "L", y: 162, delay: 1 }]], clear: (W) => station(W, 1) },
+      { at: 420, text: "MAKE A NOISE, WALK AWAY, HIT THEIR BACKS", waves: [[], [{ type: M, side: "R", y: 140 }, { type: M, side: "L", y: 160, delay: 1.2 }]], clear: (W) => station(W, 2) },
+      { at: 780, text: "NOT RESPONDING: ONLY ITS BACK IS OPEN", waves: [[]], clear: (W) => station(W, 3) },
+      { at: 1070, text: "GLASS IS LOUD. CROSS IT, THEN MOVE OFF", waves: [[], [{ type: M, side: "R", y: 140 }]] },
+      { at: 1380, boss: "v2-colossus", text: "RESTART THE POWER. STAY OUT OF THE LIGHT" },
     ],
-    hazards: [
-      { type: "custom", x: 620, y: 160, w: 28, d: 9, period: 3.6, dmg: 15, draw: drop },
-      { type: "vent", style: "zap", x: 740, y: 142, w: 24, d: 9, period: 4, phase: 1.2, dmg: 14 },
-      { type: "belt", x: 860, y: 148, w: 150, h: 14, v: -30 },
-      { type: "custom", x: 960, y: 138, w: 28, d: 9, period: 3.4, phase: 1, dmg: 15, draw: drop },
-      { type: "vent", style: "zap", x: 1260, y: 160, w: 26, d: 9, period: 3.4, dmg: 15 },
-      { type: "custom", x: 1330, y: 140, w: 28, d: 9, period: 3.8, phase: 2, dmg: 15, draw: drop },
-    ],
+    hazards: [],
     props: [
-      { kind: "monitor", x: 190, y: 132, drop: "coffee" }, { kind: "keyboard", x: 250, y: 165 }, { kind: "vending", x: 360, y: 130, drop: "coffee" },
-      { kind: "parcel", x: 470, y: 166 }, { kind: "powerbox", x: 690, y: 132 }, { kind: "server", x: 730, y: 168, drop: "firewall" },
-      { kind: "parcel", x: 830, y: 134, drop: "coffee" }, { kind: "parcel", x: 1030, y: 166 }, { kind: "extinguisher", x: 1100, y: 134 },
-      { kind: "crowbar", x: 1180, y: 166 }, { kind: "server", x: 1300, y: 132, drop: "health" },
-      { kind: "server", x: 1412, y: 134, drop: "patch" }, { kind: "antenna", x: 1600, y: 168 }, { kind: "cooler", x: 1668, y: 134, drop: "coffee" },
+      { kind: "monitor", x: 190, y: 132 }, { kind: "vending", x: 400, y: 130, drop: "coffee" }, { kind: "monitor", x: 505, y: 166 }, { kind: "parcel", x: 540, y: 134 },
+      { kind: "monitor", x: 860, y: 168 }, { kind: "parcel", x: 1090, y: 134, drop: "coffee" }, { kind: "monitor", x: 1180, y: 166 },
     ],
-    pickups: [
-      { type: "firewall", x: 605, on: true }, { type: "backup", x: 1200, on: true }, { type: "coffee", x: 1070, y: 160 },
-    ],
-    start: (W) => { resetDark(W); },
-    retry: (W) => { resetDark(W); },
-    update,
+    pickups: [{ type: "firewall", x: 605, on: true }, { type: "coffee", x: 760, y: 160 }, { type: "coffee", x: 1408, y: 164 }],
+    start: (W) => { outline(); fresh(W, 0); },
+    retry: (W) => { if (W.sIdx === 4 && W.reached > 1 && W.phase === "lost" && W.hosts.some((h) => h.cpu)) W.flags.spare = true; fresh(W, W.sIdx); },   // lost in the last phase: the next try starts with one more breaker on
+    onAttack: (h, kind) => { const W = W0; if (h.z <= 0 && kind === "punch" && !h.hold && (E.props.weaponAt(h) || E.props.liftable(h))) return true; noise(W, h.x, h.y, LOUD[kind], h); return true; },
+    onDodge: (h) => noise(W0, h.x, h.y, LOUD.dodge, h),
+    onLand: (e) => { noise(W0, e.x, e.y, LOUD.crash, null); },
+    guide: (h, W, partner) => (W.section && W.section.boss ? (W.locked ? roofer(h, W, partner) : null) : sneaker(h, W, partner)),
+    update, bossBar: bar, lostTitle: (W) => (W.flags.bo && W.flags.bo.why ? "CAUGHT IN THE LIGHT" : W.sIdx < 4 ? "THEY HEARD YOU" : null),
     draw: (W, g, camX, t) => {
-      drawBreakers(W, g, camX, t);
-      if (W.flags.boss) drawBody(W, g, camX, t);
-      const e = W.foes.find((e) => e.def.boss); if (!e || !e.mem.tiles) return;
-      for (const q of e.mem.tiles) {
-        const x = Math.round(q.x - camX);
-        if (q.gap) { R(x, 120, q.w, 60, "#02030A"); R(x - 1, 120, 2, 60, "#7A74B8"); R(x + q.w - 1, 120, 2, 60, "#7A74B8"); for (let j = 126; j < 180; j += 7) R(x + 4 + (j * 7) % (q.w - 12), j, 4, 1, j % 2 ? "#35E6FF" : "#FFD166"); }
-        else { const on = Math.floor(W.t * 10) % 2; R(x, 120, q.w, 60, on ? "rgba(255,61,90,.4)" : "rgba(255,61,90,.18)"); for (let j = 0; j < 40; j++) R(x + q.w / 2 + Math.sin(j * 2.3) * 6, 124 + j, 1, 2, INK); E.ctext("!", x + q.w / 2, 126, E.GOLD); }
-      }
+      const e = W.flags.boss && W.foes.find((e) => e.def.boss); if (!W.flags.bo) return; pale = W.flags.bo.dim > 0.3;
+      if (e && e.mem.units) drawBody(W, camX, t, e);
+      darkness(W, g, e); drawBreakers(W, camX, t); if (e && e.mem.units) { drawRoof(W, g, e, t); if (!e.dead) for (const q of e.mem.br) roofBreaker(q, W, t, e.mem.mode === "hunt"); }
+      drawRings(W, g);
     },
     drawTop: (W, g) => {
-      darkness(W, g);
-      const e = W.foes.find((e) => e.def.boss && !e.dead); if (!e) return;
-      if (e.mem.mode === "bolt" && e.mem.t < 0.12) R(e.x - W.camX - 3, 66, 6, e.y - 66, "#FFFFFF");
+      pale = false;
+      const e = boss(W); if (!e || !e.mem.units) return; status(W, e);
+      const b = e.mem.bolt; if (b) { let x = 160, y = 66; while (y < b.y) { const ny = y + 9, nx = 160 + (b.x - 160) * (ny - 66) / (b.y - 66) + (Math.random() - 0.5) * 12; line(x, y, nx, ny, "#FFFFFF", 4); x = nx; y = ny; } }
     },
   });
 })();
@@ -14063,8 +17452,9 @@ window.EKit || (window.EKit = (function () {
 /* Sandbox Break agents: little screen-headed AI agents, one costume per role. Original, drawn in code. */
 (function () {
   const INK = "#05070D", E_ = (window.ENEMIES = window.ENEMIES || {});
-  const anims = { idle: 4, walk: 4, attack: 4, hurt: 2, die: 6 };
+  const anims = { idle: 4, walk: 4, attack: 4, hurt: 2, die: 6, none: 1 };
   const make = (id, body, hi, eye, gear) => (E_["v2-sandbox-" + id] = { cve: "AGENT", name: id, anims, draw(g, anim, f, x, y, face) {
+    if (anim === "none") return;                             // underground
     const R = (dx, dy, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(face > 0 ? x + dx : x - dx - w), Math.round(y + dy), Math.round(w), Math.round(h)); };
     const B = (dx, dy, w, h, c) => { R(dx - 1, dy - 1, w + 2, h + 2, INK); R(dx, dy, w, h, c); };
     g.fillStyle = "rgba(3,4,10,.5)"; g.fillRect(Math.round(x - 11), Math.round(y - 1), 22, 3);
@@ -14252,13 +17642,14 @@ window.EKit || (window.EKit = (function () {
 ;
 /* stages/v2-sandbox.js */
 /* Sandbox Break (finale): AI agents leave the test lab, pass notes through a package mirror and break into a model host.
-   Unique mechanic: SWARM NOTES - couriers pin notes on the message board and every note makes
-   the agents smarter; kill the courier or tear the board down. Boss: THE CHORUS, roles -> pyramid -> vote, then midnight. */
+   The skill: THE SWARM LEARNS YOU. Couriers pin your most-used move on a board; from then on the agents block it
+   until you switch moves (and they learn the new one) or tear the board down.
+   Boss: THE CHORUS, contained: stagger an agent, throw it through the open door of the glass sandbox, then shut the door before midnight. */
 (function () {
-  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-  const HP = 96, PER = 32, CAP = 12, INK = "#05070D", NOTE = ["#FFD166", "#FF8AD8", "#8AF0FF", "#C6FF3D"];
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), sgn = (v) => (v < 0 ? -1 : 1);
+  const INK = "#05070D", NOTE = ["#FFD166", "#FF8AD8", "#8AF0FF", "#C6FF3D"], RED = "#FF3D5A";
   const R = (x, y, w, h, c) => E.R(x, y, w, h, c), box = (x, y, w, h, c) => { R(x - 1, y - 1, w + 2, h + 2, INK); R(x, y, w, h, c); };
-  let boxes = new Set(), tick = { courier: 0, share: 0 }, last = new WeakMap();
+  const F = E.foes, H = E.hosts;
 
   /* ---------- own props ---------- */
   const netcable = (x, y, ux, uy) => { for (let i = -5; i <= 26; i++) { const w = Math.sin(i * 0.35) * 2; R(x + ux * i - uy * w - 2, y + uy * i + ux * w - 2, 5, 5, INK); } for (let i = -5; i <= 26; i++) { const w = Math.sin(i * 0.35) * 2; R(x + ux * i - uy * w - 1, y + uy * i + ux * w - 1, 3, 3, "#35B8FF"); } box(x + ux * 29 - 3, y + uy * 29 - 3, 7, 7, "#C9D4FF"); R(x + ux * 30 - 1, y + uy * 30 - 1, 3, 3, "#FFD166"); };
@@ -14271,241 +17662,470 @@ window.EKit || (window.EKit = (function () {
       box(x - 8, f - 26, 16, 26, "#1E2C50"); R(x - 8, f - 26, 16, 3, c); R(x - 6, f - 20, 12, 10, "#061020"); R(x - 4, f - 17 + bob, 3, 3, c); R(x + 1, f - 17 + bob, 3, 3, c); R(x - 5, f - 7, 10, 3, "#EAF6FF"); R(x - 3, f - 6, 6, 1, INK); if (s) R(x + 3, f - 26, 1, 14, "#EAF6FF"); } },
   });
 
-  /* ---------- swarm notes and grunts ---------- */
-  const notes = () => E.world.flags.notes || 0;
+  /* ---------- the five moves: names and signs ---------- */
+  const NAME = { punch: "PUNCH", kick: "KICK", jumpkick: "JUMP KICK", throw: "THROW", special: "POWER" };
+  const WEIGHT = { punch: 1, kick: 1.4, jumpkick: 1.8, throw: 1.6, special: 3 };       // a punch is one of three in a row
+  const SIGN = {
+    punch: [".#######.", "##.#.#.##", "##.#.#.##", "#########", "#########", ".########", "..#####.."],
+    kick: ["..####...", "..####...", "..####...", "..#####..", "..#######", "..#######", "..##.#.##"],
+    jumpkick: [".#...###.", "###..###.", ".#...###.", ".#...####", ".#..#####", "....#####", "....#.#.#"],
+    throw: ["..####...", ".#....#..", "#......#.", ".....#.#.", "##....###", "###....#.", "###......"],
+    special: [".....##..", "....##...", "...##....", "..######.", "....##...", "...##....", "..##....."],
+  };
+  const sign = (mv, x, y, c) => { const g = SIGN[mv]; for (let j = 0; j < 7; j++) for (let i = 0; i < 9; i++) if (g[j][i] === "#") R(x + i, y + j, 1, 1, c); };
+  /* a shield with the move on it: what this guard stops */
+  const shield = (mv, x, y, c, hot) => { R(x - 8, y - 8, 17, 13, INK); R(x - 6, y + 5, 13, 2, INK); R(x - 4, y + 7, 9, 2, INK); R(x - 7, y - 7, 15, 11, hot ? "#FFFFFF" : c); R(x - 5, y + 4, 11, 2, hot ? "#FFFFFF" : c); R(x - 3, y + 6, 7, 2, hot ? "#FFFFFF" : c); R(x - 6, y - 6, 13, 10, "#101A34"); sign(mv, x - 4, y - 5, hot ? RED : "#FFFFFF"); };
+
+  /* ---------- what the swarm knows ---------- */
+  const S = (W) => W.flags.sb;
+  const fresh = () => ({ notes: [], use: [[], []], since: {}, conf: 0, run: null, cT: 3, tac: [], tacT: 0, share: 0, back: [], act: -99, nb: [0, 0], nbT: -9, pw: [0, 0], stops: [[], []], got: 0, need: 6, out: 0, idle: [0, 0], torn: [], taught: 0, full: false });
+  const people = (W) => W.hosts.filter((h) => !h.cpu);
+  const learners = (W) => { const p = people(W); return p.length ? p : W.hosts; };      // with nobody playing, the computers are studied instead
+  const helper = (h) => h.cpu && !E.world.hosts[1 - h.i].cpu;
+  const boss = (W) => W.foes.find((e) => e.type === "chorus" && !e.dead);
+  const mid = (W) => (W.floor[0] + W.floor[1]) / 2;
+  const blocks = (W, h) => { const s = S(W); return s && s.conf <= 0 ? s.notes.filter((n) => n.i === h.i).map((n) => n.move) : []; };
+  function used(W, h, move) {
+    if (!learners(W).some((q) => q.i === h.i)) return;
+    const s = S(W); s.use[h.i].push(move); if (s.use[h.i].length > 10) s.use[h.i].shift();
+    for (const n of s.notes) if (n.i === h.i) n.since++;
+  }
+  function habit(W, i, skip) {
+    const u = S(W).use[i]; if (u.length < 4) return null; const sum = {};
+    for (const m of u) if (!skip.includes(m)) sum[m] = (sum[m] || 0) + WEIGHT[m];
+    return Object.keys(sum).sort((a, b) => sum[b] - sum[a])[0] || null;
+  }
+  /* what a courier would write for this board now: nothing, if the notes on it are still right */
+  function due(W, slot) {
+    const s = S(W), out = [];
+    for (const h of learners(W)) {
+      const cur = s.notes.find((n) => n.i === h.i && n.slot === slot), mv = habit(W, h.i, s.notes.filter((n) => n.i === h.i && n.slot !== slot).map((n) => n.move));
+      if (mv && (!cur || (mv !== cur.move && cur.since >= 5))) out.push({ i: h.i, move: mv });
+    }
+    if (W.sIdx === 2 && s.notes.length && s.tac.length < 2) out.push({ tac: s.tac.includes("FLANK") ? "SHARE" : "FLANK" });
+    return out;
+  }
+  const who = (W, i) => (people(W).length > 1 ? W.hosts[i].name + ": " : "");
+  function pin(W, slot, items, quiet) {
+    const s = S(W); if (!items.length) return;
+    for (const it of items) {
+      if (it.tac) { if (!s.tac.includes(it.tac)) s.tac.push(it.tac); W.say(it.tac === "FLANK" ? "NEW NOTE: THEY GET BEHIND YOU" : "NEW NOTE: THEY SHARE HEALTH. SMASH THE BOARD", 0, 0, E.PINK, 2.6); continue; }
+      s.notes = s.notes.filter((n) => !(n.i === it.i && n.slot === slot)); s.notes.push({ i: it.i, move: it.move, slot, since: 0, t: W.t }); s.nb[it.i] = 0;
+      const mine = s.notes.filter((n) => n.i === it.i).length;
+      if (!quiet) W.say(who(W, it.i) + (mine > 1 ? "TWO MOVES LEARNED. TEAR A BOARD DOWN" : "THEY LEARNED YOUR " + NAME[it.move] + ". SWITCH MOVES"), 0, 0, E.PINK, 3);
+    }
+    s.flash = W.t; E.sfx("warn"); W.stats.notes = (W.stats.notes || 0) + 1;
+  }
+
+  /* ---------- agents: how they take a blow ---------- */
+  function block(e, h, move, W) {
+    const s = S(W), m = e.mem; E.sfx("block"); m.bk = W.t; W.burst(e.x - h.face * 14, e.y - 30, 6, ["#FFFFFF", "#8AF0FF"]); W.say("BLOCKED", e.x, e.y - 58, E.WHITE, 0.5);
+    if (!h.cpu && ++s.nb[h.i] >= 3 && W.t - s.nbT > 5) { s.nbT = W.t; s.nb[h.i] = 0; W.say(NAME[move] + (W.flags.boss || W.sIdx === 3 ? " IS LEARNED. USE ANOTHER MOVE" : " IS LEARNED. SWITCH, OR SMASH THE BOARD"), 0, 0, E.GOLD, 2.6); }
+    if (e.def.reach && !e.def.run && !e.wind && !(e.stun > 0) && !(e.wobble > 0) && W.t - (m.ct || -9) > 1.5) {       // it saw that coming, and answers
+      m.ct = W.t; e.hurt = 0; e.face = sgn(h.x - e.x); F.windup(e, 0.55, () => { e.cool = e.def.cool; E.sfx("punch"); F.strike(e, e.def.reach, e.def.dmg); }, F.ahead(e, e.def.reach));
+    }
+    return false;
+  }
+  function agentHit(e, h, move, dmg, W) {
+    const s = S(W), m = e.mem;
+    if (helper(h)) {                                                          // the partner softens them up; finishing is for whoever is playing
+      if (!e.def.swarm && W.t - s.act > 6 && e.hp <= 1) return false;          // nobody playing: he cannot pin the last one down for ever
+      if (move !== "punch") m.wobT = e.def.swarm ? 1.7 : 1;
+      if (e.def.swarm) return 0;
+      dmg *= 0.45;
+      return W.t - s.act > 6 ? Math.min(dmg, Math.max(0, e.hp - 1)) : dmg;
+    }
+    used(W, h, move);
+    const b = boss(W), bm = b && b.mem;
+    if (E.diff.soft && e.def.swarm && bm && bm.ph && bm.push == null && live(bm) && (bm.ph < 3 || e.type === "oddone")) {   // enough blows and it flies in by itself
+      m.beat = (m.beat || 0) + dmg; if (m.beat >= E.diff.by(4, 7, 99, 99) && (h.face === bm.side || E.diff.by(1, 0, 0, 0))) { m.beat = 0; e.downT = 0; F.throw(e, h); return false; }
+    }
+    if (blocks(W, h).includes(move)) {
+      if (!E.diff.soft) return block(e, h, move, W);
+      s.act = W.t; m.by = h.i; m.how = move; m.bk = W.t; if (move !== "punch") m.wobT = 1; W.say("HALF", e.x, e.y - 58, E.WHITE, 0.5); return dmg * E.diff.by(0.7, 0.5, 0, 0);
+    }
+    s.act = W.t; m.by = h.i; m.how = move; s.nb[h.i] = 0;
+    if (move !== "punch") { m.wobT = e.type === "oddone" ? 2.2 : 1.4; m.stag = move; }
+    if (e.def.swarm && move === "punch" && !h.cpu && (s.fists = (s.fists || 0) + 1) % 7 === 0) W.say("PUNCHES WON'T HOLD THEM. KICK, WALK IN, THROW", 0, 0, E.GOLD, 2.6);
+    return move === "jumpkick" ? dmg * 1.6 : dmg;
+  }
+  const smart = (e) => {                                                      // supers ask the type, not the hit: answer for whoever is firing one
+    Object.defineProperty(e.def, "noSpecial", { get: () => E.world.hosts.some((h) => (h.spin === 0.45 || h.rush > 0 || h.inv === 2) && blocks(E.world, h).includes("special") && ((e.mem.bk = E.world.t), true)) });
+  };
+
+  /* ---------- agents: brains ---------- */
+  function drop(e, W, dt) {                                                   // jumps down off the swarm
+    const m = e.mem; if (!(m.drop > 0)) return false;
+    m.drop -= dt; e.z = Math.max(0, (m.drop / 0.7) * 84); e.anim = "hurt"; if (m.drop <= 0) { e.z = 0; e.anim = null; E.sfx("land"); e.cool = 0.9; } return true;
+  }
   function grunt(e, W, dt) {
-    const F = E.foes, t = F.target(e); if (!t) return;
-    if (W.flags.confused > 0) { e.face = Math.floor(e.clock * 5) % 2 ? 1 : -1; F.move(e, e.x + Math.sin(e.clock * 3 + e.y) * 30, e.y + Math.cos(e.clock * 2) * 20, 18, dt); return; }
+    const s = S(W), t = F.target(e); if (!t || drop(e, W, dt)) return;
+    if (e.wobble > 0) return;                                                 // staggered: stands there, ready to be thrown
+    if (s.conf > 0) { e.face = Math.floor(e.clock * 5) % 2 ? 1 : -1; F.move(e, e.x + Math.sin(e.clock * 3 + e.y) * 30, e.y + Math.cos(e.clock * 2) * 20, 18, dt); return; }
     const dx = t.x - e.x;
-    if (notes() >= 1 && (e.x - t.x) * t.face > 0 && Math.abs(dx) < 100 && e.cool > -2) {              // flank: get behind
+    if (s.tac.includes("FLANK") && (e.x - t.x) * t.face > 0 && Math.abs(dx) < 100 && e.cool > -2) {
       e.face = dx < 0 ? -1 : 1;
       F.move(e, clamp(t.x - t.face * 36, W.camX + 16, W.camX + 304), clamp(t.y + (e.y < t.y ? -13 : 13), W.floor[0], W.floor[1]), e.def.speed * 1.5, dt); return;
     }
     F.BRAINS.melee(e, W, dt);
   }
-  function guarded(e, h, move, dmg, W, behind) {                        // note 2: every other frontal punch is blocked
-    if (notes() < 2 || W.flags.confused > 0 || behind || move !== "punch" || e.stun > 0) return;
-    e.mem.g = !e.mem.g; if (!e.mem.g) return;
-    E.sfx("block"); W.say("GUARD", e.x, e.y - 56, E.WHITE, 0.5); return false;
-  }
-  function courier(e, W, dt) {
-    const board = W.foes.find((o) => o.type === "board" && !o.dead);
-    if (!board) return grunt(e, W, dt);
-    e.face = board.x < e.x ? -1 : 1; E.foes.move(e, board.x, board.y + 4, e.def.speed, dt);
-    if (Math.abs(e.x - board.x) < 16 && Math.abs(e.y - board.y - 4) < 6) {
-      W.flags.notes = Math.min(3, notes() + 1); W.stats.notes = (W.stats.notes || 0) + 1; e.dead = e.total = 0.01; E.sfx("warn");
-      W.say(["", "NOTE PINNED: FLANK", "NOTE PINNED: GUARD", "NOTE PINNED: SHARE HEALTH"][W.flags.notes], W.camX + 160, 74, E.PINK, 1.8);
-    }
-  }
-  function boardDown(e, W) {
-    W.flags.notes = 0; W.flags.confused = 10; W.say("BOARD DOWN: SWARM CONFUSED", W.camX + 160, 74, E.LIME, 2.2); E.sfx("crack");
-    W.pickups.push({ type: "coffee", x: e.x, y: e.y + 8, z: 0, taken: false, loot: true });
-    for (const o of W.foes) if (o !== e && !o.dead && !o.def.boss) { o.wind = null; o.threat = null; o.stun = 1; }
-  }
   function digger(e, W, dt) {
-    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
-    if (m.under > 0) {                                                  // tunnelling: a mound crawls to you
-      m.under -= dt; e.hidden = true; e.anim = null;
+    const m = e.mem, t = F.target(e); if (!t) return;
+    if (m.under > 0) {                                                        // tunnelling: a mound crawls to you
+      m.under -= dt; e.hidden = true; e.anim = "none";
       F.move(e, clamp(t.x, W.camX + 20, W.camX + 300), t.y, 52, dt);
       if (m.under <= 0) {
-        e.hidden = false;
-        F.windup(e, 0.75, () => { e.cool = 3.2; E.sfx("slam"); W.burst(e.x, e.y - 4, 18, ["#B4C4DC", "#8AF0FF"]); for (const h of W.standing()) if (Math.abs(h.x - e.x) < 30 && Math.abs(h.y - e.y) < 13 && h.z < 22) E.hosts.damage(h, 15, h.x < e.x ? -1 : 1); }, { x0: e.x - 32, x1: e.x + 32, y: e.y, d: 13 });
+        e.hidden = false; e.anim = null;
+        F.windup(e, 0.75, () => { e.cool = 3.2; E.sfx("slam"); W.burst(e.x, e.y - 4, 18, ["#B4C4DC", "#8AF0FF"]); for (const h of W.standing()) if (Math.abs(h.x - e.x) < 30 && Math.abs(h.y - e.y) < 13 && h.z < 22) H.damage(h, 15, h.x < e.x ? -1 : 1); }, { x0: e.x - 32, x1: e.x + 32, y: e.y, d: 13 });
       }
       return;
     }
-    if (e.cool <= 0 && e.entered) { m.under = 1.7; E.sfx("splash"); return; }
+    if (e.cool <= 0 && e.entered && !(e.wobble > 0) && S(W).conf <= 0) { m.under = 1.7; E.sfx("splash"); return; }
     grunt(e, W, dt);
   }
   function copyHit(e, h, move, dmg, W, behind) {
-    if (guarded(e, h, move, dmg, W, behind) === false) return false;
-    if (!e.mem.split && !e.fake && e.hp - dmg > 0 && W.foes.length < 8) {
+    const r = agentHit(e, h, move, dmg, W, behind);
+    if (r !== false && !e.mem.split && !e.fake && e.hp - r > 0 && W.foes.length < 8) {
       e.mem.split = true; W.say("COPY PASTE", e.x, e.y - 56, "#C49CFF", 0.9); E.sfx("split");
-      E.foes.spawn("copycat", { x: clamp(e.x - h.face * 34, W.camX + 20, W.camX + 300), y: clamp(e.y + 12, W.floor[0], W.floor[1]), fake: true });
+      F.spawn("copycat", { x: clamp(e.x - h.face * 34, W.camX + 20, W.camX + 300), y: clamp(e.y + 12, W.floor[0], W.floor[1]), fake: true });
     }
+    return r;
+  }
+  /* mail: a note thrown down the lane. Any swing sends it back, as in the back office */
+  function mail(W, x, y, dir, v = 100, dmg = 12) {
+    const c = NOTE[(Math.random() * 4) | 0];
+    W.shoot({ x, y, h: 26, vx: dir * v, dmg, note: true, c, draw(g, sx, sy) { letter(sx, sy, c); for (let k = 1; k < 4; k++) R(sx - dir * (8 + k * 5), sy - 2 + (k % 2) * 3, 3, 2, c); } }); E.sfx("packet");
+  }
+  const letter = (x, y, c) => { box(x - 7, y - 5, 14, 10, c); for (let k = 0; k < 7; k++) { R(x - 7 + k, y - 5 + (k >> 1), 1, 1, INK); R(x + 6 - k, y - 5 + (k >> 1), 1, 1, INK); } };
+  function mailer(e, W, dt) {
+    const t = F.target(e); if (!t || e.wobble > 0) return; if (S(W).conf > 0) return grunt(e, W, dt);
+    const dx = t.x - e.x, d = Math.abs(dx), inside = e.x > W.camX + 18 && e.x < W.camX + 302; e.face = sgn(dx);
+    if (Math.abs(t.y - e.y) < 6 && e.cool <= 0 && (inside || e.cool < -2.5)) return F.windup(e, 0.6, () => { e.cool = 2.6; mail(W, e.x + e.face * 18, e.y, e.face, 95, 11); });
+    F.move(e, clamp(!inside ? W.camX + 160 : d < 70 ? e.x - e.face * 30 : d > 130 ? t.x : e.x, W.camX + 22, W.camX + 298), t.y, e.def.speed, dt);
+  }
+  function returns(W, dt) {
+    const s = S(W);
+    for (const h of W.standing()) {
+      if (h.cpu || !h.act || h.t > 0.2) continue;
+      for (const p of W.shots) if (p.note && p.life > 0 && Math.abs(p.y - h.y) < 13 && (p.x - h.x) * h.face > -6 && (p.x - h.x) * h.face < 42) {
+        p.life = 0; s.back.push({ x: p.x, y: p.y, vx: h.face * 230, c: p.c, t: 1.4, i: h.i }); E.sfx("block"); W.say("RETURNED!", h.x, h.y - 80, E.GOLD, 0.7); E.power.gain(h, 4);
+      }
+    }
+    W.shots = W.shots.filter((p) => p.life > 0);
+    for (const a of s.back) {
+      a.x += a.vx * dt; a.t -= dt; const e = W.foes.find((e) => !e.dead && !e.hidden && !e.thrown && e.def.smart && Math.abs(e.x - a.x) < e.def.hw + 3 && Math.abs(e.y - a.y) < 13);
+      if (e) { a.t = 0; E.sfx("hit"); W.burst(a.x, a.y - 26, 14, [a.c, "#FFFFFF"]); s.act = W.t; e.mem.how = "throw"; e.mem.by = a.i; e.wind = null; e.threat = null; F.hurt(e, 4, sgn(a.vx), false, 4); e.mem.wobT = 1.8; }
+    }
+    s.back = s.back.filter((a) => a.t > 0);
   }
 
-  /* ---------- the boss ---------- */
-  const F_ = () => E.foes;
-  const live = (type) => E.world.foes.find((o) => o.type === type && !o.dead);
-  const set = (e, mode, T) => { e.mem.mode = mode; e.mem.T = T; e.mem.age = 0; e.threat = null; };
-  const mid = (W) => (W.floor[0] + W.floor[1]) / 2;
-  const ROLES = ["scout", "lockpick", "scribe"];
-  const ROLE_AT = { scout: [262, 8], lockpick: [216, 34], scribe: [46, 14] };
-  const role = (W, r) => E.foes.spawn(r, { x: W.camX + ROLE_AT[r][0], y: W.floor[0] + ROLE_AT[r][1], minion: true });
-  const zap = (W, x, y) => { W.fields.push({ x, y, t: 0, warn: 0.95, life: 0.45, w: 40, d: 12, seen: new Map() }); };
-  function pails(W, n) {
-    let have = W.foes.filter((o) => (o.type === "pail" || o.type === "digger") && !o.dead).length;
-    for (let i = 0; have < n; i++, have++) E.foes.spawn(i % 2 ? "digger" : "pail", { side: i % 2 ? "L" : "R", minion: true });
+  /* ---------- couriers and boards ---------- */
+  const board = (W, slot) => W.foes.find((o) => o.type === "board" && !o.dead && o.mem.slot === slot);
+  function addBoard(W, slot, x) { const b = F.spawn("board", { x: W.gateX() + x, y: W.floor[0] + 4, minion: true }); b.mem.slot = slot; b.mem.x = b.x; b.entered = true; return b; }
+  function courier(e, W, dt) {
+    const b = board(W, e.mem.slot); if (e.wobble > 0) return;
+    if (!b) { e.dead = e.total = 0.01; return; }
+    const hx = b.x + (e.x < b.x ? -14 : 14); e.face = b.x < e.x ? -1 : 1; F.move(e, hx, b.y + 5, e.def.speed, dt);
+    if (Math.abs(e.x - hx) < 5 && Math.abs(e.y - b.y - 5) < 5) { pin(W, e.mem.slot, e.mem.items); e.dead = e.total = 0.01; }
   }
-  function open(e, W, dur, x, y, z, line) {
-    set(e, "open", dur); e.mem.got = 0; e.hidden = false; e.x = clamp(x, W.camX + 60, W.camX + 260); e.y = clamp(y, W.floor[0] + 8, W.floor[1] - 6); e.z = z;
-    e.need = e.mem.ph === 2 ? "jumpkick" : null; W.shots = []; E.sfx("crack"); W.say(line, W.camX + 160, 74, E.GOLD, 1.8);
+  /* the board is guarded by its own note too: the move on it bounces off */
+  function boardHit(e, h, move, dmg, W) {
+    if (helper(h)) return false; const s = S(W);
+    if (!E.diff.soft && s.conf <= 0 && s.notes.some((n) => n.i === h.i && n.slot === e.mem.slot && n.move === move)) { E.sfx("block"); s.flash = W.t; if (!h.cpu && W.t - s.nbT > 4) { s.nbT = W.t; W.say("NOT WITH " + NAME[move] + ". SMASH IT WITH ANOTHER MOVE", 0, 0, E.GOLD, 2.4); } return false; }
+    return dmg;
   }
-  function close(e, mode, T) { set(e, mode, T); e.hidden = true; e.need = null; e.z = 0; }
-  function shout(e, W) {
-    const t = E.foes.target(e); if (!t) return;
-    const from = t.x - W.camX < 160 ? 1 : -1;
-    const lanes = e.mem.ph === 1 ? [t.y] : [t.y, t.y < mid(W) ? W.floor[1] - 5 : W.floor[0] + 5];
-    lanes.forEach((y, i) => W.shoot({ x: W.camX + (from > 0 ? 310 - i * 30 : 10 + i * 30), y, h: 24, vx: -from * 110, dmg: 13, draw(g, x, sy, p) { const c = NOTE[(i + Math.floor(p.clock * 8)) % 4]; box(x - 7, sy - 6, 14, 12, c); R(x - 4, sy - 3, 8, 1, INK); R(x - 4, sy + 1, 6, 1, INK); for (let k = 1; k < 4; k++) R(x + from * (8 + k * 5), sy - 2 + (k % 2) * 3, 3, 2, c); } }));
-    E.sfx("packet");
+  function boardDown(e, W) {
+    const s = S(W); s.notes = s.notes.filter((n) => n.slot !== e.mem.slot); if (e.mem.slot === 0) s.tac = [];
+    s.torn.push({ slot: e.mem.slot, x: e.mem.x - W.gateX(), t: 13 });
+    if (!W.foes.some((o) => o !== e && !o.dead && !o.minion) || !W.locked) return;
+    s.conf = 5; W.say("BOARD DOWN. THEY FORGOT YOUR MOVES", 0, 0, E.LIME, 2.2); E.sfx("crack");
+    if (!s.cup) { s.cup = true; W.pickups.push({ type: "coffee", x: e.x, y: e.y + 8, z: 0, taken: false, loot: true }); }
+    for (const o of W.foes) if (o !== e && !o.dead && o.def.smart) { o.wind = null; o.threat = null; o.stun = 1; }
   }
-  const VOTERS = [[52, 6], [110, 2], [210, 2], [268, 6], [250, 34], [70, 34]];
-  function ballot(e, W) {
-    const m = e.mem; let i; do { i = (Math.random() * VOTERS.length) | 0; } while (i === m.odd);
-    m.odd = i; set(e, "vote", 7);
-    E.foes.spawn("oddone", { x: W.camX + VOTERS[i][0], y: W.floor[0] + VOTERS[i][1], minion: true });
-  }
-  function think(e, W, dt) {
-    const F = F_(), m = e.mem, t = F.target(e); if (!t) return;
-    const lo = PER * (3 - m.ph);
-    W.stats.bossSeconds = Math.round(((W.stats.bossSeconds || 0) + dt) * 100) / 100;
-    m.age += dt; m.T -= dt; m.shout -= dt; e.cool = 1;
-    if (m.ph < 3 && e.hp <= lo && m.mode !== "transform") {
-      e.hp = lo; m.ph++; W.flags.chorusPhase = m.ph; W.shots = []; W.fields = [];
-      for (const o of W.foes) if (o !== e && !o.dead) E.foes.kill(o);
-      close(e, "transform", 3.8);
-      if (m.ph === 3) W.pickups.push({ type: "coffee", x: W.camX + 90, y: W.floor[1] - 6, z: 0, taken: false, loot: true });
-      W.say(m.ph === 2 ? "PHASE 2: THE STACK. KICK THE BOARD" : "PHASE 3: CONSENSUS. FIND THE RAISED HAND", W.camX + 160, 74, E.PINK, 2.8); E.sfx("boss");
-    }
-    const shoutNow = (every) => { if (m.shout <= 0) { m.shout = every * 0.72; shout(e, W); } };
-    switch (m.mode) {
-      case "transform":
-        if (m.T > 0) break;
-        if (m.ph === 1) { ROLES.forEach((r) => role(W, r)); set(e, "roles", 0); m.dead = {}; m.zapT = 1.5; m.shout = 3; W.say("SCRIBE RE-ADDS THE DEAD. PENCIL FIRST", W.camX + 160, 74, E.GOLD, 2.6); }
-        else if (m.ph === 2) { set(e, "idle", 0.8); m.slams = 0; m.shout = 4; }
-        else { m.shout = 2.5; m.zapT = 2; ballot(e, W); }
-        break;
-      case "roles": {
-        const up = ROLES.filter((r) => live(r));
-        if (!up.length) { open(e, W, 5.8, W.camX + 160, mid(W), 0, "CHOIR BROKEN! HIT THE CORE"); break; }
-        if (live("scribe")) for (const r of ["scout", "lockpick"]) if (!live(r)) { m.dead[r] = (m.dead[r] || 0) + dt; if (m.dead[r] > 4.5) { m.dead[r] = 0; role(W, r); E.sfx("split"); W.say("SCRIBE: RE-ADDED " + r.toUpperCase(), W.camX + 160, 74, E.WHITE, 1.4); } }
-        if (live("lockpick") && (m.zapT -= dt) <= 0) { m.zapT = 2.3; if (W.foes.length < 6) pails(W, 1); for (const h of W.standing()) { zap(W, h.x + h.face * 10, h.y); zap(W, h.x - h.face * 34, clamp(h.y + (h.y < mid(W) ? 18 : -18), W.floor[0], W.floor[1])); } E.sfx("warn"); }
-        shoutNow(3.6);
-        break;
-      }
-      case "idle": {
-        shoutNow(3.2); pails(W, 2);
-        if (m.T > 0) break;
-        const h = W.standing()[(m.slams + (Math.random() < 0.3 ? 1 : 0)) % W.standing().length];
-        if (m.slams % 3 === 1) { set(e, "sweep_tell", 1.1); m.y = h.y; e.threat = { x0: W.camX, x1: W.camX + 320, y: h.y, d: 15, t: 1.1, jump: true }; }
-        else { set(e, "slam_tell", 1); m.x = clamp(h.x, W.camX + 50, W.camX + 270); m.y = h.y; m.side = m.x - W.camX < 160 ? -1 : 1; e.threat = { x0: m.x - 38, x1: m.x + 38, y: m.y, d: 16, t: 1 }; }
-        E.sfx("warn"); break;
-      }
-      case "slam_tell":
-        if (e.threat) e.threat.t = m.T;
-        if (m.T > 0) break;
-        E.sfx("slam"); W.burst(m.x, m.y - 4, 30, ["#FFD166", "#EAF6FF", "#8A97DE"]);
-        for (const h of W.standing()) if (Math.abs(h.x - m.x) < 34 && Math.abs(h.y - m.y) < 15 && h.z < 30) E.hosts.damage(h, 22, h.x < m.x ? -1 : 1);
-        E.props.smash(m.x, m.y, 30, new Set(), m.side);
-        if (++m.slams % 3 === 0) open(e, W, 6.2, m.x, m.y, 16, "ARM STUCK! JUMP KICK THE BOARD"); else set(e, "idle", 1);
-        break;
-      case "sweep_tell":
-        if (e.threat) e.threat.t = m.T;
-        if (m.T > 0) break;
-        E.sfx("dash"); for (const h of W.standing()) if (Math.abs(h.y - m.y) < 13 && h.z < 18) E.hosts.damage(h, 19, 1);
-        m.slams++; set(e, "idle", 1.1); break;
-      case "vote": {
-        shoutNow(3.8); if ((m.zapT -= dt) <= 0) { m.zapT = 2.6; for (const h of W.standing()) zap(W, h.x, h.y); }
-        if (!live("oddone")) { open(e, W, 5.8, W.camX + 160, mid(W), 0, "VOTE HUNG! HIT THE CORE"); break; }
-        if (m.T <= 0) { set(e, "wave_tell", 1); e.threat = { x0: W.camX, x1: W.camX + 320, y: mid(W), d: 60, t: 1, jump: true }; W.say("VOTE PASSED! JUMP", W.camX + 160, 74, E.PINK, 1.2); E.sfx("warn"); }
-        break;
-      }
-      case "wave_tell":
-        if (e.threat) e.threat.t = m.T;
-        if (m.T > 0) break;
-        E.sfx("explode"); for (const h of W.standing()) if (h.z < 16) E.hosts.damage(h, 22, h.x < W.camX + 160 ? -1 : 1);
-        set(e, "wave", 0.5); break;
-      case "wave": if (m.T <= 0) { const o = live("oddone"); if (o) o.dead = o.total = 0.01; pails(W, 2); ballot(e, W); } break;
-      case "open":
-        if (m.T <= 0) {
-          if (m.ph === 1) { close(e, "roles", 0); m.dead = {}; m.zapT = 1; ROLES.forEach((r) => role(W, r)); }
-          else if (m.ph === 2) { close(e, "idle", 1); }
-          else { close(e, "idle", 0); pails(W, 2); ballot(e, W); }
-          E.sfx("split");
-        }
-        break;
-    }
-  }
-  function chorusHit(e, h, move, dmg, W) {
-    const m = e.mem, lo = PER * (3 - m.ph);
-    if (m.mode !== "open") return false;
-    if (m.ph === 2 && move !== "jumpkick" && move !== "special" && move !== "throw") { E.sfx("block"); W.say("TOO HIGH. JUMP KICK", e.x, e.y - 60, E.WHITE, 0.6); return false; }
-    const d = Math.min(dmg, e.hp - lo, CAP - m.got); if (d <= 0) return false;
-    m.got += d; return d;
-  }
-  function core(e, g, x, y, W) {
-    if (e.dead || e.hidden) return;
-    const p = Math.floor(W.t * 8) % 2;
-    E.oval(x, e.y, 22, 4, "rgba(3,4,10,.6)");
-    if (e.mem.ph === 2) {                                              // the message board on the stuck palm
-      box(x - 22, y - 34, 44, 32, "#8A5A34"); for (let i = 0; i < 6; i++) { const nx = x - 19 + (i % 3) * 13, ny = y - 31 + ((i / 3) | 0) * 14; R(nx, ny, 11, 11, NOTE[(i + Math.floor(W.t * 4)) % 4]); R(nx + 2, ny + 4, 7, 1, INK); }
-    } else {
-      E.oval(x, y - 24, 18, 18, INK); E.oval(x, y - 24, 17, 17, p ? E.GOLD : "#FFB43D"); E.oval(x, y - 24, 10, 10, "#FFF6B0"); E.oval(x, y - 24, 4, 5, INK);
-      for (let i = 0; i < 6; i++) { const a = W.t * 3 + i * 1.047; box(x + Math.cos(a) * 23 - 2, y - 24 + Math.sin(a) * 19 - 2, 5, 5, NOTE[i % 4]); }
-    }
-    for (const [cx, cy, sx, sy] of [[-25, -46, 1, 1], [25, -46, -1, 1], [-25, -4, 1, -1], [25, -4, -1, -1]]) { R(x + cx - (sx < 0 ? 5 : 0) - p * sx * 2, y + cy - p * sy * 2, 6, 2, E.GOLD); R(x + cx - p * sx * 2, y + cy - p * sy * 2 - (sy < 0 ? 5 : 0), 2, 6, E.GOLD); }
-    R(x - 24, e.y + 5, 48, 3, INK); R(x - 23, e.y + 6, 46 * clamp(e.mem.T / 5, 0, 1), 1, E.GOLD);
-  }
-
-  /* one small head of the swarm */
-  function head(x, y, s, c, eye, blink) { R(x - s - 1, y - s - 1, s * 2 + 3, s * 2 + 1, INK); R(x - s, y - s, s * 2 + 1, s * 2 - 1, c); R(x - s + 1, y - s + 2, s * 2 - 1, s - 0, "#0A1024"); if (!blink) { R(x - 2, y - s + 3, 1, 2, eye); R(x + 2, y - s + 3, 1, 2, eye); } R(x, y - s - 3, 1, 2, "#C9D4FF"); }
-  const SKIN = ["#E8793A", "#2FA878", "#C8485A", "#4A8AD8", "#8A5AD8"];
-  function hiveFace(W, e, t) {
-    const talk = e.mem.mode === "wave_tell" || e.mem.mode === "slam_tell" || e.mem.shout > 2.6, gone = e.dead ? 1 - e.dead / e.total : 0;
-    const look = E.foes.target(e), lx = look ? clamp((look.x - W.camX - 160) / 30, -4, 4) : 0;
-    const pts = [];
-    for (let i = 0; i < 20; i++) { const a = (i / 20) * 6.283; pts.push([Math.cos(a) * 62, Math.sin(a) * 36, 0]); }
-    for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.283 + 0.26; pts.push([Math.cos(a) * 46, Math.sin(a) * 26, 0]); }
-    for (const s of [-1, 1]) for (const [dx, dy] of [[0, 0], [-8, 1], [8, 1], [0, -6]]) pts.push([s * 22 + dx + lx, -8 + dy, 1]);
-    for (let i = -3; i <= 3; i++) pts.push([i * 9, 14 + (talk ? Math.abs(Math.sin(t * 10 + i)) * 6 : -Math.abs(i)), 2]);
-    E.oval(160, 95, 64, 37, "rgba(10,6,30,.72)");
-    pts.forEach(([dx, dy, kind], i) => {
-      if (i / pts.length < gone) return;
-      const bob = Math.sin(t * 3 + i * 0.9) * 1.5;
-      head(Math.round(160 + dx), Math.round(97 + dy + bob), kind ? 4 : 5, kind === 1 ? "#FFF6E0" : kind === 2 ? "#FF3DCB" : SKIN[i % 5], kind === 1 ? "#FF3D5A" : "#C6FF3D", Math.sin(t * 1.7 + i * 2.3) > 0.96);
+  function drawBoard(e, g, x, y, W) {
+    if (e.dead) return; const s = S(W), mine = s.notes.filter((n) => n.slot === e.mem.slot), hot = W.t - (s.flash || -9) < 1.5 && Math.floor(W.t * 10) % 2;
+    R(x - 20, y - 14, 3, 14, "#8A94B0"); R(x + 17, y - 14, 3, 14, "#8A94B0"); box(x - 27, y - 54, 54, 42, hot ? "#FFFFFF" : "#8A5A34"); box(x - 24, y - 51, 48, 36, "#C9A060");
+    if (!mine.length) { for (let i = 0; i < 2; i++) R(x - 20 + i * 22, y - 47, 18, 16, "rgba(5,7,13,.22)"); E.ctext("WATCHING", x, y - 25, "#FFF6E0"); }
+    mine.slice(0, 2).forEach((n, k) => {
+      const w = mine.length > 1 ? 21 : 40, nx = x - 21 + k * 22, c = people(W).length > 1 ? W.hosts[n.i].col : NOTE[0];
+      R(nx, y - 48, w, 21, INK); R(nx + 1, y - 47, w - 2, 19, c); sign(n.move, nx + (w >> 1) - 4, y - 42, INK); R(nx + (w >> 1), y - 50, 2, 4, "#E0324B");
     });
+    if (mine.length === 1) { R(x - 23, y - 25, 46, 9, INK); E.ctext("NO " + NAME[mine[0].move], x, y - 23, "#FFFFFF"); }
+    s.tac.forEach((n, i) => { if (e.mem.slot === 0) { box(x - 26 + i * 27, y - 11, 25, 8, NOTE[1]); E.text(n, x - 24 + i * 27, y - 9, "#FFFFFF"); } });
   }
-  function pyramid(W, e, t) {
-    const m = e.mem, gone = e.dead ? 1 - e.dead / e.total : 0, sink = gone * 60;
-    for (let row = 0; row < 6; row++) for (let i = 0; i <= row + 1; i++) {      // torso
-      const x = 160 + (i - (row + 1) / 2) * 17, y = 66 + row * 11 + sink;
-      head(Math.round(x + Math.sin(t * 2 + row) * 2), Math.round(y), 6, SKIN[(row + i) % 5], "#C6FF3D", false);
+  /* boards, couriers and the first runner behind the glass (that one cannot be stopped: everybody sees a note go up) */
+  function mailroom(W, dt) {
+    const s = S(W), sec = W.sIdx; if (!W.locked || sec > 2) return;
+    for (const q of s.torn) if ((q.t -= dt) <= 0) { addBoard(W, q.slot, q.x); E.sfx("lift"); }
+    s.torn = s.torn.filter((q) => q.t > 0);
+    if (sec === 0) {
+      if (s.run) { const r = s.run, b = board(W, 0); if (!b) { s.run = null; return; } r.x += sgn(b.x - r.x) * 120 * dt; if (Math.abs(r.x - b.x) < 5) { pin(W, 0, r.items); s.run = null; s.cT = 7; } return; }
+      s.cT -= dt; const items = board(W, 0) && (s.cT <= 0 || !s.notes.length) ? due(W, 0) : [];
+      if (items.length && s.conf <= 0) s.run = { x: W.camX - 14, items };
+      return;
     }
-    head(160, Math.round(56 + sink), 6, "#FFF6E0", "#FF3D5A", false);
-    if (e.dead) return;
-    const px = (m.x || W.camX + 160) - W.camX;
-    for (const s of [-1, 1]) {                                                    // arms
-      let hx = 160 + s * 112, hy = 78 + Math.sin(t * 2 + s) * 5;
-      if (s === (m.side || 1) && m.mode === "slam_tell") { hx = px; hy = 62 + Math.sin(t * 30) * 2; }
-      if (s === (m.side || 1) && (m.mode === "open" || (m.mode === "idle" && m.age < 0.4 && m.slams))) { hx = px; hy = m.y - 8; }
-      const sx = 160 + s * 36, sy = 72;
-      for (let k = 1; k <= 7; k++) { const u = k / 8; head(Math.round(sx + (hx - sx) * u), Math.round(sy + (hy - sy) * u - Math.sin(u * 3.14) * 18), 4, SKIN[k % 5], "#C6FF3D", false); }
-      for (const [dx, dy] of [[-10, 0], [0, -3], [10, 0], [-5, 7], [5, 7]]) head(Math.round(hx + dx), Math.round(hy + dy), 5, "#FFF6E0", "#FF3D5A", false);
+    if ((s.cT -= dt) > 0 || s.conf > 0 || W.foes.some((e) => e.type === "courier" && !e.dead)) return;
+    for (const b of W.foes) if (b.type === "board" && !b.dead) {
+      const items = due(W, b.mem.slot); if (!items.length) continue;
+      const c = F.spawn("courier", { side: b.x < W.camX + 160 ? "R" : "L", minion: true, y: W.floor[1] - 14 }); Object.assign(c.mem, { slot: b.mem.slot, items }); s.cT = 5; E.sfx("split");
+      if (!s.told) { s.told = true; W.say("A COURIER! STOP IT BEFORE THE BOARD", 0, 0, E.GOLD, 2.4); } break;
     }
+  }
+  const carried = (e, x, y, W) => { const it = e.mem.items && e.mem.items[0]; if (!it || e.dead) return; box(x - 9, y - 66, 18, 14, NOTE[0]); if (it.move) sign(it.move, x - 4, y - 63, INK); else E.ctext("!!", x, y - 62, "#FFFFFF"); };
+
+  /* ---------- section 4: they run for the way out ---------- */
+  const LEAK = () => E.diff.by(9, 7, 5, 5);                                                             // this many get out and the room is lost
+  function exit(e, W, dt) {
+    const s = S(W), m = e.mem; e.hidden = true; e.x = W.camX + 160; if (!m.on) { m.on = 1; m.T = 0.6; m.g = 1.5; s.need = people(W).length > 1 ? 9 : E.diff.by(5, 6, 7, 7); s.got = 0; }
+    if (s.got >= s.need) { e.dead = e.total = 0.01; W.say("NOBODY GOT AWAY WITH IT", 0, 0, E.LIME, 2); return; }
+    const n = (t) => W.foes.filter((o) => o.type === t && !o.dead).length; m.T -= dt; m.g -= dt;
+    if (m.T <= 0 && n("runner") < 3) { m.T = 1.5; const r = F.spawn("runner", { side: "L", minion: true }); r.mem.p = Math.random() * 6; }
+    if (m.g <= 0 && n("pail") + n("copycat") < (m.more ? 2 : 1)) { m.g = 6; F.spawn(m.k = m.k === "pail" ? "copycat" : "pail", { side: "R", minion: true }); }
+  }
+  function runner(e, W, dt) {
+    if (e.wobble > 0) return; e.face = 1;
+    F.move(e, W.camX + 330, mid(W) + Math.sin(e.clock * 0.7 + e.mem.p) * 16, e.def.speed, dt);
+    if (e.x > W.camX + 298) { e.dead = e.total = 0.01; e.mem.away = true; const s = S(W), x = W.foes.find((o) => o.type === "exit" && !o.dead); if (!x) return; x.mem.more = true; s.out++; s.outT = W.t; E.sfx(s.out > LEAK() - 2 ? "warn" : "miss");
+      if (s.out >= LEAK()) { s.fled = true; for (const h of W.hosts) { h.hp = 0; h.down = 8; h.act = null; h.revive = 0; } E.sfx("bang"); return; }
+      W.say(s.out === LEAK() - 1 ? "ONE MORE OUT AND YOU LOSE THEM" : s.out + " GOT OUT. AT " + LEAK() + " YOU LOSE THEM", 0, 0, RED, 2.4); }
+  }
+  function stopped(e, W) {
+    const s = S(W); if (e.mem.away || W.sIdx !== 3 || !W.foes.some((o) => o.type === "exit" && !o.dead)) return;
+    s.got++; const i = e.mem.by, mv = e.mem.how; if (i == null || !mv || !learners(W).some((h) => h.i === i)) return;
+    const q = s.stops[i].filter((m) => m !== mv); q.push(mv); if (q.length > 2) q.shift(); s.stops[i] = q;
+    const had = s.notes.filter((n) => n.i === i).map((n) => n.move); if (q.every((m) => had.includes(m))) return;
+    s.notes = s.notes.filter((n) => n.i !== i); q.forEach((m, k) => pin(W, 9 - k, [{ i, move: m }], true));                    // the next ones know the last two ways you stopped them
+    if (W.t - (s.nbT || 0) > 3) { s.nbT = W.t; W.say(who(W, i) + "THEY KNOW " + q.map((m) => NAME[m]).join(" AND ") + (q.length > 1 ? ". USE " + NAME[["kick", "punch", "jumpkick"].find((m) => !q.includes(m))] : ""), 0, 0, E.PINK, 2.2); }
   }
 
-  /* role brains */
-  const scribe = (e, W, dt) => { const F = E.foes, t = F.target(e); if (!t) return; e.face = t.x < e.x ? -1 : 1; F.move(e, clamp(t.x < W.camX + 160 ? W.camX + 280 : W.camX + 40, W.camX + 30, W.camX + 290), W.floor[0] + 12 + Math.sin(e.clock * 0.8) * 16, 24, dt); if (e.cool <= 0 && Math.abs(t.x - e.x) < 40 && Math.abs(t.y - e.y) < 10) F.windup(e, 0.65, () => { e.cool = 2.4; F.strike(e, 36, 9); }, F.ahead(e, 36)); };
+  /* ---------- the boss: contain it ---------- */
+  const TOTAL = 13, MARK = [0, 5, 9, 13], RANGE = 210, CLOCK = 74, VOTE = 15, CLOCK2 = 50, VOTE2 = 12;     // the second pair is for two humans
+  const front = (W, m) => W.camX + (m.side > 0 ? 236 : 84);                   // the doorway. The sandbox lies beyond it
+  const swarm = (W) => W.foes.filter((o) => o.def.swarm && !o.dead);
+  const KINDS = [[], ["s_pail", "s_lock"], ["s_pail", "s_lock", "s_copy"], ["s_copy", "s_scout", "s_copy"]];
+  const live = (m) => m.lift <= 0 && m.shift <= 0;                            // the door is down and open
+  function release(W, m, n) {
+    n = Math.min(n, m.inn - MARK[m.ph - 1]); if (n <= 0) return 0; m.inn -= n;
+    for (let i = 0; i < Math.min(n, (m.ph === 3 ? 3 : 5) + (people(W).length > 1 ? 1 : 0) - swarm(W).length); i++) { const a = F.spawn(KINDS[m.ph][i % 2], { x: front(W, m) - m.side * (14 + i * 12), y: W.floor[0] + 6 + i * 13, minion: true }); a.entered = true; a.cool = 1.4; }
+    E.sfx("crack"); return n;
+  }
+  function caught(W, e, h) {
+    const b = boss(W); if (!b) return; const m = b.mem, s = S(W);
+    e.dead = e.total = 0.01; E.sfx("patched"); W.burst(front(W, m) + m.side * 40, e.y - 24, 26, [E.LIME, E.CY, "#FFFFFF"]);
+    if (m.ph === 3 && m.push == null && e.type !== "oddone") { if (m.vote) m.vote.t -= 1.5; W.say("NOT THAT ONE. FIND THE RAISED HAND", 0, 0, E.WHITE, 2); const a = F.spawn(e.type, { x: front(W, m) - m.side * 16, y: e.y, minion: true }); a.entered = true; a.cool = 1.5; return; }
+    if (m.push != null) return;
+    m.inn++; m.pop = W.t; m.moved++; W.say("LOCKED IN " + m.inn + "/" + TOTAL, W.camX + 160, 60, E.LIME, 1.1); E.power.gain(h, 6);
+    if (e.type === "oddone") m.vote = null;
+    // the same way of catching them twice, and they all know it
+    const q = s.stops[h.i], mv = e.mem.stag; if (!h.cpu && mv) { q.push(mv); if (q.length > 2) q.shift(); const old = s.notes.find((n) => n.i === h.i); if (q.length > 1 && q[0] === q[1] && !(old && old.move === mv)) { s.notes = s.notes.filter((n) => n.i !== h.i); pin(W, 9, [{ i: h.i, move: mv }], true); W.say(who(W, h.i) + (mv === "kick" ? "THEY LEARNED YOUR KICK. USE JUMP KICK" : "THEY LEARNED YOUR JUMP KICK. USE KICK"), 0, 0, E.PINK, 3); } }
+  }
+  function phase(W, e, ph) {
+    const m = e.mem; m.ph = ph; m.lull = 1.4; m.shout = 4; m.zapT = 5; m.slamT = 3.5; m.courT = 9; m.moveT = 1; m.moved = 0; m.vote = null; m.slam = null; W.shots = []; W.fields = [];
+    if (ph === 3) { m.clock = people(W).length > 1 ? CLOCK2 : CLOCK; if (m.side < 0) shift(W, m); for (const o of swarm(W)) if (o.type !== "oddone") o.stun = 0.8; }
+    if (ph > 1) W.pickups.push({ type: "coffee", x: W.camX + 160, y: W.floor[1] - 6, z: 0, taken: false, loot: true });
+    W.say(["", "KICK ONE, WALK INTO IT, PUNCH: THROW IT IN THE SANDBOX", "PHASE 2: THE DOOR MOVES. STOP THE ONES WITH KEYS", "PHASE 3: THROW IN THE ONE WITH ITS HAND UP"][ph], 0, 0, E.GOLD, 4); E.sfx("boss");
+  }
+  function shift(W, m) { m.shift = 1.9; m.moved = 0; m.moveT = 17; E.sfx("warn"); W.say(m.side > 0 ? "< THE DOOR MOVES" : "THE DOOR MOVES >", W.camX + 160, 70, E.GOLD, 1.4); }
+  const pushing = (W, m, h) => !h.down && !h.act && h.z <= 0 && !(h.hurt > 0) && !(h.getup > 0) && Math.abs(h.x - front(W, m)) < 12 && (h.cpu ? Math.abs(h.x - front(W, m)) < 12 : h.moving && h.face === m.side);
+  function think(e, W, dt) {
+    const m = e.mem, s = S(W), t = F.target(e); if (!t) return; e.cool = 1; e.hidden = true;
+    if (!m.ph) { m.inn = TOTAL - e.hp; Object.assign(m, { side: 1, lift: 0, shift: 0, spawnT: 0.5, k: 0, push: null, x: W.camX + 160, y: mid(W) }); phase(W, e, m.inn >= MARK[2] ? 3 : m.inn >= MARK[1] ? 2 : 1); }
+    W.stats.bossSeconds = Math.round(((W.stats.bossSeconds || 0) + dt) * 100) / 100;
+    if (m.ph < 3 && m.inn >= MARK[m.ph]) phase(W, e, m.ph + 1);
+    e.hp = TOTAL - m.inn;
+    // the sandbox lifts off one end of the room and comes down at the other
+    if (m.shift > 0) { const was = m.shift; m.shift -= dt; m.lift = Math.sin(clamp((1.9 - m.shift - 0.5) / 1.4, 0, 1) * Math.PI); if (was > 0.7 && m.shift <= 0.7) m.side = -m.side; if (m.shift <= 0) { m.lift = 0; E.sfx("slam"); W.impact(0.04, 3); } }
+    if (m.lull > 0) { m.lull -= dt; return; }
+    const two = people(W).length > 1 ? 1 : 0, grunts = swarm(W).filter((o) => o.type !== "oddone").length;
+    m.spawnT -= dt;
+    if (m.push == null) for (const h of people(W)) { s.idle[h.i] = h.down ? 0 : s.idle[h.i] + dt; if (s.idle[h.i] > 15) { s.idle[h.i] = 0; W.say(who(W, h.i) + (m.ph === 3 ? "KICK THE RAISED HAND, WALK INTO IT, PUNCH" : "KICK ONE, WALK INTO IT, PUNCH: THROW IT IN"), 0, 0, E.GOLD, 3.4); } }
+    if (m.spawnT <= 0 && grunts < (m.push != null ? 1 : m.ph === 3 ? 2 : 3) + two * 2) {
+      m.spawnT = m.push != null ? 3.5 : 1.3; const near = W.camX + 160 - m.side * 40, a = F.spawn(KINDS[m.ph][m.k++ % KINDS[m.ph].length], { x: clamp(near + (Math.random() - 0.5) * 130, W.camX + 50, W.camX + 270), y: W.floor[0] + 6 + Math.random() * 30, minion: true });
+      a.entered = true; a.mem.drop = 0.7; a.z = 84; E.sfx("split");
+    }
+    if ((m.shout -= dt) <= 0) { m.shout = [0, 4.6, 4.4, 5.2][m.ph] - two * 0.5; const lanes = !two ? [t.y] : [t.y, t.y < mid(W) ? W.floor[1] - 5 : W.floor[0] + 5]; lanes.forEach((y, i) => mail(W, W.camX + (m.side > 0 ? 6 - i * 34 : 314 + i * 34), y, m.side, 105, two ? 12 : 10)); }
+    if (m.ph !== 2 && (m.zapT -= dt) <= 0) { m.zapT = 4.6; const h = W.standing()[(Math.random() * W.standing().length) | 0]; W.fields.push({ x: h.x, y: h.y, t: 0, warn: 0.95, life: 0.45, w: 40, d: 12, seen: new Map() }); E.sfx("warn"); }
+    if (m.ph === 2) {
+      if (m.shift <= 0 && ((m.moveT -= dt) <= 0 || m.moved >= 2)) shift(W, m);
+      if (m.slam) {
+        const q = m.slam; q.t -= dt; e.threat = q.t > 0 ? { x0: q.x - 36, x1: q.x + 36, y: q.y, d: 15, t: q.t } : null;
+        if (q.t <= 0 && !q.hit) {
+          q.hit = true; E.sfx("slam"); W.impact(0.05, 3); W.burst(q.x, q.y - 4, 30, ["#FFD166", "#EAF6FF", "#8A97DE"]);
+          for (const h of W.standing()) if (Math.abs(h.x - q.x) < 32 && Math.abs(h.y - q.y) < 14 && h.z < 30) H.damage(h, 18, h.x < q.x ? -1 : 1);
+          for (const o of swarm(W)) if (Math.abs(o.x - q.x) < 36 && Math.abs(o.y - q.y) < 16 && !o.hidden && !o.thrown) { o.wind = null; o.threat = null; o.mem.mark = null; o.anim = null; o.mem.wobT = 1.4; o.mem.stag = null; }   // its own fist staggers them too
+        }
+        if (q.t < -0.6) m.slam = null;
+      } else if ((m.slamT -= dt) <= 0) { m.slamT = 5; const h = W.standing()[(Math.random() * W.standing().length) | 0]; m.slam = { x: clamp(h.x, W.camX + 40, W.camX + 280), y: h.y, t: 1, side: h.x - W.camX < 160 ? -1 : 1 }; E.sfx("warn"); }
+      if ((m.courT -= dt) <= 0 && live(m) && m.inn > MARK[1]) { m.courT = two ? 7 : 11; F.spawn("keyrun", { side: m.side > 0 ? "L" : "R", minion: true }); W.say("A KEY! STOP IT BEFORE THE DOOR", 0, 0, RED, 2); E.sfx("split"); }
+    }
+    if (m.ph === 3) {
+      const was = m.clock; m.clock -= dt; if (m.clock < 10 && Math.floor(m.clock) !== Math.floor(was)) E.sfx("ready");
+      if (m.clock <= 0) { s.late = true; for (const h of W.hosts) { h.hp = 0; h.down = 8; h.act = null; h.revive = 0; } E.sfx("bang"); return; }
+      if (m.wave != null) {                                                   // the vote went through: jump it
+        const w0 = m.wave; m.wave += dt; e.threat = m.wave < 1 ? { x0: W.camX, x1: W.camX + 320, y: mid(W), d: 60, t: 1 - m.wave, jump: true } : null;
+        if (w0 < 1 && m.wave >= 1) { E.sfx("explode"); for (const h of W.standing()) if (h.z < 14) H.damage(h, 18, h.x < W.camX + 160 ? -1 : 1); }
+        if (m.wave > 1.5) m.wave = null;
+      } else if (m.push == null) {
+        if (m.inn >= TOTAL) { m.push = 0; m.vote = null; m.spawnT = 3.2; m.clock = Math.max(m.clock, two ? 30 : 38); W.pickups.push({ type: "health", x: front(W, m) - m.side * 60, y: mid(W), z: 0, taken: false, loot: true }); for (const o of swarm(W)) { o.dead = o.total = 0.01; W.burst(o.x, o.y - 24, 10, ["#C49CFF", E.CY]); } W.say(E.touch ? "PUSH THE DOOR SHUT: HOLD THE STICK AGAINST IT" : "PUSH THE DOOR SHUT: WALK AGAINST IT", 0, 0, E.GOLD, 5); E.sfx("wave"); }
+        else if (!m.vote) { if (!live(m)) return; const x = W.camX + 70 + Math.random() * 110, o = F.spawn("oddone", { x, y: W.floor[0] + 6 + Math.random() * 28, minion: true }); o.entered = true; o.mem.drop = 0.7; o.z = 84; const T = two ? VOTE2 : VOTE; m.vote = { t: T, T }; W.foes = [o, ...W.foes.filter((q) => q !== o)]; }
+        else if ((m.vote.t -= dt) <= 0) {
+          for (const o of W.foes) if (o.type === "oddone" && !o.dead) o.dead = o.total = 0.01;
+          m.vote = null; m.wave = 0; s.notes = []; s.stops = [[], []]; const n = release(W, m, 3); if (!n) m.clock = Math.max(6, m.clock - 5); W.say(n ? "VOTE PASSED. " + n + " GOT OUT. JUMP!" : "VOTE PASSED. CLOCK JUMPS. JUMP!", 0, 0, E.PINK, 1.8); E.sfx("warn");
+        }
+      } else {
+        const on = W.hosts.filter((h) => pushing(W, m, h)), up = W.standing(), lone = up.length < 2;
+        m.on = on.length; const lead = people(W).length ? on.some((h) => !h.cpu) : on.length > 0;
+        m.push = clamp(m.push + (lead ? (on.length > 1 ? 1 / 4 : lone ? 1 / 6 : 1 / 9) : -0.04) * dt, 0, 1);
+        if (m.push >= 1) { s.shut = true; F.kill(e); }
+      }
+    }
+  }
+  /* nobody walks through the glass: hosts and agents are kept (gently) in the room in front of it */
+  function walls(W, dt) {
+    const b = boss(W), m = b ? b.mem.ph && b.mem : S(W).box; if (!m || m.shift > 0.7) return;
+    const f = front(W, m), d = m.side, stepIn = (a, gap) => { const over = (a.x - (f - d * gap)) * d; if (over > 0) a.x -= d * Math.min(over, 240 * dt); };
+    for (const h of W.hosts) stepIn(h, W.flags.midnight ? 40 + h.i * 34 : 4);
+    for (const e of swarm(W)) if (!e.thrown) { stepIn(e, 16); const far = W.camX + (d > 0 ? 42 : 278); if ((far - e.x) * d > 0) e.x += d * Math.min((far - e.x) * d, 120 * dt); }     // always room to get behind one
+  }
+  function keyrun(e, W, dt) {
+    const b = boss(W), m = b && b.mem; if (!m || e.wobble > 0) return; const f = front(W, m) - m.side * 12;
+    e.face = sgn(f - e.x); if (!live(m)) return;
+    if (Math.abs(e.x - f) > 4) { e.mem.pick = 0; F.move(e, f, mid(W), e.def.speed, dt); return; }
+    e.anim = "attack"; e.animFrame = Math.floor(e.clock * 8) % 3; e.mem.pick = (e.mem.pick || 0) + dt;
+    if (e.mem.pick > 1.1) { e.dead = e.total = 0.01; const n = release(W, m, 2); if (n) W.say(n + " GOT OUT. STOP THE KEYS", 0, 0, RED, 2); }
+  }
+  function odd(e, W, dt) {                                                    // the one with its hand up keeps away from you
+    if (drop(e, W, dt) || e.wobble > 0) return; const t = F.target(e), b = boss(W); if (!t || !b) return;
+    const d = Math.abs(t.x - e.x); e.face = sgn(t.x - e.x);
+    if (d < 90) F.move(e, clamp(e.x - e.face * 40, W.camX + (b.mem.side > 0 ? 60 : 130), W.camX + (b.mem.side > 0 ? 190 : 260)), t.y < mid(W) ? W.floor[1] - 4 : W.floor[0] + 6, 25, dt);
+  }
   function scout(e, W, dt) {
-    const F = E.foes, m = e.mem, t = F.target(e); if (!t) return;
+    const m = e.mem, t = F.target(e); if (!t || drop(e, W, dt)) return;
+    if (e.wobble > 0) { m.mark = null; e.threat = null; e.anim = null; return; }
     if (m.mark) {
       m.T -= dt; if (m.T > 0.5) { m.mark.x = m.host.x; m.mark.y = m.host.y; }
       e.threat = { x0: m.mark.x - 24, x1: m.mark.x + 24, y: m.mark.y, d: 12, t: m.T }; e.anim = "attack"; e.animFrame = Math.floor(e.clock * 8) % 2;
       if (m.T <= 0) {
         e.x = clamp(m.mark.x + 18, W.camX + 20, W.camX + 300); e.y = m.mark.y; e.face = -1; E.sfx("dash"); W.burst(m.mark.x, m.mark.y - 4, 14, ["#7CE8B8", "#FFF6B0"]);
-        for (const h of W.standing()) if (Math.abs(h.x - m.mark.x) < 22 && Math.abs(h.y - m.mark.y) < 12 && h.z < 24) E.hosts.damage(h, 20, h.x < m.mark.x ? -1 : 1);
-        m.mark = null; e.threat = null; e.anim = null; e.cool = 3.6;
+        for (const h of W.standing()) if (Math.abs(h.x - m.mark.x) < 22 && Math.abs(h.y - m.mark.y) < 12 && h.z < 24) H.damage(h, 15, h.x < m.mark.x ? -1 : 1);
+        m.mark = null; e.threat = null; e.anim = null; e.cool = 4;
       }
       return;
     }
-    if (e.cool <= 0 && e.entered) { m.host = t; m.mark = { x: t.x, y: t.y }; m.T = 1.3; E.sfx("warn"); return; }
+    if (e.cool <= 0 && e.entered && !swarm(W).some((o) => o.mem.mark)) { m.host = t; m.mark = { x: t.x, y: t.y }; m.T = 1.3; E.sfx("warn"); return; }
     grunt(e, W, dt);
   }
   function scoutOver(e, g, x, y, W) {
     const m = e.mem.mark; if (!m || e.dead) return;
-    const sx = Math.round(m.x - W.camX), sy = Math.round(m.y), c = Math.floor(W.t * 10) % 2 ? "#FF3D5A" : "#FFD166", r = 14 + Math.max(0, e.mem.T - 0.5) * 18;
+    const sx = Math.round(m.x - W.camX), sy = Math.round(m.y), c = Math.floor(W.t * 10) % 2 ? RED : "#FFD166", r = 14 + Math.max(0, e.mem.T - 0.5) * 18;
     for (let a = 0; a < 24; a++) R(sx + Math.cos(a * 0.262) * r, sy + Math.sin(a * 0.262) * r * 0.35, 2, 2, c);
     R(sx - 2, sy, 5, 1, c); R(sx, sy - 2, 1, 5, c);
+  }
+
+  /* ---------- swings and throws ---------- */
+  function onAttack(h, kind) {
+    const W = E.world, s = S(W); if (!s) return true;
+    if (helper(h)) return !(kind === "punch" && !W.hosts[1 - h.i].down && H.throwable(h));      // throwing is yours while you stand
+    const b = blocks(W, h); for (const e of W.foes) if (e.def.smart) e.def.noThrow = !E.diff.soft && b.includes("throw");
+    if (h.cpu && b.includes(kind) && kind !== "jumpkick" && !(kind === "punch" && H.throwable(h))) { const other = kind === "punch" ? "kick" : "punch"; if (!b.includes(other)) { H.attack(h, other); return false; } }
+    return true;
+  }
+  function onThrow(e, h) {
+    const W = E.world, s = S(W), p = e.thrown, b = boss(W); if (!s) return;
+    e.mem.wobT = 0; e.mem.mark = null; e.anim = null; used(W, h, "throw"); s.act = W.t; s.idle[h.i] = 0; e.mem.how = "throw"; e.mem.by = h.i;
+    if (b && b.mem.ph) {
+      const m = b.mem, gap = (front(W, m) - e.x) * m.side;
+      if (h.face !== m.side && !E.diff.by(1, 0, 0, 0)) { W.say("WRONG WAY", e.x, e.y - 60, E.WHITE, 0.8); if (!h.cpu) W.say("GET BEHIND IT AND THROW TOWARDS THE DOOR", 0, 0, E.WHITE, 2.2); return; }
+      if (live(m) && gap < RANGE) { e.mem.into = h; p.vx = (front(W, m) + m.side * 38 - e.x) / 0.45; }
+      return;
+    }
+    const hole = W.gaps.find((q) => { const d = (q.x + q.w / 2 - e.x) * h.face; return d > 15 && d < 125; });      // near enough to a hole: it goes in
+    if (hole) p.vx = (hole.x + hole.w / 2 - e.x) / 0.45;
+  }
+  function onLand(e) {
+    const h = e.mem.into; if (!h) return false; e.mem.into = null; e.z = 0; caught(E.world, e, h); return true;
+  }
+
+  /* ---------- the computer players ---------- */
+  function guide(h, W, partner) {
+    const s = S(W), b = boss(W); if (!s) return null;
+    if (!b) return W.flags.midnight ? { x: W.camX + (h.i ? 190 : 130), y: mid(W) + 8, tol: 6 } : null;
+    const m = b.mem; if (!m.ph) return null; const d = m.side, f = front(W, m), low = (o) => o.type !== "oddone" || m.push == null, me = helper(h);
+    const behind = (e, act, wait) => ({ x: clamp(e.x - d * 26, W.camX + 14, W.camX + 306), y: e.y, tol: 7, face: d, act, wait });
+    if (m.push != null) {
+      if (me ? pushing(W, m, partner) || Math.abs(partner.x - f) < 24 : !swarm(W).some((e) => !e.hidden && !(e.wobble > 0) && !(e.downT > 0) && Math.abs(e.x - h.x) < 44 && Math.abs(e.y - h.y) < 14 && e.wind)) return { x: f - d * 6, y: me ? (partner.y > mid(W) ? W.floor[0] + 7 : W.floor[1] - 7) : h.i ? W.floor[1] - 9 : W.floor[0] + 9, tol: 4, face: d };
+    }
+    const free = W.foes.filter((e) => !e.dead && !e.hidden && !e.thrown && !(e.mem.drop > 0) && !(e.downT > 0) && (e.def.swarm || e.type === "keyrun"));
+    if (me) {                                                                 // it staggers one near you and steps aside; the throw is yours
+      const e = free.filter((e) => e.type !== "oddone" && e.type !== "keyrun" && !(e.wobble > 0)).sort((p, q) => Math.abs(p.x - partner.x) - Math.abs(q.x - partner.x))[0];
+      if (!e || W.t - (h.ai.gave || -9) < 3.2) return { x: clamp(partner.x - d * 40, W.camX + 24, W.camX + 296), y: partner.y > mid(W) ? W.floor[0] + 5 : W.floor[1] - 5, tol: 8, face: d };
+      if (Math.abs(h.x - (e.x - d * 26)) < 8 && Math.abs(h.y - e.y) < 7 && h.ai.wait <= 0) h.ai.gave = W.t;
+      return behind(e, "kick", 0.8);
+    }
+    const want = free.filter((e) => (m.ph === 3 && m.push == null ? e.type === "oddone" : e.type !== "oddone" || low(e)));
+    const key = free.find((e) => e.type === "keyrun"); let e = key && h.i ? key : want.sort((p, q) => Math.hypot(p.x - h.x, p.y - h.y) - Math.hypot(q.x - h.x, q.y - h.y))[0];
+    if (e && partner.ai.mine === e && want.length > 1 && h.i) e = want[1]; h.ai.mine = e;
+    if (!e) return { x: W.camX + 160 - d * 50 + h.i * 24, y: mid(W) + (h.i ? 10 : -10), tol: 8, face: d };
+    return behind(e, e.wobble > 0 || e.stun > 0 ? "punch" : "kick", e.wobble > 0 ? 0.2 : 0.6);
+  }
+
+  /* ---------- drawing the boss ---------- */
+  /* one small head of the swarm */
+  function head(x, y, s, c, eye, blink) { R(x - s - 1, y - s - 1, s * 2 + 3, s * 2 + 1, INK); R(x - s, y - s, s * 2 + 1, s * 2 - 1, c); R(x - s + 1, y - s + 2, s * 2 - 1, s - 0, "#0A1024"); if (!blink) { R(x - 2, y - s + 3, 1, 2, eye); R(x + 2, y - s + 3, 1, 2, eye); } R(x, y - s - 3, 1, 2, "#C9D4FF"); }
+  const SKIN = ["#E8793A", "#2FA878", "#C8485A", "#4A8AD8", "#8A5AD8"];
+  function hiveFace(W, e, t) {
+    const m = e.mem, talk = m.wave != null || m.shout < 0.5, gone = (m.inn || 0) / TOTAL * 0.62;
+    const look = F.target(e), lx = look ? clamp((look.x - W.camX - 160) / 30, -4, 4) : 0, pts = [];
+    for (let i = 0; i < 20; i++) { const a = ((i * 7) % 20) / 20 * 6.283; pts.push([Math.cos(a) * 62, Math.sin(a) * 34, 0]); }
+    for (let i = 0; i < 12; i++) { const a = ((i * 5) % 12) / 12 * 6.283 + 0.26; pts.push([Math.cos(a) * 46, Math.sin(a) * 25, 0]); }
+    for (const s of [-1, 1]) for (const [dx, dy] of [[0, 0], [-8, 1], [8, 1], [0, -6]]) pts.push([s * 22 + dx + lx, -8 + dy, 1]);
+    for (let i = -3; i <= 3; i++) pts.push([i * 9, 14 + (talk ? Math.abs(Math.sin(t * 10 + i)) * 6 : -Math.abs(i)), 2]);
+    E.oval(160, 95, 64, 35, "rgba(10,6,30,.6)");
+    pts.forEach(([dx, dy, kind], i) => {
+      if (i / pts.length < gone) return;                                      // every agent locked in is a hole in the face
+      const bob = Math.sin(t * 3 + i * 0.9) * 1.5;
+      head(Math.round(160 + dx), Math.round(97 + dy + bob), kind ? 4 : 5, kind === 1 ? "#FFF6E0" : kind === 2 ? "#FF3DCB" : SKIN[i % 5], kind === 1 ? RED : "#C6FF3D", Math.sin(t * 1.7 + i * 2.3) > 0.96);
+    });
+  }
+  function pyramid(W, e, t) {
+    const m = e.mem, q = m.slam; let n = 0; const miss = Math.round((m.inn - 5) * 1.6 + 4);
+    for (let row = 5; row >= 0; row--) for (let i = 0; i <= row + 1; i++) { const x = 160 + (i - (row + 1) / 2) * 17, y = 66 + row * 11; if (row < 5 && (i * 5 + row * 3) % 27 < miss && n++ < miss) continue; head(Math.round(x + Math.sin(t * 2 + row) * 2), Math.round(y), 6, SKIN[(row + i) % 5], "#C6FF3D", false); }
+    head(160, 56, 6, "#FFF6E0", RED, false);
+    for (const s of [-1, 1]) {                                                // arms: the fist hangs over whoever it is about to hit
+      let hx = 160 + s * 100, hy = 78 + Math.sin(t * 2 + s) * 5; if (q && s === q.side) { hx = q.x - W.camX; hy = q.t > 0 ? 66 + Math.sin(t * 30) * 2 : q.y - 8; }
+      const sx = 160 + s * 36, sy = 72;
+      for (let k = 1; k <= 7; k++) { const u = k / 8; head(Math.round(sx + (hx - sx) * u), Math.round(sy + (hy - sy) * u - Math.sin(u * 3.14) * 18), 4, SKIN[k % 5], "#C6FF3D", false); }
+      for (const [dx, dy] of [[-10, 0], [0, -3], [10, 0], [-5, 7], [5, 7]]) head(Math.round(hx + dx), Math.round(hy + dy), 5, "#FFF6E0", RED, false);
+    }
+  }
+  /* the glass sandbox. Inside first (behind everybody), then the frame, the door and its light (in front) */
+  function cage(W, g, t, m, late) {
+    const x0 = m.side > 0 ? 237 : 3, w = 80, up = Math.round(-m.lift * 170), top = 62 + up, bot = 171 + up; if (bot < 0) return;
+    g.globalAlpha = 0.6; R(x0, top, w, bot - top, "#0C2036"); g.globalAlpha = 0.16; R(x0, top, w, bot - top, "#8AF0FF"); g.globalAlpha = 1;
+    R(x0, 126 + up, w, bot - 126 - up, "rgba(216,184,120,.42)"); R(x0, 125 + up, w, 1, "#9CC8E0");
+    for (let k = 0; k < m.inn; k++) {                                         // whoever is in: sitting, looking out
+      const cx = x0 + 11 + (k % 5) * 15, cy = 134 + ((k / 5) | 0) * 16 + up, j = late ? Math.round(Math.abs(Math.sin(t * 6 + k)) * 5) : k === m.inn - 1 && W.t - (m.pop || -9) < 0.6 ? 4 : 0;
+      box(cx - 5, cy - 1 - j, 11, 7, SKIN[k % 5]); head(cx, cy - 5 - j, 6, SKIN[k % 5], "#8AF0FF", Math.sin(t * 1.3 + k * 2) > 0.9);
+    }
+  }
+  function cageFront(W, g, t, m) {
+    const d = m.side, x0 = d > 0 ? 237 : 3, w = 80, up = Math.round(-m.lift * 170), top = 62 + up, bot = 171 + up, f = d > 0 ? 236 : 84, b = Math.floor(t * 6) % 2, ok = m.lift <= 0 && m.shift <= 0; if (bot < 0) return;
+    g.globalAlpha = 0.1; R(x0, top, w, bot - top, "#8AF0FF"); g.globalAlpha = 0.3; for (let k = 0; k < 30; k++) { R(x0 + 14 + k, top + 44 - k, 3, 1, "#FFFFFF"); if (k < 18) R(x0 + 30 + k, top + 52 - k, 2, 1, "#FFFFFF"); } g.globalAlpha = 1;
+    const far = d > 0 ? x0 + w - 2 : x0; R(x0, top, w, 3, INK); R(x0, top + 1, w, 1, "#C9E8FF"); R(far, top, 2, bot - top, "#9CC8E0"); R(x0, bot - 1, w, 2, "#9CC8E0");
+    box(x0 + 16, top - 5, 48, 9, "#14264A"); E.ctext("SANDBOX", x0 + 40, top - 3, "#8AF0FF");
+    const shut = m.push == null ? 0 : m.push, c = !ok ? RED : b ? E.LIME : "#FFFFFF";                       // the doorway: a lit sill and two posts
+    R(f - 3, top, 7, 6, INK); R(f - 2, top + 1, 5, 4, c); R(f - 2, top + 5, 2, 62, "#C9E8FF"); g.globalAlpha = ok ? 0.75 : 0.3; R(f - 3, 126 + up, 6, 45, c); g.globalAlpha = 1; R(f - 4, 165 + up, 8, 6, INK); R(f - 3, 166 + up, 6, 4, c);
+    if (shut > 0 || m.push != null) { const h = Math.round(16 + 92 * shut); box(f - 4, top + 2, 8, h, "#FFB43D"); for (let k = 3; k < h - 3; k += 8) R(f - 4, top + 2 + k, 8, 3, INK); }
+    if (ok && m.push == null) for (let i = 0; i < 3; i++) { const on = Math.floor(t * 8) % 3 === i, ax = f - d * (26 - i * 8); for (let k = 0; k < 5; k++) { R(ax - d * k, 92 - k, 3, 2, on ? "#FFFFFF" : E.LIME); R(ax - d * k, 92 + k, 3, 2, on ? "#FFFFFF" : E.LIME); } }
+    if (m.push != null && m.push < 1) { const x = f - d * 34; box(x - 27, 70, 54, 17, "#0A0F1C"); E.ctext(m.on > 1 ? "PUSH!" : "PUSH IT SHUT", x, 73, b ? E.GOLD : "#FFFFFF"); R(x - 24, 81, 48, 3, "#1C2940"); R(x - 24, 81, 48 * shut, 3, E.LIME); for (let i = 0; i < 2; i++) { const ax = f - d * (22 - i * 9) + d * (Math.floor(t * 6) % 3); for (let k = 0; k < 6; k++) { R(ax - d * k, 108 - k, 3, 2, E.GOLD); R(ax - d * k, 108 + k, 3, 2, E.GOLD); } } }
+    if (m.shift > 0 && m.shift > 0.7) { const x = m.side > 0 ? 3 : 237; for (let i = 0; i < 80; i += 8) R(x + i, 127, 4, 42, b ? "rgba(255,61,90,.4)" : "rgba(255,209,102,.25)"); E.ctext("!", x + 40, 140, E.GOLD, 2); }
+  }
+  function bossBar(W, g, e) {
+    const m = e.mem, inn = m.inn || 0; R(78, 36, 164, 13, INK); const last = m.ph === 3 && m.clock != null;
+    E.text("CONTAINED " + inn + "/" + TOTAL, 82, 38, E.LIME);
+    if (last) { const n = Math.max(0, Math.ceil(m.clock)); E.text("MIDNIGHT IN " + n, 238 - E.textW("MIDNIGHT IN " + n), 38, n < 15 && Math.floor(W.t * 4) % 2 ? RED : E.GOLD); }
+    else E.text("THE CHORUS", 238 - E.textW("THE CHORUS"), 38, "#C49CFF");
+    for (let i = 0; i < TOTAL; i++) R(82 + i * 12, 45, MARK.includes(i + 1) ? 8 : 11, 2, i < inn ? E.LIME : "#1C2940"); return true;
   }
 
   const midnight = (e, W, dt) => {
@@ -14515,124 +18135,121 @@ window.EKit || (window.EKit = (function () {
     if (m.t >= 6) { E.sfx("bang"); e.dead = e.total = 0.01; }      // midnight: engine/ending.js takes over
   };
 
-  const agent = (id, o) => Object.assign({ art: "v2-sandbox-" + id, cve: "AGENT", hw: 12, tall: 46, col: E.CY }, o);
-  const gate = (W) => W.camX;
+  const agent = (id, o) => Object.assign({ art: "v2-sandbox-" + id, cve: "AGENT", hw: 12, tall: 46, col: E.CY, smart: true, onHit: agentHit, spawn: smart }, o);
+  const member = (id, label, o) => agent(id, Object.assign({ label, swarm: true, noBar: true, hp: 99, speed: 34, reach: 36, dmg: 9, windup: 0.6, cool: 2.2, think: grunt }, o));
   STAGE("v2-sandbox", {
     level: "v2-sandbox",
     title: "11 SANDBOX BREAK",
     subtitle: "AI AGENTS ESCAPE THE TEST LAB",
     types: {
-      pail: agent("pail", { label: "TEST AGENT", cve: "AGENT", col: "#FFB070", hp: 10, speed: 36, reach: 36, dmg: 14, windup: 0.55, cool: 1.5, think: grunt, onHit: guarded }),
-      digger: agent("digger", { label: "TUNNELER", cve: "TUNNEL", col: "#D8B878", hp: 9, speed: 32, reach: 34, dmg: 13, windup: 0.6, cool: 1.8, think: digger, onHit: guarded,
-        under(e, g, x, y, W) { if (e.mem.under > 0) { E.oval(x, y, 15, 4, INK); box(x - 11, y - 6 - (Math.floor(W.t * 10) % 2) * 2, 22, 4, "#8A97B8"); R(x - 8, y - 2, 16, 2, "#35B8FF"); for (let i = 0; i < 4; i++) R(x - 9 + i * 6, y - 9 - ((W.t * 30 + i * 5) % 7), 1, 2, "#FFF6B0"); } },
-        spawn(e) { e.cool = 2.5; e.mem.under = 0; const art = window.ENEMIES["v2-sandbox-digger"]; if (!art.wrapped) { art.wrapped = 1; const d = art.draw; art.draw = (g, a, f, x, y, face) => { if (!E.world.foes.some((o) => o.hidden && o.type === "digger" && Math.abs(o.x - E.world.camX - x) < 4 && Math.abs(o.y - y) < 2)) d(g, a, f, x, y, face); }; } } }),
-      courier: agent("courier", { label: "COURIER", cve: "NOTE", col: "#FFD166", hp: 6, speed: 26, reach: 30, dmg: 8, windup: 0.6, cool: 2, think: courier }),
+      pail: agent("pail", { label: "TEST AGENT", col: "#FFB070", hp: 9, speed: 36, reach: 36, dmg: 13, windup: 0.55, cool: 1.5, think: grunt }),
+      digger: agent("digger", { label: "TUNNELER", cve: "TUNNEL", col: "#D8B878", hp: 8, speed: 32, reach: 34, dmg: 13, windup: 0.6, cool: 1.8, think: digger, spawn(e) { smart(e); e.cool = 2.5; e.mem.under = 0; },
+        under(e, g, x, y, W) { if (e.mem.under > 0) { E.oval(x, y, 15, 4, INK); box(x - 11, y - 6 - (Math.floor(W.t * 10) % 2) * 2, 22, 4, "#8A97B8"); R(x - 8, y - 2, 16, 2, "#35B8FF"); for (let i = 0; i < 4; i++) R(x - 9 + i * 6, y - 9 - ((W.t * 30 + i * 5) % 7), 1, 2, "#FFF6B0"); } } }),
       copycat: agent("copy", { label: "COPYCAT", cve: "FORK", col: "#C49CFF", hp: 8, speed: 38, reach: 34, dmg: 13, windup: 0.55, cool: 1.5, think: grunt, onHit: copyHit }),
-      board: { art: "v2-sandbox-none", label: "MESSAGE BOARD", cve: "BOARD", col: E.GOLD, hp: 12, hw: 24, tall: 58, depth: 16, noThrow: true, think: (e) => { e.stun = 0; e.x = e.mem.x != null ? e.mem.x : (e.mem.x = e.x); }, death: boardDown,
-        over(e, g, x, y, W) {
-          if (e.dead) return;
-          R(x - 20, y - 14, 3, 14, "#8A94B0"); R(x + 17, y - 14, 3, 14, "#8A94B0"); box(x - 26, y - 52, 52, 40, "#8A5A34"); box(x - 23, y - 49, 46, 34, "#C9A060");
-          for (let i = 0; i < 3; i++) { const nx = x - 20 + i * 14; if (i < notes()) { R(nx, y - 40, 12, 14, NOTE[i]); R(nx + 5, y - 42, 2, 3, "#E0324B"); R(nx + 3, y - 34, 6, 1, INK); R(nx + 3, y - 30, 5, 1, INK); } else R(nx, y - 40, 12, 14, "rgba(5,7,13,.25)"); }
-          box(x - 20, y - 24, 40, 7, "#3A2414"); E.ctext("NOTES " + notes() + "/3", x, y - 23, E.GOLD);
-        } },
-      scout: agent("scout", { label: "SCOUT", cve: "SCOUT", col: "#7CE8B8", hp: 9, speed: 34, reach: 34, dmg: 9, windup: 0.55, cool: 2, think: scout, over: scoutOver, spawn(e) { e.cool = 2; } }),
-      lockpick: agent("lockpick", { label: "LOCKPICK", cve: "LOCKPICK", col: "#FF8A9A", hp: 9, speed: 30, reach: 40, dmg: 10, windup: 0.55, cool: 1.7, think: grunt }),
-      scribe: agent("scribe", { label: "SCRIBE", cve: "SCRIBE", col: "#FFFFFF", hp: 10, speed: 24, think: scribe }),
-      oddone: agent("odd", { label: "ODD ONE", cve: "HAND UP", col: "#FFD166", hp: 7, hw: 11, speed: 0, noThrow: true, noSpecial: true, think: () => {}, onHit: (e, h, move, dmg) => dmg }),
-      chorus: { art: "v2-sandbox-none", label: "THE CHORUS", cve: "AGENT SWARM", col: "#C49CFF", hp: HP, hw: 22, tall: 44, depth: 17, checkpoints: [PER * 2, PER], boss: true, noThrow: true, think, onHit: chorusHit, over: core,
-        spawn(e, W) {
-          const ph = W.flags.chorusPhase || 1; W.flags.chorusPhase = ph;
-          e.max = HP; e.hp = PER * (4 - ph); e.x = W.camX + 160; e.y = mid(W); e.hidden = true; e.entered = true;
-          Object.assign(e.mem, { ph, mode: "transform", T: 2, age: 0, shout: 3, odd: -1, got: 0, slams: 0, dead: {}, zapT: 2 });
-        },
+      mailer: agent("scribe", { label: "SCRIBE", cve: "SCRIBE", col: "#FFFFFF", hp: 7, speed: 28, think: mailer }),
+      courier: { art: "v2-sandbox-courier", hw: 12, tall: 46, label: "COURIER", cve: "COURIER", col: "#FFD166", hp: 4, speed: 38, leave: true, think: courier, onHit: (e, h, move, dmg, W) => { if (helper(h)) return 0; used(W, h, move); S(W).act = W.t; return dmg; }, over: (e, g, x, y, W) => carried(e, x, y, W) },
+      board: { art: "v2-sandbox-none", label: "MESSAGE BOARD", cve: "BOARD", col: E.GOLD, hp: 12, hw: 24, tall: 58, depth: 16, noThrow: true, noBar: true, leave: true, onHit: boardHit, think: (e) => { e.stun = 0; if (e.mem.x != null) e.x = e.mem.x; }, death: boardDown, over(e, g, x, y, W) { drawBoard(e, g, x, y, W); if (!e.dead && e.hp < e.max) { R(x - 21, y - 58, 42, 3, INK); R(x - 20, y - 57, 40 * e.hp / e.max, 1, E.GOLD); } } },
+      runner: agent("courier", { label: "COURIER", cve: "COURIER", col: "#FFD166", hp: 3, speed: 54, run: true, leave: true, think: runner, death: stopped }),
+      exit: { art: "v2-sandbox-none", label: " ", cve: "", hp: 99, noSpecial: true, think: exit, spawn(e) { e.hidden = true; e.entered = true; } },
+      s_pail: member("pail", "TEST AGENT"), s_lock: member("lockpick", "LOCKPICK", { reach: 40 }), s_copy: member("copy", "COPYCAT", { speed: 38 }),
+      s_scout: member("scout", "SCOUT", { think: scout, over: scoutOver, spawn(e) { smart(e); e.cool = 2; } }),
+      oddone: member("odd", "ODD ONE", { hw: 12, speed: 27, reach: 0, think: odd, leave: true }),
+      keyrun: { art: "v2-sandbox-courier", hw: 12, tall: 46, label: "KEY", cve: "KEY", col: RED, hp: 5, speed: 34, leave: true, think: keyrun, onHit: (e, h, move, dmg) => (helper(h) ? 0 : dmg), over(e, g, x, y, W) { if (e.dead) return; box(x - 10, y - 67, 20, 13, Math.floor(W.t * 6) % 2 ? RED : "#5A1420"); R(x - 6, y - 63, 5, 5, "#FFD166"); R(x - 4, y - 61, 1, 1, INK); R(x - 1, y - 61, 8, 2, "#FFD166"); R(x + 3, y - 59, 2, 2, "#FFD166"); R(x + 6, y - 59, 1, 2, "#FFD166"); if (e.mem.pick > 0) { R(x - 12, y - 52, 24, 3, INK); R(x - 11, y - 51, 22 * clamp(e.mem.pick / 1.1, 0, 1), 1, RED); } } },
+      chorus: { art: "v2-sandbox-none", label: "THE CHORUS", cve: "AGENT SWARM", col: "#C49CFF", hp: TOTAL, hw: 22, tall: 44, depth: 17, checkpoints: [TOTAL - MARK[1], TOTAL - MARK[2]], boss: true, noThrow: true, noSpecial: true, think, onHit: () => false,
+        spawn(e, W) { e.x = W.camX + 160; e.y = mid(W); e.hidden = true; e.entered = true; S(W).notes = []; S(W).stops = [[], []]; S(W).conf = 0; S(W).tac = []; },
         death(e, W) {
-          W.shots = []; W.fields = []; for (const o of W.foes) if (o !== e && !o.dead) E.foes.kill(o);
-          W.flags.midnight = { t: 0 }; E.foes.spawn("midnight", { x: W.camX + 160, y: W.floor[0] });
-          W.say("THE SWARM SITS DOWN", W.camX + 160, 74, E.LIME, 3);
+          W.shots = []; W.fields = []; S(W).notes = []; S(W).box = { side: e.mem.side, lift: 0, shift: 0, inn: TOTAL, push: 1, on: 2, pop: -9 }; for (const o of W.foes) if (o !== e && !o.dead) F.kill(o);
+          W.flags.midnight = { t: -1.5, from: e.mem.clock }; F.spawn("midnight", { x: W.camX + 160, y: W.floor[0] });
+          W.say("THE DOOR IS SHUT. THE SWARM SITS DOWN", W.camX + 160, 74, E.LIME, 3);
         } },
       midnight: { art: "v2-sandbox-none", label: " ", cve: "", hp: 99, noSpecial: true, think: midnight, spawn(e) { e.hidden = true; } },
     },
     sections: [
-      { at: 90, text: "THE EVAL RUN. KEEP THEM IN THE ROOM", waves: [["pail", "pail"], ["pail", "digger", "pail"], ["digger", "copycat", "pail"]] },
-      { at: 620, text: "THE CABLE IS TORN. THEY ARE GETTING OUT", waves: [["digger", "digger"], ["pail", "digger", "pail"], ["copycat", "digger", "pail", "digger"]],
-        enter(W) { W.flags.sink = [{ x: gate(W) + 176, t: 5 }, { x: gate(W) + 248, t: 12 }]; } },
-      { at: 1040, text: "NOTES IN THE PACKAGES. STOP THE COURIERS", waves: [["pail", "pail"], ["copycat", "pail", "digger"], ["pail", "copycat", "digger", "pail"]],
-        enter(W) { E.foes.spawn("board", { x: W.gateX() + 258, y: W.floor[0] + 4, minion: true }); tick.courier = 2; },
-        clear(W) { W.flags.notes = Math.max(0, notes() - 1); } },
-      { at: 1500, text: "THEY BREAK INTO THE MODEL HOST", waves: [["pail", "pail", "copycat", "pail"], ["digger", "digger", "copycat", "pail", "pail"], ["copycat", "copycat", "pail", "digger", "pail", "pail"]],
-        clear(W) { W.flags.notes = 0; W.pickups.push({ type: "health", x: W.camX + 200, y: W.floor[1] - 6, z: 0, taken: false }); } },
-      { at: 1920, boss: "chorus", text: "ONE MIND, TOO MANY MOUTHS" },
-    ],
+      // 1: one board, one note. It goes up after your first few hits, whatever they were
+      { at: 90, text: "THE EVAL RUN. THEY ARE WATCHING YOU", waves: [["pail", "pail"], ["pail", "digger", "pail"]], enter(W) { addBoard(W, 0, 160); } },
+      // 2: two boards, two moves gone; the floor gives way, and a hole takes whoever you throw
+      { at: 620, text: "TWO BOARDS, TWO MOVES GONE. SMASH ONE", waves: [["pail", "pail", "digger"], ["copycat", "pail", "digger", "pail"]],
+        enter(W) { addBoard(W, 0, 58); addBoard(W, 1, 220); pin(W, 0, due(W, 0), true); pin(W, 1, due(W, 1), true); S(W).cT = 3; W.flags.sink = [{ x: W.gateX() + 140, t: 7 }]; } },
+      // 3: one board that also teaches tactics, and scribes whose mail you can return
+      { at: 1040, text: "NOW THE NOTES CARRY TACTICS TOO", waves: [["pail", "mailer", "pail"], ["mailer", "copycat", "pail", { type: "mailer", delay: 3 }]],
+        enter(W) { addBoard(W, 0, 90); addBoard(W, 1, 240); pin(W, 0, due(W, 0), true); pin(W, 1, due(W, 1), true); pin(W, 0, [{ tac: "FLANK" }]); S(W).cT = 6; } },
+      // 4: no board. The couriers carry what they know to the exit; each one has seen how you stopped the last
+      { at: 1500, text: "COURIERS RUN FOR THE EXIT. DO NOT LET 5 OUT", waves: [["exit"]], enter(W) { const s = S(W); pin(W, 9, due(W, 9), true); pin(W, 8, due(W, 8), true); s.stops = [[], []]; },
+        clear(W) { W.pickups.push({ type: "health", x: W.camX + 200, y: W.floor[1] - 6, z: 0, taken: false }); } },
+      { at: 1920, boss: "chorus", text: "SHUT IT IN BEFORE MIDNIGHT" },
+    ].map((q) => { const c = q.clear; q.clear = (W) => { const s = S(W); if (c) c(W); Object.assign(s, { notes: [], tac: [], torn: [], run: null, conf: 0, back: [], cup: false }); }; return q; }),
     hazards: [
-      { x: 450, y: 152, w: 56, d: 12, type: "tangle" }, { x: 790, y: 140, w: 50, d: 10, type: "tangle" },
-      { type: "vent", style: "zap", x: 1190, y: 154, w: 28, d: 10, period: 3.6, dmg: 10 },
-      { type: "load", x: 1610, y: 140, w: 24, d: 11, period: 4.2, dmg: 12 }, { type: "load", x: 1750, y: 158, w: 24, d: 11, period: 4.2, phase: 2.1, dmg: 12 },
-      { type: "lamp", x: 1100, y: 140, amp: 74, w: 44 }, { type: "lamp", x: 1660, y: 150, amp: 90, w: 44 },
+      { x: 450, y: 152, w: 56, d: 12, type: "tangle" }, { x: 835, y: 160, w: 44, d: 8, type: "tangle" },
+      { type: "vent", style: "zap", x: 1150, y: 158, w: 28, d: 9, period: 4, dmg: 9 },
     ].map((h) => {
       if (h.type === "tangle") return Object.assign(h, {
-        update(W) { for (const a of [...W.hosts, ...W.foes]) { const p = last.get(a); if (p != null && W.onGround(a) && Math.abs(a.x - h.x) < h.w / 2 && Math.abs(a.y - h.y) < h.d && Math.abs(a.x - p) < 6) a.x -= (a.x - p) * 0.5; last.set(a, a.x); } },
+        update(W) { const last = h.last || (h.last = new WeakMap()); for (const a of [...W.hosts, ...W.foes]) { const p = last.get(a); if (p != null && W.onGround(a) && Math.abs(a.x - h.x) < h.w / 2 && Math.abs(a.y - h.y) < h.d && Math.abs(a.x - p) < 6) a.x -= (a.x - p) * 0.5; last.set(a, a.x); } },
         draw(g, W, z, x) { E.oval(x, h.y, h.w / 2 + 2, h.d, "rgba(5,7,13,.45)"); ["#35B8FF", "#FFD166", "#35B8FF", "#C9D4FF"].forEach((c, i) => { const rx = h.w / 2 - 4 - i * 4, ry = h.d - 2 - i, ox = (i % 2 ? 4 : -4); for (let a = 0; a < 40; a++) R(x + ox + Math.cos(a * 0.157) * rx, h.y + Math.sin(a * 0.157 + i) * ry * 0.8, 2, 2, c); }); E.ctext("TANGLED", x, h.y - 3, "#FFF6E0"); } });
-      if (h.type === "lamp") return Object.assign(h, { base: h.x,
-        update(W, dt) { h.x = h.base + Math.sin(W.t * 1.1 + h.base) * h.amp; h.seen = h.seen || [0, 0]; W.hosts.forEach((a, i) => { const inside = !a.down && Math.abs(a.x - h.x) < h.w / 2 && Math.abs(a.y - h.y) < 12 && a.z < 20; h.seen[i] = inside ? h.seen[i] + dt : 0; if (h.seen[i] > 0.45) { h.seen[i] = -1; E.hosts.damage(a, 9, a.x < h.x ? -1 : 1); W.say("FLAGGED!", a.x, a.y - 74, E.GOLD, 0.8); E.sfx("zap"); } }); },
-        draw(g, W, z, x) { if (x < -60 || x > 380) return; const c = Math.floor(W.t * 6) % 2 ? "rgba(255,209,102,.30)" : "rgba(255,209,102,.22)"; E.oval(x, h.y, h.w / 2, 9, c); g.fillStyle = "rgba(255,246,176,.07)"; g.beginPath(); g.moveTo(x - 4, 0); g.lineTo(x + 4, 0); g.lineTo(x + h.w / 2, h.y); g.lineTo(x - h.w / 2, h.y); g.fill(); R(x - 6, 0, 13, 5, INK); R(x - 4, 3, 9, 3, "#FFD166"); } });
-      if (h.type === "load") h.draw = (g, W, z, x) => {
-        if (x < -40 || x > 360) return; const on = z.state === "on", warn = z.state === "warn", drop = on ? 0 : warn ? 55 : 90;
-        E.oval(x, z.y, z.w / 2, 4, warn && Math.floor(W.t * 12) % 2 ? "rgba(255,61,90,.55)" : "rgba(3,4,10,.4)");
-        if (z.state !== "off") { const b = z.y - drop; box(x - 9, b - 26, 18, 26, "#1E2C50"); R(x - 9, b - 26, 18, 3, "#FF8AD8"); R(x - 6, b - 19, 12, 10, "#061020"); R(x - 4, b - 16, 3, 3, "#FF8AD8"); R(x + 2, b - 16, 3, 3, "#FF8AD8"); R(x - 5, b - 7, 10, 3, "#EAF6FF"); if (warn) E.ctext("!", x, b - 36, E.GOLD); }
-      };
       return h;
     }),
     props: [
-      { kind: "rigcase", x: 180, y: 136, drop: "coffee" }, { kind: "parcel", x: 250, y: 164 }, { kind: "netcable", x: 330, y: 160 }, { kind: "rigcase", x: 400, y: 132 }, { kind: "parcel", x: 540, y: 132, drop: "coffee" },
-      { kind: "crate", x: 670, y: 132 }, { kind: "netcable", x: 720, y: 164 }, { kind: "extinguisher", x: 700, y: 134 }, { kind: "barrel", x: 935, y: 164, drop: "coffee" },
-      { kind: "monitor", x: 1060, y: 132 }, { kind: "server", x: 1130, y: 132, drop: "patch" }, { kind: "rail", x: 1220, y: 164 }, { kind: "powerbox", x: 1345, y: 132 },
-      { kind: "modelbox", x: 1520, y: 133 }, { kind: "modelbox", x: 1550, y: 165, drop: "coffee" }, { kind: "modelbox", x: 1640, y: 132 }, { kind: "modelbox", x: 1700, y: 166 }, { kind: "extinguisher", x: 1590, y: 132 }, { kind: "modelbox", x: 1775, y: 134, drop: "firewall" },
-      { kind: "extinguisher", x: 1936, y: 132 }, { kind: "crate", x: 1962, y: 165, drop: "coffee" }, { kind: "monitor", x: 2204, y: 133 }, { kind: "vending", x: 2222, y: 132 },
+      { kind: "rigcase", x: 180, y: 136, drop: "coffee" }, { kind: "rigcase", x: 400, y: 132 }, { kind: "parcel", x: 540, y: 132, drop: "coffee" },
+      { kind: "netcable", x: 720, y: 164 }, { kind: "extinguisher", x: 700, y: 134 }, { kind: "barrel", x: 935, y: 164, drop: "coffee" },
+      { kind: "monitor", x: 1060, y: 132 }, { kind: "server", x: 1130, y: 132, drop: "patch" }, { kind: "powerbox", x: 1385, y: 132 },
+      { kind: "modelbox", x: 1520, y: 133 }, { kind: "modelbox", x: 1550, y: 165, drop: "coffee" }, { kind: "modelbox", x: 1640, y: 132 }, { kind: "modelbox", x: 1775, y: 134, drop: "coffee" },
     ],
-    pickups: [{ type: "coffee", x: 330, on: true }, { type: "patch", x: 980, y: 150 }, { type: "coffee", x: 1470, y: 140 }, { type: "coffee", x: 1740, on: true }, { type: "patch", x: 1900, y: 150 }],
-    start(W) { boxes = new Set(); tick = { courier: 2, share: 0 }; last = new WeakMap(); W.flags.notes = 0; },
-    retry(W) { boxes = new Set(); W.flags.notes = 0; W.flags.confused = 0; W.flags.midnight = null; W.flags.sink = null; W.gaps = W.gaps.filter((g) => g.x < W.camX); for (const h of W.hazards) if (h.seen) h.seen = [0, 0]; },
+    pickups: [{ type: "coffee", x: 330, on: true }, { type: "patch", x: 980, y: 150 }, { type: "coffee", x: 1470, y: 140 }, { type: "coffee", x: 1740, on: true }, { type: "coffee", x: 1900, y: 150 }],
+    onAttack, onThrow, onLand, guide, bossBar,
+    lostTitle: (W) => (S(W) && S(W).late ? "MIDNIGHT. THE DOOR WAS OPEN" : S(W) && S(W).fled ? "THEY GOT OUT. STOP THE COURIERS" : null),
+    start(W) { W.flags.sb = fresh(); },
+    retry(W) { const u = S(W) ? S(W).use : [[], []]; W.flags.sb = Object.assign(fresh(), { use: u }); W.flags.midnight = null; W.flags.sink = null; W.gaps = W.gaps.filter((g) => g.x < W.camX); },
     update(W, dt) {
-      W.flags.confused = Math.max(0, (W.flags.confused || 0) - dt);
-      for (const s of W.flags.sink || []) if (!s.done && (s.t -= dt) <= 0) { s.done = true; W.gaps.push({ x: s.x, w: 34 }); E.sfx("crack"); W.burst(s.x + 17, 150, 40, ["#B4C4DC", "#76859F", "#4A546C"]); }
-      if (W.locked && W.sIdx === 2 && live("board") && (tick.courier -= dt) <= 0 && W.foes.filter((e) => e.type === "courier").length < 1) { tick.courier = 6; E.foes.spawn("courier", { side: "L", minion: true }); }
-      if (notes() >= 3 && (tick.share += dt) > 2) { tick.share = 0; for (const e of W.foes) if (!e.dead && !e.def.boss && e.type !== "board" && e.hp < e.max) { e.hp++; W.say("+1", e.x, e.y - 50, E.PINK, 0.5); } }
-      // a model that has gone since last step was broken: whatever was inside gets out
-      const now = new Set(W.props.filter((p) => p.kind === "modelbox"));
-      for (const p of boxes) if (!now.has(p) && W.locked) {
-        if ((p.spec.x / 10 | 0) % 2) { E.foes.spawn("pail", { x: p.x, y: p.y, minion: true }); W.say("GRUNT MODEL", p.x, p.y - 44, "#FF8A9A", 1); }
-        else { W.say("FRIENDLY MODEL!", p.x, p.y - 44, E.LIME, 1.2); E.sfx("zap"); for (const e of [...W.foes]) if (!e.def.boss && !e.hidden && Math.abs(e.x - p.x) < 90) E.foes.hurt(e, 3, e.x < p.x ? -1 : 1, true); }
+      const s = S(W) || (W.flags.sb = fresh()); s.conf = Math.max(0, s.conf - dt);
+      for (const q of W.flags.sink || []) if (!q.done && (q.t -= dt) <= 0) { q.done = true; W.gaps.push({ x: q.x, w: 40 }); E.sfx("crack"); W.burst(q.x + 20, 150, 40, ["#B4C4DC", "#76859F", "#4A546C"]); if (people(W).length) W.say("A HOLE. THROW ONE IN", W.camX + 160, 74, E.GOLD, 2); }
+      for (const h of W.hosts) {                                              // a spent bar counts as the POWER move
+        if (s.pw[h.i] - h.power > 40 && !h.down) used(W, h, "special"); s.pw[h.i] = h.power;
+        if (helper(h)) { const lead = W.hosts[1 - h.i]; if (lead.power >= 100 && W.flags.boss) { if (!s.full && W.t - s.act < 6) { s.full = true; h.power = 100; } } else { s.full = false; h.power = Math.min(h.power, 49); } }      // the partner saves its power for the team super
       }
-      boxes = now;
+      for (const e of W.foes) {
+        const m = e.mem; if (e.dead) continue;
+        if (m.wobT > 0) { m.wobT -= dt; if (!e.thrown && !(e.downT > 0)) e.wobble = Math.max(e.wobble || 0, m.wobT); }
+        if (e.def.swarm) { e.hp = e.max; if (e.stun > 0 || e.thrown) m.drop = 0; if (e.stun > 0 && !e.thrown) e.z = 0; }
+      }
+      if (s.tac.includes("SHARE") && s.conf <= 0 && (s.share += dt * E.diff.pace) > 1.3) { s.share = 0; for (const e of W.foes) if (!e.dead && e.def.smart && !e.fake && e.hp < e.max) { e.hp = Math.min(e.max, e.hp + 1); W.say("+1", e.x, e.y - 50, E.PINK, 0.5); } }
+      returns(W, dt); mailroom(W, dt); walls(W, dt);
     },
     draw(W, g, cam, t) {
-      for (const s of W.flags.sink || []) if (!s.done && s.t < 2.6) { const x = Math.round(s.x - cam), c = Math.floor(t * 8) % 2 ? "#FF3D5A" : "#2A3458"; for (let y = W.floor[0]; y < 178; y += 3) { R(x + 4 + ((y * 7) % 9), y, 2, 3, c); R(x + 30 - ((y * 5) % 8), y, 2, 3, c); } E.ctext("!", x + 17, 140, E.GOLD, 2); }
-      const boss = W.foes.find((e) => e.type === "chorus"), m = W.flags.midnight;
-      if (boss) {
-        const mode = boss.mem.mode, ph = boss.mem.ph;
-        if (ph === 2) pyramid(W, boss, t); else hiveFace(W, boss, t);
-        if (ph === 3 && !boss.dead && (mode === "vote" || mode === "wave_tell")) {
-          VOTERS.forEach(([dx, dy], i) => { if (i !== boss.mem.odd) { const y = W.floor[0] + dy; window.ENEMIES["v2-sandbox-copy"].draw(g, "idle", Math.floor(t * 4 + i), dx, y, dx < 160 ? 1 : -1); } });
-          R(110, 122, 100, 4, INK); R(111, 123, 98 * clamp(mode === "vote" ? 1 - boss.mem.T / 7 : 1, 0, 1), 2, E.PINK); E.ctext("VOTE", 160, 115, E.WHITE);
-        }
-      }
-      if (m && !boss) for (let i = 0; i < 9; i++) head(24 + i * 34, W.floor[0] - 4 - (m.t > 6 ? Math.round(Math.abs(Math.sin(t * 6 + i)) * 7) : 0), 6, SKIN[i % 5], "#C6FF3D", false);
+      const s = S(W); if (!s) return;
+      for (const q of W.flags.sink || []) if (!q.done && q.t < 2.6) { const x = Math.round(q.x - cam), c = Math.floor(t * 8) % 2 ? RED : "#2A3458"; for (let y = W.floor[0]; y < 178; y += 3) { R(x + 4 + ((y * 7) % 9), y, 2, 3, c); R(x + 36 - ((y * 5) % 8), y, 2, 3, c); } E.ctext("!", x + 20, 140, E.GOLD, 2); }
+      if (s.run) { const x = Math.round(s.run.x - cam); window.ENEMIES["v2-sandbox-courier"].draw(g, "walk", Math.floor(t * 10), x, 124, 1); g.globalAlpha = 0.2; R(x - 24, 74, 50, 50, "#8AF0FF"); g.globalAlpha = 1; carried({ mem: { items: s.run.items } }, x, 126, W); }
+      if (W.sIdx === 3 && W.locked) { const b = Math.floor(t * 4) % 2; R(300, 66, 20, 102, "rgba(198,255,61,.13)"); box(282, 56, 36, 11, "#0E3A20"); E.ctext("EXIT >", 300, 59, b ? E.LIME : "#FFFFFF"); for (let y = 128; y < 168; y += 8) R(298, y, 2, 5, E.LIME); }
+      const e = W.foes.find((q) => q.type === "chorus" && !q.dead);
+      if (e && e.mem.ph) { if (e.mem.ph === 2) pyramid(W, e, t); else hiveFace(W, e, t); g.globalAlpha = 0.38; R(0, 52, 320, 73, "#101830"); g.globalAlpha = 1; cage(W, g, t, e.mem); } else if (s.box) cage(W, g, t, s.box, W.flags.midnight && W.flags.midnight.t > 6);
+      if (s.tac.includes("SHARE")) { const q = W.foes.filter((o) => o.def.smart && !o.dead && !o.hidden && !o.fake); for (let i = 1; i < q.length; i++) for (let k = 0; k <= 14; k++) { const u = k / 14; if ((k + Math.floor(t * 8)) % 3) R(q[i - 1].x + (q[i].x - q[i - 1].x) * u - cam, q[i - 1].y + (q[i].y - q[i - 1].y) * u - 20 + Math.sin(u * 3.14) * 8, 2, 2, E.PINK); } }
     },
     drawTop(W, g, cam, t) {
-      const boss = W.foes.find((e) => e.type === "chorus" && !e.dead);
-      if (boss) {
-        const m = boss.mem, f = Math.floor(t * 12) % 2;
-        if (m.mode === "slam_tell") { E.oval(Math.round(m.x - cam), Math.round(m.y), 36, 12, f ? "rgba(255,61,90,.5)" : "rgba(255,61,90,.25)"); E.ctext("!", m.x - cam, m.y - 20, E.GOLD, 2); }
-        if (m.mode === "sweep_tell") { R(0, m.y - 11, 320, 22, f ? "rgba(255,61,90,.4)" : "rgba(255,61,90,.18)"); E.ctext("JUMP OR CHANGE LANE", 160, m.y - 2, E.WHITE); }
-        if (m.mode === "wave_tell") R(0, 126, 320, 44, f ? "rgba(255,61,203,.35)" : "rgba(255,61,203,.12)");
-        if (m.mode === "wave") { const r = (0.5 - m.T) * 360; for (let a = 0; a < 90; a++) R(160 + Math.cos(a * 0.07) * r, 140 + Math.sin(a * 0.07) * r * 0.25, 3, 3, E.PINK); }
+      const s = S(W); if (!s) return; const e = boss(W), m = e && e.mem.ph && e.mem, ps = learners(W), two = people(W).length > 1;
+      if (m) {
+        const f = Math.floor(t * 12) % 2;
+        if (m.slam && m.slam.t > 0) { E.oval(Math.round(m.slam.x - cam), Math.round(m.slam.y), 33, 12, f ? "rgba(255,61,90,.5)" : "rgba(255,61,90,.25)"); E.ctext("!", m.slam.x - cam, m.slam.y - 20, E.GOLD, 2); }
+        if (m.wave != null) { if (m.wave < 1) { R(0, 126, 320, 44, f ? "rgba(255,61,203,.35)" : "rgba(255,61,203,.12)"); E.ctext("JUMP", 160, 138, "#FFFFFF", 3); } else { const r = (m.wave - 1) * 360; for (let a = 0; a < 90; a++) R(160 + Math.cos(a * 0.07) * r, 140 + Math.sin(a * 0.07) * r * 0.25, 3, 3, E.PINK); } }
+        cageFront(W, g, t, m);
+        for (const o of W.foes) if (!o.dead && o.def.swarm && !o.thrown && o.wobble > 0 && live(m)) { const x = o.x - cam, y = o.y + 3, n = 4, L = (m.side > 0 ? 236 : 84) - x; for (let i = 1; i <= n; i++) { const ax = x + L * i / (n + 0.6), on = Math.floor(t * 10) % n === i - 1; for (let k = 0; k < 3; k++) { R(ax - m.side * k * 2, y - k * 2, 3, 2, on ? "#FFFFFF" : E.LIME); R(ax - m.side * k * 2, y + k * 2, 3, 2, on ? "#FFFFFF" : E.LIME); } } }     // which way to throw
+        const o = W.foes.find((q) => q.type === "oddone" && !q.dead);
+        if (o && !o.thrown) { const x = o.x - cam, y = o.y - (o.z || 0); E.ctext("V", x + o.face * 11, y - 78 + Math.round(Math.sin(t * 8) * 2), E.GOLD, 2); }
+        if (m.vote) { R(108, 51, 104, 9, "rgba(5,7,13,.85)"); E.text("VOTE", 111, 53, E.PINK); R(130, 54, 78, 3, "#1C2940"); R(130, 54, 78 * clamp(1 - m.vote.t / m.vote.T, 0, 1), 3, m.vote.t < 3 && f ? "#FFFFFF" : E.PINK); }
+      } else if (s.box) cageFront(W, g, t, s.box);
+      // the guard: every agent holds up the move it has learned
+      if (W.phase === "play" && s.conf <= 0 && s.notes.length) for (const o of W.foes) {
+        if (!o.def.smart || o.dead || o.hidden || o.fake || o.thrown || o.downT > 0 || o.mem.drop > 0) continue;
+        const near = two ? s.notes.filter((n, k) => s.notes.findIndex((q) => q.move === n.move) === k) : s.notes; near.slice(0, 4).forEach((n, k) => shield(n.move, Math.round(o.x - cam + o.face * (15 + (k >> 1) * 15)), Math.round(o.y - 22 - (k % 2) * 17), two && !s.notes.some((q) => q.i !== n.i && q.move === n.move) ? W.hosts[n.i].col : "#8AF0FF", W.t - (o.mem.bk || -9) < 0.3));
       }
-      if (W.flags.notes > 0 && W.phase === "play" && !boss) { R(116, 22, 88, 11, INK); for (let i = 0; i < 3; i++) R(120 + i * 10, 24, 7, 7, i < W.flags.notes ? NOTE[i] : "#1C2940"); E.text("SWARM", 154, 25, E.PINK); }
-      if (W.flags.confused > 0) for (const e of W.foes) if (!e.dead && !e.def.boss && !e.hidden) E.ctext("?", e.x - cam, e.y - 58, E.GOLD);
+      if (s.conf > 0) for (const o of W.foes) if (!o.dead && o.def.smart && !o.hidden) E.ctext("?", o.x - cam, o.y - 62, E.GOLD, 2);
+      for (const a of s.back) { const x = Math.round(a.x - cam), y = Math.round(a.y - 26); letter(x, y, a.c); for (let k = 1; k < 5; k++) R(x - sgn(a.vx) * (6 + k * 6), y - 1, 4, 2, "#FFFFFF"); }
+      if (W.phase === "play" && !W.flags.midnight && s.notes.length && s.conf <= 0) ps.forEach((h) => {         // what is blocked now, per player
+        const mine = s.notes.filter((n) => n.i === h.i); if (!mine.length) return; const txt = mine.map((n) => NAME[n.move]).join(" + "), wd = 20 + E.textW("LEARNED") + E.textW(txt) + 12, cx = two ? (h.i ? 212 : 108) : 160, y = 22; if (two) { const w2 = E.textW(txt) + 22, x = h.i ? 220 - w2 + 1 : 99; R(x, y + (h.i ? 0 : 0), w2, 11, INK); R(x, y, 2, 11, h.col); sign(mine[0].move, x + 5, y + 2, h.col); E.text(txt, x + 17, y + 3, "#FFFFFF"); return; }
+        const x = Math.round(cx - wd / 2); R(x, y, wd, 11, INK); R(x, y, wd, 1, E.PINK); sign(mine[0].move, x + 4, y + 2, E.PINK); E.text("LEARNED", x + 17, y + 3, E.PINK); E.text(txt, x + 21 + E.textW("LEARNED"), y + 3, "#FFFFFF");
+      });
+      if (W.sIdx === 3 && W.locked) { R(118, 36, 84, 13, INK); E.ctext("STOPPED " + s.got + "/" + s.need, 160, 38, E.GOLD); for (let i = 0; i < s.need; i++) R(122 + i * (76 / s.need), 45, 76 / s.need - 2, 2, i < s.got ? E.LIME : "#1C2940"); const hot = W.t - (s.outT || -9) < 1.5 || s.out === LEAK() - 1; R(254, 45, 64, 13, INK); E.text("OUT", 257, 49, hot && Math.floor(t * 6) % 2 ? "#FFFFFF" : RED); for (let i = 0; i < LEAK(); i++) R(275 + i * 8, 48, 6, 6, i < s.out ? RED : "#1C2940"); }
       const n = W.flags.midnight;
       if (n && W.phase === "play") {
         g.globalAlpha = 0.55; R(70, 52, 180, 44, INK); g.globalAlpha = 1;
-        if (n.t < 6) { E.ctext("MIDNIGHT IN", 160, 57, E.WHITE); E.ctext(String(Math.max(1, Math.ceil(6 - n.t))), 160, 66, Math.floor(t * 4) % 2 ? E.GOLD : E.PINK, 5); }
+        if (n.t < 6) { E.ctext("MIDNIGHT IN", 160, 57, E.WHITE); E.ctext(String(Math.max(1, Math.ceil(n.t < 0 ? 6 + Math.max(0, n.from - 6) * -n.t / 1.5 : 6 - n.t))), 160, 66, Math.floor(t * 4) % 2 ? E.GOLD : E.PINK, 5); }
       }
     },
   });
@@ -15050,12 +18667,12 @@ window.NPCS["v2-roastery"] = (N, t) => {
     N.rect(740, y - 16, 22, 3, INK); N.rect(741, y - 15, 20, 2, LIT); N.rect(743, y - 13, 2, 13, WOOD); N.rect(757, y - 13, 2, 13, WOOD);
     for (let k = 0; k < 4; k++) N.rect(746 + (k % 2), y - 18 - k * 3, 11, 2, k % 2 ? PAPER : "#A88A5A");
     whisper(238, 0);
-    bench(1366 - 46, 40); reader(1332, 3, 1, "#3E5A44");
-    N.stroll(1370, 1420, 11, who(2, files), y);
+    bench(968, 40); reader(980, 3, 1, "#3E5A44");
+    N.stroll(1018, 1068, 11, who(2, files), y);
     // waiting outside the theatre
-    bench(1466, 58); reader(1478, 0, 1, "#6A5A24"); reader(1512, 1, -1, "#4A2E62");
-    whisper(1606, 3);
-    N.stroll(1660, 1770, 14, who(5, files), y);
+    bench(1130, 54); reader(1141, 0, 1, "#6A5A24"); reader(1173, 1, -1, "#4A2E62");
+    whisper(1254, 3);
+    N.stroll(1308, 1418, 14, who(5, files), y);
   };
 })();
 
@@ -15124,9 +18741,9 @@ window.NPCS["v2-roastery"] = (N, t) => {
       for (let k = 0; k < 6; k++) N.rect(x + f * (22 + sw + k * 2), y - (k * 5 % 4), 3, 2, PAPER); }
     runner(1080, 1190, 6, 36);
     // strongroom: a guard and a clerk counting slips
-    { N.person(1142, who(3, { face: 1, shirt: "#2E3656", pants: "#1E2238" }), y); const b = Math.floor((t + 3 * 1.7) * 1.3) % 2; box(1137, y - 43 + b, 10, 3, "#242A4C"); N.rect(1141, y - 42 + b, 2, 1, BRASS); }
-    writer(1228, 13, 1);
-    runner(1310, 1410, 9, 12);
+    { N.person(1482, who(3, { face: 1, shirt: "#2E3656", pants: "#1E2238" }), y); const b = Math.floor((t + 3 * 1.7) * 1.3) % 2; box(1477, y - 43 + b, 10, 3, "#242A4C"); N.rect(1481, y - 42 + b, 2, 1, BRASS); }
+    writer(1568, 13, 1);
+    runner(1650, 1750, 9, 12);
   };
 })();
 
